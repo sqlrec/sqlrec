@@ -36,6 +36,9 @@
         <mockito.version>5.23.0</mockito.version>
         <!-- Load Mockito at test JVM startup instead of relying on dynamic attachment. -->
         <argLine>"-javaagent:${settings.localRepository}/org/mockito/mockito-core/${mockito.version}/mockito-core-${mockito.version}.jar"</argLine>
+        <jacoco.version>0.8.14</jacoco.version>
+        <jacocoArgLine/>
+        <excludedGroups>integration</excludedGroups>
         <junit.version>5.10.1</junit.version>
         <caffeine.version>2.9.3</caffeine.version>
         <okhttp.version>4.12.0</okhttp.version>
@@ -223,7 +226,8 @@
                 <artifactId>maven-surefire-plugin</artifactId>
                 <version>3.5.4</version>
                 <configuration>
-                    <argLine>${argLine}</argLine>
+                    <argLine>@{jacocoArgLine} ${argLine}</argLine>
+                    <excludedGroups>${excludedGroups}</excludedGroups>
                     <environmentVariables>
                         <!-- Keep all test runs independent of host-level
                              /var/log permissions. -->
@@ -236,24 +240,82 @@
 
     <profiles>
         <profile>
-            <id>default</id>
-            <activation>
-                <activeByDefault>true</activeByDefault>
-            </activation>
+            <id>run-integration-tests</id>
+            <properties>
+                <excludedGroups/>
+            </properties>
+        </profile>
+        <profile>
+            <id>coverage</id>
+            <modules>
+                <module>sqlrec-coverage</module>
+            </modules>
             <build>
                 <plugins>
                     <plugin>
                         <groupId>org.apache.maven.plugins</groupId>
-                        <artifactId>maven-surefire-plugin</artifactId>
+                        <artifactId>maven-clean-plugin</artifactId>
+                        <version>3.2.0</version>
+                        <executions>
+                            <execution>
+                                <id>reset-coverage</id>
+                                <phase>initialize</phase>
+                                <goals>
+                                    <goal>clean</goal>
+                                </goals>
+                                <configuration>
+                                    <!-- Keep data from earlier or differently filtered runs out of this report. -->
+                                    <skip>${jacoco.skip}</skip>
+                                    <excludeDefaultDirectories>true</excludeDefaultDirectories>
+                                    <filesets>
+                                        <fileset>
+                                            <directory>${project.build.directory}</directory>
+                                            <includes>
+                                                <include>jacoco.exec</include>
+                                            </includes>
+                                        </fileset>
+                                        <fileset>
+                                            <directory>${project.reporting.outputDirectory}</directory>
+                                            <includes>
+                                                <include>jacoco/**</include>
+                                                <include>jacoco-aggregate/**</include>
+                                            </includes>
+                                        </fileset>
+                                    </filesets>
+                                </configuration>
+                            </execution>
+                        </executions>
+                    </plugin>
+                    <plugin>
+                        <groupId>org.jacoco</groupId>
+                        <artifactId>jacoco-maven-plugin</artifactId>
+                        <version>${jacoco.version}</version>
                         <configuration>
-                            <excludedGroups>integration</excludedGroups>
+                            <excludes>
+                                <exclude>com/sqlrec/sql/parser/impl/**</exclude>
+                            </excludes>
                         </configuration>
+                        <executions>
+                            <execution>
+                                <id>prepare-coverage-agent</id>
+                                <goals>
+                                    <goal>prepare-agent</goal>
+                                </goals>
+                                <configuration>
+                                    <propertyName>jacocoArgLine</propertyName>
+                                </configuration>
+                            </execution>
+                            <execution>
+                                <id>module-coverage-report</id>
+                                <phase>test</phase>
+                                <goals>
+                                    <goal>report</goal>
+                                </goals>
+                            </execution>
+                        </executions>
                     </plugin>
                 </plugins>
             </build>
-        </profile>
-        <profile>
-            <id>run-integration-tests</id>
         </profile>
     </profiles>
 

@@ -21,7 +21,15 @@ SQL_SCHEMA_DIR="$PWD/sqlrec-demo/src/main/sql" bash bin/cli.sh
 bash bin/test.sh -pl sqlrec-core -am
 ```
 
-脚本运行 Maven 集成测试，其余参数原样传给 Maven。测试地址优先使用 `DEFAULT_TEST_IP`，其次 `NODE_IP`，均未设置时从 Minikube 获取。可覆盖各组件连接配置和 `HADOOP_CONF_DIR`。Maven 使用当前终端的 JDK，Hive/Hadoop 客户端使用各自配置。
+脚本运行 Maven `test` 阶段的普通测试和集成测试，其余参数原样传给 Maven。测试地址优先使用 `DEFAULT_TEST_IP`，其次 `NODE_IP`，均未设置时从 Minikube 获取。可覆盖各组件连接配置和 `HADOOP_CONF_DIR`。Maven 使用当前终端的 JDK，Hive/Hadoop 客户端使用各自配置。
+
+脚本默认开启 Java 覆盖率，可用 `-Djacoco.skip=true` 关闭。`mvn test` 默认跳过外部集成测试，可用 `mvn -Pcoverage test` 测量这套测试的覆盖率。
+
+用以下命令单独验证 Flink shaded JAR：
+
+```bash
+mvn -pl sqlrec-flink -am verify
+```
 
 ## 重建环境并执行完整测试
 
@@ -31,9 +39,11 @@ bash bin/test.sh -all
 
 `--all` 与 `-all` 等效。此模式需要已有可访问的 Minikube 环境保存镜像缓存，随后会**删除并重建名为 `minikube` 的集群及其节点动态卷数据**。宿主机镜像缓存和客户端目录保留；镜像保存失败时不删除集群。
 
-流程包括部署依赖、等待服务就绪、Maven 集成测试，以及 SQL 性能、GrowthBook、Hugging Face、模型效果 benchmark。任一步骤失败会停止。脚本使用配置的发布镜像，不构建本地源码镜像；验证代码改动时应先构建镜像并配置对应版本。运行需要外网、部署权限及足够的存储和计算资源。
+流程包括部署依赖、等待服务就绪、Maven 普通测试和集成测试，以及 SQL 性能、GrowthBook、Hugging Face、模型效果 benchmark。任一步骤失败会停止。脚本使用配置的发布镜像，不构建本地源码镜像；验证代码改动时应先构建镜像并配置对应版本。运行需要外网、部署权限及足够的存储和计算资源。
 
 ## 查看报告
+
+Java 测试成功后，`bin/test.sh` 打印本次生成的覆盖率报告路径。全量运行的汇总报告位于 `sqlrec-coverage/target/site/jacoco-aggregate/`，合并各模块测试对生产代码的命中。用 `-pl` 选择模块时，参与构建并执行 Java 测试的代码模块在各自的 `target/site/jacoco/` 下生成报告。两个目录中的 `index.html` 可直接浏览，`jacoco.xml` 可用于读取行和分支覆盖率。报告排除生成的 JavaCC parser 实现。
 
 完整测试的报告和各阶段日志位于 `benchmark/runs/` 中本次运行的目录，结束时会打印路径；失败的运行也生成报告。设置 `TEST_REPORT_ROOT` 可更改父目录。
 

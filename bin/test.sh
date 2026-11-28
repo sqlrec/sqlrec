@@ -10,6 +10,7 @@ usage() {
 Usage: bash bin/test.sh [-all|--all] [Maven arguments...]
 
 Without -all, run Maven tests against an existing deployment.
+Java coverage is enabled by default. Pass -Djacoco.skip=true to disable it.
 With -all, cache images from the existing Minikube environment, delete it,
 rebuild Minikube, download resources, and deploy all test dependencies.
 Run Maven tests, then SQL performance, GrowthBook, Hugging Face and model quality benchmarks.
@@ -159,12 +160,22 @@ export FLINK_SQL_GATEWAY_ADDRESS="${FLINK_SQL_GATEWAY_ADDRESS-${DEFAULT_TEST_IP}
 export TRACE_ENDPOINT="${TRACE_ENDPOINT-http://${DEFAULT_TEST_IP}:${JAEGER_OTLP_GRPC_PORT:-30038}}"
 export HADOOP_CONF_DIR="${HADOOP_CONF_DIR:-${BASE_DIR:-${PROJECT_DIR}/deploy}/data/client/hadoop-${HADOOP_VERSION:-3.4.3}/etc/hadoop}"
 
-run_maven_tests() {
-    exec mvn test -Prun-integration-tests "-Dmaven.test.additionalClasspath=${HADOOP_CONF_DIR}" "${MAVEN_ARGS[@]}"
-}
+run_maven_tests() (
+    local started report
+    started="$(mktemp "${TMPDIR:-/tmp}/sqlrec-coverage.XXXXXX")"
+    trap 'rm -f -- "${started}"' EXIT
+    mvn test -Prun-integration-tests,coverage \
+        "-Dmaven.test.additionalClasspath=${HADOOP_CONF_DIR}" "${MAVEN_ARGS[@]}"
+    for report in "${PROJECT_DIR}"/sqlrec-coverage/target/site/jacoco-aggregate/index.html \
+        "${PROJECT_DIR}"/sqlrec-*/target/site/jacoco/index.html \
+        "${PROJECT_DIR}"/sqlrec-connectors/*/target/site/jacoco/index.html; do
+        if [[ -f "${report}" && "${report}" -nt "${started}" ]]; then
+            printf '[test] Java coverage: %s\n' "${report}"
+        fi
+    done
+)
 
 if [ "${RUN_ALL}" = true ]; then
-    # Replace only the subshell so benchmarks can run after Maven succeeds.
     run_stage maven run_maven_tests
     run_benchmarks
     printf '\n[test] Deployment, integration tests, and benchmarks completed.\n'

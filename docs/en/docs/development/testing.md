@@ -21,7 +21,15 @@ For remote metadata, configure `HIVE_METASTORE_URI`, `META_DB_URL`, and database
 bash bin/test.sh -pl sqlrec-core -am
 ```
 
-The script runs Maven integration tests and passes other arguments to Maven unchanged. Addresses prefer `DEFAULT_TEST_IP`, then `NODE_IP`, then Minikube discovery. Override individual component endpoints or `HADOOP_CONF_DIR` as needed. Maven uses the current shell's JDK; Hive/Hadoop clients use their configured Java environment.
+The script runs both regular and integration tests in Maven's `test` phase and passes other arguments to Maven unchanged. Addresses prefer `DEFAULT_TEST_IP`, then `NODE_IP`, then Minikube discovery. Override individual component endpoints or `HADOOP_CONF_DIR` as needed. Maven uses the current shell's JDK, and Hive/Hadoop clients use their configured Java environment.
+
+The script enables Java coverage by default. Pass `-Djacoco.skip=true` to disable it. Plain `mvn test` skips external integration tests by default. Use `mvn -Pcoverage test` to measure coverage for that test suite.
+
+Verify the Flink shaded JAR separately with this command.
+
+```bash
+mvn -pl sqlrec-flink -am verify
+```
 
 ## Rebuild and Run All Tests
 
@@ -31,9 +39,11 @@ bash bin/test.sh -all
 
 `--all` and `-all` are equivalent. This mode needs an accessible existing Minikube environment to save an image cache, then **deletes and rebuilds the cluster named `minikube`, including its node-local dynamic volume data**. Host-side image caches and client directories remain; failed image caching prevents cluster deletion.
 
-Stages include dependency deployment, readiness checks, Maven integration tests, and SQL performance, GrowthBook, Hugging Face, and model quality benchmarks. Any failed stage stops the run. The script uses configured release images without building local source images; build and select your images before testing source changes. The run requires network access, deployment permissions, and sufficient compute and storage.
+Stages include dependency deployment, readiness checks, regular and integration tests in Maven, and SQL performance, GrowthBook, Hugging Face, and model quality benchmarks. Any failed stage stops the run. The script uses configured release images without building local source images; build and select your images before testing source changes. The run requires network access, deployment permissions, and sufficient compute and storage.
 
 ## Read Reports
+
+After a successful Java test run, `bin/test.sh` prints the paths of the coverage reports it generated. A full run combines coverage across modules in `sqlrec-coverage/target/site/jacoco-aggregate/`. With `-pl`, code modules that participate in the build and run Java tests write reports to their own `target/site/jacoco/` directories. Open `index.html` in a browser or use `jacoco.xml` to read line and branch coverage. Both reports exclude the generated JavaCC parser implementation.
 
 The full run writes its report and stage logs under `benchmark/runs/` and prints the run directory on completion. Failed runs also produce reports. Override the parent directory with `TEST_REPORT_ROOT`.
 
