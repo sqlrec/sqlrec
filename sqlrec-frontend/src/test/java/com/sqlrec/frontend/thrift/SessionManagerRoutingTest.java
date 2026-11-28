@@ -1,6 +1,7 @@
 package com.sqlrec.frontend.thrift;
 
 import com.sqlrec.common.config.Consts;
+import com.sqlrec.common.config.SqlRecConfigs;
 import com.sqlrec.common.utils.MetricsUtils;
 import com.sqlrec.common.utils.SilenceLoggers;
 import com.sqlrec.executor.SqlExecutor;
@@ -326,6 +327,72 @@ class SessionManagerRoutingTest {
                 }
             } finally {
                 session.manager.closeSession(new TCloseSessionReq(second));
+            }
+        }
+    }
+
+    @Test
+    void scheduledExpirationClosesTheGatewayAndReleasesLocalResults() throws Exception {
+        try (Session session = new Session()) {
+            var closed = new CountDownLatch(1);
+            when(session.proxy.closeSession()).thenAnswer(invocation -> {
+                closed.countDown();
+                return new TCloseSessionResp(success());
+            });
+            var result = mock(SqlProcessResult.class);
+            when(session.executor.executeSqlAsync(any(SqlNode.class), eq("SELECT 1"))).thenReturn(result);
+            var response = session.manager.executeStatement(new TExecuteStatementReq(session.handle, "SELECT 1"));
+            assertEquals(TStatusCode.SUCCESS_STATUS, response.getStatus().getStatusCode());
+            var operation = response.getOperationHandle();
+            assertNotNull(operation);
+
+            long interval = SqlRecConfigs.SESSION_CHECK_INTERVAL.getDefaultValue();
+            long timeout = SqlRecConfigs.SESSION_IDLE_TIMEOUT.getDefaultValue();
+            try {
+                SqlRecConfigs.SESSION_CHECK_INTERVAL.setDefaultValue(10L);
+                SqlRecConfigs.SESSION_IDLE_TIMEOUT.setDefaultValue(50L);
+                session.manager.startTimeoutChecker();
+                assertTrue(closed.await(5, TimeUnit.SECONDS), "idle session was not closed");
+                assertFalse(session.manager.hasSession(session.handle));
+                assertThrows(TException.class,
+                        () -> session.manager.getOperationStatus(new TGetOperationStatusReq(operation)));
+                verify(result).close();
+                verify(session.proxy).closeSession();
+            } finally {
+                session.manager.stopTimeoutChecker();
+                SqlRecConfigs.SESSION_CHECK_INTERVAL.setDefaultValue(interval);
+                SqlRecConfigs.SESSION_IDLE_TIMEOUT.setDefaultValue(timeout);
+            }
+        }
+    }
+
+    @Test
+    void thriftSessionRequestsReturnInvalidHandleAfterClose() throws Exception {
+        try (var executors = mockConstruction(SqlExecutor.class);
+             var gateways = mockConstruction(GatewayClient.class,
+                     (gateway, ignored) -> when(gateway.closeSession()).thenReturn(new TCloseSessionResp(success())))) {
+            var service = new TCLIServiceImpl();
+            try {
+                var handle = service.OpenSession(new TOpenSessionReq()).getSessionHandle();
+                var info = new TGetInfoReq(handle, TGetInfoType.CLI_SERVER_NAME);
+                var clientInfo = new TSetClientInfoReq();
+                clientInfo.setSessionHandle(handle);
+                var token = new TGetDelegationTokenReq();
+                token.setSessionHandle(handle);
+
+                var openInfo = service.GetInfo(info);
+                assertEquals(TStatusCode.SUCCESS_STATUS, openInfo.getStatus().getStatusCode());
+                assertEquals("SQLRec", openInfo.getInfoValue().getStringValue());
+                assertEquals(TStatusCode.SUCCESS_STATUS, service.SetClientInfo(clientInfo).getStatus().getStatusCode());
+                assertEquals(TStatusCode.SUCCESS_STATUS,
+                        service.CloseSession(new TCloseSessionReq(handle)).getStatus().getStatusCode());
+
+                assertEquals(TStatusCode.INVALID_HANDLE_STATUS, service.GetInfo(info).getStatus().getStatusCode());
+                assertEquals(TStatusCode.INVALID_HANDLE_STATUS, service.SetClientInfo(clientInfo).getStatus().getStatusCode());
+                assertEquals(TStatusCode.INVALID_HANDLE_STATUS, service.GetDelegationToken(token).getStatus().getStatusCode());
+                verify(gateways.constructed().getFirst(), never()).getDelegationToken(any());
+            } finally {
+                service.stop();
             }
         }
     }

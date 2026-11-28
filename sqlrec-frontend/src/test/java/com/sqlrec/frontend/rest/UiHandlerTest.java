@@ -169,23 +169,18 @@ class UiHandlerTest {
     }
 
     @Test
-    void returnsNotFoundForMissingModelAndCheckpoint() throws Exception {
+    void returnsNotFoundForMissingResources() throws Exception {
         MetadataAccess metadataAccess = mock(MetadataAccess.class);
         UiHandler handler = new UiHandler(metadataAccess);
 
-        FullHttpResponse modelResponse = handler.handleRequest("/ui/api/models/missing");
-        try {
-            assertEquals(HttpResponseStatus.NOT_FOUND, modelResponse.status());
-        } finally {
-            modelResponse.release();
-        }
-
-        FullHttpResponse checkpointResponse = handler.handleRequest(
-                "/ui/api/models/missing/checkpoints/missing");
-        try {
-            assertEquals(HttpResponseStatus.NOT_FOUND, checkpointResponse.status());
-        } finally {
-            checkpointResponse.release();
+        for (String path : List.of("/ui/api/models/missing", "/ui/api/models/missing/checkpoints/missing",
+                "/ui/api/apis/missing", "/ui/api/services/missing")) {
+            FullHttpResponse response = handler.handleRequest(path);
+            try {
+                assertEquals(HttpResponseStatus.NOT_FOUND, response.status(), path);
+            } finally {
+                response.release();
+            }
         }
     }
 

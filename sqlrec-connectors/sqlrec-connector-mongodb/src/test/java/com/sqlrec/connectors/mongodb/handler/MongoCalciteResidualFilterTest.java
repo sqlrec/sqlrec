@@ -54,7 +54,8 @@ class MongoCalciteResidualFilterTest {
         config.primaryKeyIndex = 0;
         config.fieldSchemas = Arrays.asList(
                 new FieldSchema("id", "INTEGER"),
-                new FieldSchema("name", "VARCHAR"));
+                new FieldSchema("name", "VARCHAR"),
+                new FieldSchema("age", "INTEGER"));
         table = new MongoCalciteTable(config);
 
         mongoClient = MongoClients.create(MONGO_URI);
@@ -63,11 +64,10 @@ class MongoCalciteResidualFilterTest {
                 .getCollection(COLLECTION);
         collection.drop();
         collection.insertMany(Arrays.asList(
-                new Document("id", 1).append("name", "Bob"),
-                new Document("id", 2).append("name", "Alice"),
-                // This row reaches Calcite because the mixed OR cannot be safely narrowed in
-                // MongoDB, but it must be rejected by Calcite's residual filter.
-                new Document("id", 3).append("name", "Bob")));
+                new Document("id", 1).append("name", "Bob").append("age", 1),
+                new Document("id", 2).append("name", "Alice").append("age", 3),
+                new Document("id", 3).append("name", "Bob").append("age", 3),
+                new Document("id", 4).append("name", "Alice").append("age", 0)));
     }
 
     @AfterEach
@@ -86,7 +86,7 @@ class MongoCalciteResidualFilterTest {
     }
 
     @Test
-    void unsupportedMixedOrIsAppliedAsCalciteResidualFilter() throws Exception {
+    void columnComparisonAndResidualOrBothRestrictTheResult() throws Exception {
         CalciteSchema schema = CalciteSchema.createRootSchema(false);
         schema.add(Consts.DEFAULT_SCHEMA_NAME, new AbstractSchema() {
             @Override
@@ -97,7 +97,7 @@ class MongoCalciteResidualFilterTest {
 
         BindableInterface bindable = NormalSqlCompiler.getNormalSqlBindable(
                 "SELECT id FROM users "
-                        + "WHERE id = 1 OR name SIMILAR TO 'A%' "
+                        + "WHERE id <= age AND (id = 1 OR name SIMILAR TO 'A%') "
                         + "ORDER BY id",
                 schema,
                 Consts.DEFAULT_SCHEMA_NAME);
@@ -110,8 +110,7 @@ class MongoCalciteResidualFilterTest {
 
         assertTrue(bindable.getPhysicalPlan().contains("FilterableTableScan"));
         assertTrue(bindable.getPhysicalPlan().contains("EnumerableCalc"));
-        // id=2 proves the unsupported OR branch was not lost during MongoDB pushdown;
-        // absence of id=3 proves Calcite evaluated the original residual predicate.
+        // Row 3 matches only the column comparison. Row 4 matches only the residual OR.
         assertEquals(Arrays.asList(1, 2), ids);
     }
 }

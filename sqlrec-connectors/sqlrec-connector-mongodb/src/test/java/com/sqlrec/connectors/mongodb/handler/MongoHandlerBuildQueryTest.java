@@ -13,8 +13,12 @@ import org.apache.calcite.rex.RexNode;
 import org.apache.calcite.rex.RexUnknownAs;
 import org.apache.calcite.sql.fun.SqlStdOperatorTable;
 import org.apache.calcite.sql.type.SqlTypeName;
+import org.apache.calcite.util.NlsString;
 import org.apache.calcite.util.Sarg;
 import org.bson.BsonDocument;
+import org.bson.BsonDouble;
+import org.bson.BsonInt64;
+import org.bson.BsonString;
 import org.bson.conversions.Bson;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -385,6 +389,48 @@ class MongoHandlerBuildQueryTest {
 
         assertEquals("{\"id\": {\"$ne\": 1}}", toJson(distinct));
         assertEquals("{\"$expr\": {\"$gt\": [\"$age\", \"$id\"]}}", toJson(fieldComparison));
+    }
+
+    @Test
+    void inPredicatesPreserveBigintDoubleAndStringValuesInBson() {
+        RangeSet<BigDecimal> bigints = TreeRangeSet.create();
+        bigints.add(Range.singleton(new BigDecimal("4294967296")));
+        bigints.add(Range.singleton(new BigDecimal("4294967297")));
+        var ids = toBsonDocument(inPredicate(SqlTypeName.BIGINT, 0, bigints))
+                .getDocument("id").getArray("$in");
+        assertEquals(List.of(new BsonInt64(4294967296L), new BsonInt64(4294967297L)), ids.getValues());
+
+        RangeSet<BigDecimal> doubles = TreeRangeSet.create();
+        doubles.add(Range.singleton(new BigDecimal("18.25")));
+        doubles.add(Range.singleton(new BigDecimal("30.5")));
+        var ages = toBsonDocument(inPredicate(SqlTypeName.DOUBLE, 2, doubles))
+                .getDocument("age").getArray("$in");
+        assertEquals(List.of(new BsonDouble(18.25), new BsonDouble(30.5)), ages.getValues());
+
+        RangeSet<NlsString> strings = TreeRangeSet.create();
+        strings.add(Range.singleton(rexBuilder.makeLiteral("Alice").getValueAs(NlsString.class)));
+        strings.add(Range.singleton(rexBuilder.makeLiteral("Bob").getValueAs(NlsString.class)));
+        var names = toBsonDocument(inPredicate(SqlTypeName.VARCHAR, 1, strings))
+                .getDocument("name").getArray("$in");
+        assertEquals(List.of(new BsonString("Alice"), new BsonString("Bob")), names.getValues());
+    }
+
+    @Test
+    void comparingColumnsPreservesTheOperatorAndOperandOrder() {
+        var type = typeFactory.createSqlType(SqlTypeName.INTEGER);
+        var age = rexBuilder.makeInputRef(type, 2);
+        var id = rexBuilder.makeInputRef(type, 0);
+        var comparison = rexBuilder.makeCall(SqlStdOperatorTable.LESS_THAN_OR_EQUAL, age, id);
+        Bson filter = invokeBuildQuery(List.of(comparison));
+
+        assertEquals(List.of(new BsonString("$age"), new BsonString("$id")),
+                toBsonDocument(filter).getDocument("$expr").getArray("$lte").getValues());
+    }
+
+    private <T extends Comparable<T>> Bson inPredicate(SqlTypeName type, int field, RangeSet<T> values) {
+        var ref = rexBuilder.makeInputRef(typeFactory.createSqlType(type), field);
+        var sarg = rexBuilder.makeSearchArgumentLiteral(Sarg.of(RexUnknownAs.UNKNOWN, values), ref.getType());
+        return invokeBuildQuery(List.of(rexBuilder.makeCall(SqlStdOperatorTable.SEARCH, ref, sarg)));
     }
 
     @Test
