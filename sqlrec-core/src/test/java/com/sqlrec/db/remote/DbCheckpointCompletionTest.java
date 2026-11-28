@@ -3,16 +3,9 @@ package com.sqlrec.db.remote;
 import com.sqlrec.common.config.Consts;
 import com.sqlrec.db.MetadataAccess;
 import com.sqlrec.entity.Checkpoint;
-import org.apache.ibatis.datasource.unpooled.UnpooledDataSource;
-import org.apache.ibatis.mapping.Environment;
-import org.apache.ibatis.session.Configuration;
-import org.apache.ibatis.session.SqlSessionFactory;
-import org.apache.ibatis.session.SqlSessionFactoryBuilder;
-import org.apache.ibatis.transaction.jdbc.JdbcTransactionFactory;
 import org.junit.jupiter.api.Test;
 
-import java.sql.Connection;
-import java.util.UUID;
+import java.sql.SQLException;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -71,33 +64,27 @@ class DbCheckpointCompletionTest {
     }
 
     private static final class Fixture implements AutoCloseable {
-        final Connection connection;
+        private final DbStoreTestDatabase database;
         final MetadataAccess db;
 
-        Fixture() throws Exception {
-            var source = new UnpooledDataSource("org.h2.Driver",
-                    "jdbc:h2:mem:" + UUID.randomUUID() + ";MODE=PostgreSQL", "sa", "");
-            connection = source.getConnection();
-            try (var statement = connection.createStatement()) {
-                statement.execute("CREATE TABLE checkpoint (model_name VARCHAR, checkpoint_name VARCHAR, "
+        Fixture() throws SQLException {
+            database = new DbStoreTestDatabase();
+            try {
+                execute("CREATE TABLE checkpoint (model_name VARCHAR, checkpoint_name VARCHAR, "
                         + "model_ddl VARCHAR, yaml VARCHAR, status VARCHAR, created_at BIGINT, updated_at BIGINT, "
                         + "PRIMARY KEY (model_name, checkpoint_name))");
-                statement.execute("INSERT INTO checkpoint VALUES ('rank', 'v1', 'model-ddl', 'old-yaml', 'created', 1, 1)");
+                execute("INSERT INTO checkpoint VALUES ('rank', 'v1', 'model-ddl', 'old-yaml', 'created', 1, 1)");
+            } catch (SQLException failure) {
+                database.close();
+                throw failure;
             }
-            var configuration = new Configuration(new Environment("test", new JdbcTransactionFactory(), source));
-            configuration.setMapUnderscoreToCamelCase(true);
-            configuration.addMapper(DbMapper.class);
-            SqlSessionFactory factory = new SqlSessionFactoryBuilder().build(configuration);
-            var store = new DbStoreAccess() {
-                @Override public SqlSessionFactory getSqlSessionFactory() { return factory; }
-            };
-            db = new MetadataAccess(null, store, null);
+            db = new MetadataAccess(null, database.store, null);
         }
 
-        @Override public void close() throws Exception { connection.close(); }
+        @Override public void close() throws SQLException { database.close(); }
 
-        void execute(String sql) throws Exception {
-            try (var statement = connection.createStatement()) { statement.executeUpdate(sql); }
+        void execute(String sql) throws SQLException {
+            database.execute(sql);
         }
     }
 }

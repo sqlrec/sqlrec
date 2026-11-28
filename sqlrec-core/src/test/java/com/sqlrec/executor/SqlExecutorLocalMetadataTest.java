@@ -6,8 +6,10 @@ import com.sqlrec.common.config.SqlRecConfigs;
 import com.sqlrec.common.schema.CacheTable;
 import com.sqlrec.common.utils.DataTypeUtils;
 import com.sqlrec.compiler.CompileManager;
+import com.sqlrec.db.HdfsAccess;
 import com.sqlrec.db.MetadataAccess;
 import com.sqlrec.db.MetadataAccessFactory;
+import com.sqlrec.db.local.InMemoryStoreAccess;
 import com.sqlrec.db.remote.FlinkHiveDdlAdapter;
 import com.sqlrec.entity.Checkpoint;
 import com.sqlrec.schema.CacheManager;
@@ -108,6 +110,37 @@ class SqlExecutorLocalMetadataTest {
             verify(metadata).deleteCheckpoint("model_a", "v1");
             verify(metadata, times(1)).deleteCheckpoint(anyString(), anyString());
             caches.verify(CacheManager::invalidateAll, times(2));
+        }
+    }
+
+    @Test
+    void sqlServiceLifecyclePreventsDeletingItsReferencedModel() throws Exception {
+        HdfsAccess hdfs = mock(HdfsAccess.class);
+        var store = new InMemoryStoreAccess(List.of(), List.of(), List.of());
+        var metadata = new MetadataAccess(null, store, hdfs);
+        try (var factory = mockStatic(MetadataAccessFactory.class);
+             var configs = mockStatic(SqlRecConfigs.class, CALLS_REAL_METHODS)) {
+            factory.when(MetadataAccessFactory::getInstance).thenReturn(metadata);
+            configs.when(SqlRecConfigs::isFileSystemMetadata).thenReturn(false);
+            var executor = new SqlExecutor();
+            executor.executeSql("CREATE MODEL ranking (user_id BIGINT) "
+                    + "WITH ('model'='external', 'output_columns'='score:DOUBLE', 'MODEL_PATH'='/models/ranking')");
+
+            var operation = executor.executeSqlAsync("CREATE SERVICE `rank-endpoint` ON MODEL ranking "
+                    + "WITH ('url'='http://rank-endpoint:8080')");
+            assertEquals("create service success", operation.getEnumerable().single()[0]);
+            operation.awaitCompletion(0);
+            assertEquals("http://rank-endpoint:8080", metadata.getService("rank-endpoint").getUrl());
+
+            var blocked = assertThrows(IllegalArgumentException.class, () -> executor.executeSql("DROP MODEL ranking"));
+            assertTrue(blocked.getMessage().contains("rank-endpoint"));
+            verify(hdfs, never()).deletePath(anyString());
+
+            executor.executeSql("DROP SERVICE `rank-endpoint`");
+            executor.executeSql("DROP MODEL ranking");
+            assertNull(metadata.getService("rank-endpoint"));
+            assertNull(metadata.getModel("ranking"));
+            verify(hdfs).deletePath("/models/ranking");
         }
     }
 

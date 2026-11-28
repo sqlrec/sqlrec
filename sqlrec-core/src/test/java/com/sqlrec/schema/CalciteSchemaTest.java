@@ -11,9 +11,12 @@ import org.apache.calcite.linq4j.Enumerable;
 import org.apache.calcite.linq4j.Linq4j;
 import org.apache.calcite.rel.type.RelDataType;
 import org.apache.calcite.rel.type.RelDataTypeFactory;
+import org.apache.calcite.rel.type.RelProtoDataType;
+import org.apache.calcite.schema.Schema;
 import org.apache.calcite.schema.ScannableTable;
 import org.apache.calcite.schema.Table;
 import org.apache.calcite.schema.impl.AbstractSchema;
+import org.apache.calcite.schema.impl.LongSchemaVersion;
 import org.apache.calcite.sql.SqlNode;
 import org.apache.calcite.sql.type.SqlTypeName;
 import org.checkerframework.checker.nullness.qual.Nullable;
@@ -57,6 +60,60 @@ public class CalciteSchemaTest {
         CalciteSchema child = schema.add("MyDatabase", new AbstractSchema());
         assertSame(child, schema.getSubSchema("mydatabase", false));
         assertNull(schema.getSubSchema("mydatabase", true));
+    }
+
+    @Test
+    void removingAnExplicitTableRevealsTheCatalogTableAgain() {
+        var root = ConcurrentCalciteSchema.createRootSchema();
+        var catalogTable = new MyTable("Items", new Object[][]{{1, "catalog"}});
+        var catalog = root.add("Catalog", new AbstractSchema() {
+            @Override
+            protected Map<String, Schema> getSubSchemaMap() {
+                return Map.of("Inventory", new AbstractSchema() {
+                    @Override
+                    protected Map<String, Table> getTableMap() {
+                        return Map.of("Items", catalogTable);
+                    }
+                });
+            }
+        });
+        var inventory = catalog.getSubSchema("inventory", false);
+        assertSame(inventory, catalog.getSubSchemaMap().get("Inventory"));
+        assertNull(inventory.getTable("items", true));
+        assertSame(catalogTable, inventory.getTable("items", false).getTable());
+
+        var cachedTable = new MyTable("Items", new Object[][]{{2, "cached"}});
+        inventory.add("Items", cachedTable);
+        assertSame(cachedTable, inventory.getTable("items", false).getTable());
+        assertEquals(List.of("Items"), List.copyOf(inventory.getTableNames()));
+
+        assertTrue(inventory.removeTable("Items"));
+        assertSame(catalogTable, inventory.getTable("items", false).getTable());
+    }
+
+    @Test
+    void snapshotKeepsRegisteredObjectsAfterTheLiveSchemaChanges() {
+        var live = ConcurrentCalciteSchema.createRootSchema();
+        var child = live.add("Inventory", new AbstractSchema());
+        var original = new MyTable("Items", new Object[][]{{1, "snapshot"}});
+        child.add("Items", original);
+        RelProtoDataType itemId = factory -> factory.createSqlType(SqlTypeName.BIGINT);
+        child.add("ItemId", itemId);
+
+        var snapshot = live.createSnapshot(new LongSchemaVersion(1));
+        var replacement = new MyTable("Items", new Object[][]{{2, "live"}});
+        child.add("Items", replacement);
+        assertTrue(child.removeType("ItemId"));
+        assertTrue(live.removeSubSchema("Inventory"));
+
+        var frozen = snapshot.getSubSchema("inventory", false);
+        assertSame(snapshot, frozen.root());
+        assertSame(original, frozen.getTable("items", false).getTable());
+        assertSame(itemId, frozen.getType("itemid", false).getType());
+        assertEquals(List.of("ItemId"), List.copyOf(frozen.getTypeNames()));
+        assertSame(replacement, child.getTable("Items", true).getTable());
+        assertNull(child.getType("ItemId", true));
+        assertNull(live.getSubSchema("Inventory", true));
     }
 
     @Test
