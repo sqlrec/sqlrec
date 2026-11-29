@@ -104,15 +104,6 @@ public class ModelManager {
         ModelConf modelConfig = ModelEntityConverter.convertToModel(modelEntity.getDdl());
         Checkpoint existingCheckpoint = db.getCheckpoint(modelTrainConf.getModelName(), modelTrainConf.getCheckpointName());
         modelTrainConf.setModelDir(checkpointPath(modelConfig, existingCheckpoint, modelTrainConf.getCheckpointName()));
-        if (sqlTrainModel.getExistingCheckpoint() != null) {
-            String sourceName = ResourceNames.normalize(
-                    SchemaUtils.removeQuotes(sqlTrainModel.getExistingCheckpoint().toString()));
-            Checkpoint source = sourceName.equals(modelTrainConf.getCheckpointName())
-                    ? existingCheckpoint : db.getCheckpoint(modelTrainConf.getModelName(), sourceName);
-            modelTrainConf.setBaseModelDir(checkpointPath(modelConfig, source, sourceName));
-        }
-        modelTrainConf.setTrainDataPaths(loadTrainingDataPaths(
-                db, sqlTrainModel.getDataSource(), sqlTrainModel.getWhereCondition(), defaultSchema));
         PathUtils.validateModelPath(modelTrainConf.getModelDir(), modelConfig.getPath());
         ModelController modelController = ModelControllerFactory.getRequiredModelController(modelConfig);
 
@@ -134,15 +125,20 @@ public class ModelManager {
             validateNewCheckpointPath(db, modelTrainConf.getModelDir());
         }
 
-        if (modelController.requiresTrainingData()
-                && (modelTrainConf.getTrainDataPaths() == null || modelTrainConf.getTrainDataPaths().isEmpty())) {
+        if (sqlTrainModel.getExistingCheckpoint() != null) {
+            String sourceName = ResourceNames.normalize(
+                    SchemaUtils.removeQuotes(sqlTrainModel.getExistingCheckpoint().toString()));
+            modelTrainConf.setBaseModelDir(requireTrainingSource(db, modelTrainConf, sourceName));
+        }
+        if (modelController.requiresTrainingData() && sqlTrainModel.getDataSource() == null) {
             throw new IllegalArgumentException("TRAIN MODEL ON data source is required for model type: "
                     + ModelConfigs.MODEL.getValue(modelConfig.getParams()));
         }
-
-        if (StringUtils.isNotEmpty(modelTrainConf.getBaseModelDir())
-                && new Path(modelTrainConf.getBaseModelDir()).equals(new Path(modelTrainConf.getModelDir()))) {
-            throw new IllegalArgumentException("Training source checkpoint must differ from target checkpoint");
+        modelTrainConf.setTrainDataPaths(loadTrainingDataPaths(
+                db, sqlTrainModel.getDataSource(), sqlTrainModel.getWhereCondition(), defaultSchema, true));
+        if (sqlTrainModel.getDataSource() != null && modelTrainConf.getTrainDataPaths().isEmpty()) {
+            throw new IllegalArgumentException("No training data partitions found for " + sqlTrainModel.getDataSource()
+                    + (sqlTrainModel.getWhereCondition() == null ? "" : " with WHERE " + sqlTrainModel.getWhereCondition()));
         }
         modelTrainConf.setId(K8sYamlUtils.checkpointAttemptJobId("train",
                 modelTrainConf.getModelName(), modelTrainConf.getCheckpointName()));
@@ -191,7 +187,7 @@ public class ModelManager {
         }
         modelExportConf.setBaseModelDir(checkpointPath(modelConfig, sourceCheckpoint, modelExportConf.getCheckpointName()));
         modelExportConf.setTrainDataPaths(loadTrainingDataPaths(
-                db, sqlExportModel.getDataSource(), sqlExportModel.getWhereCondition(), defaultSchema));
+                db, sqlExportModel.getDataSource(), sqlExportModel.getWhereCondition(), defaultSchema, false));
 
         CheckpointCompletion.refresh(db, sourceCheckpoint);
         if (!Consts.CHECKPOINT_STATUS_SUCCEEDED.equals(sourceCheckpoint.getStatus())) {
@@ -285,15 +281,48 @@ public class ModelManager {
                 : ModelEntityConverter.getModelCheckpointPath(checkpoint);
     }
 
+    private static String requireTrainingSource(MetadataAccess db, ModelTrainConf train, String sourceName) throws Exception {
+        if (sourceName.equals(train.getCheckpointName())) {
+            throw new IllegalArgumentException("Training source checkpoint must differ from target checkpoint");
+        }
+        PathUtils.validateCheckpointName(sourceName);
+        Checkpoint source = db.getCheckpoint(train.getModelName(), sourceName);
+        if (source == null) {
+            throw new IllegalArgumentException("Training source checkpoint not found: " + sourceName
+                    + " for model " + train.getModelName());
+        }
+        if (!Consts.CHECKPOINT_TYPE_ORIGIN.equals(source.getCheckpointType())) {
+            throw new IllegalArgumentException("Training source must be an origin checkpoint: " + sourceName);
+        }
+        String sourcePath = ModelEntityConverter.getModelCheckpointPath(source);
+        if (new Path(sourcePath).equals(new Path(train.getModelDir()))) {
+            throw new IllegalArgumentException("Training source checkpoint must differ from target checkpoint");
+        }
+        CheckpointCompletion.refresh(db, source);
+        if (!Consts.CHECKPOINT_STATUS_SUCCEEDED.equals(source.getStatus())) {
+            throw new IllegalArgumentException("Training source checkpoint must be succeeded: " + sourceName
+                    + " (status: " + source.getStatus() + ")");
+        }
+        if (!db.hdfsPathExists(sourcePath)) {
+            throw new IllegalArgumentException("Training source checkpoint directory not found: " + sourcePath);
+        }
+        return sourcePath;
+    }
+
     private static List<String> loadTrainingDataPaths(
-            MetadataAccess metadata, SqlIdentifier dataSource, SqlNode whereCondition, String defaultSchema
+            MetadataAccess metadata, SqlIdentifier dataSource, SqlNode whereCondition, String defaultSchema, boolean validateFilter
     ) throws Exception {
         if (dataSource == null) {
             return List.of();
         }
         String database = dataSource.isSimple() ? defaultSchema : dataSource.getComponent(0).toString();
         String table = dataSource.isSimple() ? dataSource.toString() : dataSource.getComponent(1).toString();
-        String filter = whereCondition == null ? "" : whereCondition.toString();
+        String filter = "";
+        if (whereCondition != null) {
+            filter = validateFilter
+                    ? PartitionFilter.format(whereCondition, metadata.getTable(database, table), database + "." + table)
+                    : whereCondition.toString();
+        }
         List<String> paths = metadata.getPartitionPaths(database, table, filter);
         return PathUtils.fixPathProtocol(paths).stream().map(path -> path + "/*").toList();
     }

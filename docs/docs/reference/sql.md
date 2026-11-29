@@ -618,14 +618,17 @@ DROP MODEL [IF EXISTS] model_name;
 
 训练型后端需要 `ON` 数据表；Hugging Face 后端用 `TRAIN MODEL` 下载模型，不需要 `ON`。后端差异见[模型指南](../guides/model-lifecycle.md)。
 
+`WHERE` 通过 Hive Metastore 选择 `ON` 表的分区，训练会读取所选分区中的全部样本。条件必须使用 Hive 分区过滤语法，列名必须是未加表名前缀的分区键。若需按 `label` 等普通列筛选，请先把筛选后的样本写入训练分区表。条件无效或没有匹配分区时，SQLRec 会在提交任务前报错。
+
 同名检查点采用幂等重试：运行中或已成功的任务直接返回已有检查点；失败任务会停止并清理旧 Kubernetes 资源，保留模型存储目录和检查点记录后重新提交。TZRec 从目录内已有的保存点续训；其他后端是否恢复训练进度由其训练入口决定。重试时应保持训练数据和配置一致。需要重新训练、修改参数或增加训练轮数时，使用新的检查点名称，可通过 `FROM` 指定已有模型。
+
+`FROM` 必须引用同一模型下另一个已成功的 `origin` 检查点，且源目录必须存在。
 
 **语法：**
 
 ```sql
 TRAIN MODEL model_name CHECKPOINT = 'checkpoint_name'
-    [ON data_source]
-    [WHERE condition]
+    [ON data_source [WHERE condition]]
     [FROM 'existing_checkpoint']
     [WITH ('property_name' = 'property_value' [, ...])]
 ```
@@ -636,9 +639,9 @@ TRAIN MODEL model_name CHECKPOINT = 'checkpoint_name'
 |------|------|
 | `model_name` | 要训练的模型名称 |
 | `checkpoint_name` | 检查点名称，用于标识训练结果 |
-| `data_source` | 训练数据表；训练型后端必填，Hugging Face 下载模型时不需要 |
-| `condition` | 可选。WHERE 条件，用于过滤训练数据 |
-| `existing_checkpoint` | 可选。基于已有检查点继续训练 |
+| `data_source` | Hive 训练分区表；训练型后端必填，Hugging Face 下载模型时不需要 |
+| `condition` | 可选。用于选择 Hive 分区的条件 |
+| `existing_checkpoint` | 可选。已成功的源 `origin` 检查点 |
 | `property_name` | 可选。训练属性名 |
 | `property_value` | 可选。训练属性值 |
 
@@ -647,7 +650,7 @@ TRAIN MODEL model_name CHECKPOINT = 'checkpoint_name'
 ```sql
 TRAIN MODEL my_model CHECKPOINT = 'v1.0'
     ON training_data
-    WHERE status = 'active';
+    WHERE dt = '2026-09-13';
 
 TRAIN MODEL my_model CHECKPOINT = 'v2.0'
     ON training_data

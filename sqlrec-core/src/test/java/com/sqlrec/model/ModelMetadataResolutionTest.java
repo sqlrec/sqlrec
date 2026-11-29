@@ -16,6 +16,8 @@ import com.sqlrec.k8s.K8sYamlUtils;
 import com.sqlrec.sql.parser.SqlCreateService;
 import com.sqlrec.sql.parser.SqlExportModel;
 import com.sqlrec.sql.parser.SqlTrainModel;
+import org.apache.hadoop.hive.metastore.api.FieldSchema;
+import org.apache.hadoop.hive.metastore.api.Table;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 import org.mockito.MockedStatic;
@@ -32,6 +34,7 @@ class ModelMetadataResolutionTest {
         try (Fixture f = new Fixture()) {
             f.checkpoint("v1", "/models/rank/history", Consts.CHECKPOINT_STATUS_FAILED);
             f.checkpoint("base", "/archive/rank", Consts.CHECKPOINT_STATUS_SUCCEEDED);
+            when(f.db.hdfsPathExists("/archive/rank/base")).thenReturn(true);
             when(f.db.getPartitionPaths("features", "samples", ""))
                     .thenReturn(List.of("hdfs:///warehouse/samples"));
             var statement = (SqlTrainModel) CompileManager.parseSql(
@@ -48,6 +51,88 @@ class ModelMetadataResolutionTest {
             verify(f.db).getCheckpoint("rank", "v1");
             verify(f.db).getCheckpoint("rank", "base");
             verify(f.db).getPartitionPaths("features", "samples", "");
+        }
+    }
+
+    @Test
+    void trainingRejectsAnInvalidSourceBeforeReplacingTheTargetAttempt() throws Exception {
+        var statement = (SqlTrainModel) CompileManager.parseSql("TRAIN MODEL `rank` CHECKPOINT='v1' FROM 'base'");
+        try (Fixture f = new Fixture()) {
+            f.checkpoint("v1", "/models/rank", Consts.CHECKPOINT_STATUS_FAILED).setYaml("old-job");
+            assertTrue(assertThrows(IllegalArgumentException.class, () -> ModelManager.trainModel(statement, "default"))
+                    .getMessage().contains("not found: base"));
+
+            Checkpoint source = f.checkpoint("base", "/archive/rank", Consts.CHECKPOINT_STATUS_FAILED);
+            assertTrue(assertThrows(IllegalArgumentException.class, () -> ModelManager.trainModel(statement, "default"))
+                    .getMessage().contains("must be succeeded"));
+
+            source.setStatus(Consts.CHECKPOINT_STATUS_SUCCEEDED);
+            source.setCheckpointType(Consts.CHECKPOINT_TYPE_EXPORT);
+            assertTrue(assertThrows(IllegalArgumentException.class, () -> ModelManager.trainModel(statement, "default"))
+                    .getMessage().contains("must be an origin checkpoint"));
+
+            source.setCheckpointType(Consts.CHECKPOINT_TYPE_ORIGIN);
+            assertTrue(assertThrows(IllegalArgumentException.class, () -> ModelManager.trainModel(statement, "default"))
+                    .getMessage().contains("directory not found: /archive/rank/base"));
+
+            verify(f.controller, never()).genModelTrainK8sYaml(any(), any());
+            verify(f.db, never()).insertCheckpoint(any());
+            verify(f.db, never()).upsertCheckpoint(any());
+            f.k8s.verifyNoInteractions();
+        }
+    }
+
+    @Test
+    void trainingRefreshesAnUnfinishedSourceCheckpointBeforeUsingIt() throws Exception {
+        try (Fixture f = new Fixture()) {
+            Checkpoint source = f.checkpoint("base", "/archive/rank", Consts.CHECKPOINT_STATUS_CREATED);
+            source.setYaml("source-job");
+            when(f.db.hdfsPathExists("/archive/rank/base")).thenReturn(true);
+            var statement = (SqlTrainModel) CompileManager.parseSql("TRAIN MODEL `rank` CHECKPOINT='v1' FROM 'base'");
+            f.k8s.when(() -> K8sManager.checkJobsStatusDetailFromYaml("source-job"))
+                    .thenReturn(new K8sManager.JobStatus(K8sManager.JobState.RUNNING, null),
+                            new K8sManager.JobStatus(K8sManager.JobState.SUCCEEDED, null));
+            when(f.db.completeCheckpoint(source, Consts.CHECKPOINT_STATUS_SUCCEEDED)).thenAnswer(call -> {
+                source.setStatus(Consts.CHECKPOINT_STATUS_SUCCEEDED);
+                return true;
+            });
+
+            assertTrue(assertThrows(IllegalArgumentException.class, () -> ModelManager.trainModel(statement, "default"))
+                    .getMessage().contains("must be succeeded"));
+            verify(f.controller, never()).genModelTrainK8sYaml(any(), any());
+            ModelManager.trainModel(statement, "default");
+            verify(f.db).completeCheckpoint(source, Consts.CHECKPOINT_STATUS_SUCCEEDED);
+            verify(f.controller).genModelTrainK8sYaml(any(), any());
+        }
+    }
+
+    @Test
+    void trainingWhereSelectsHivePartitionsAndRejectsRowPredicates() throws Exception {
+        try (Fixture f = new Fixture()) {
+            Table table = new Table();
+            table.setPartitionKeys(List.of(new FieldSchema("dt", "string", ""), new FieldSchema("region", "string", "")));
+            when(f.db.getTable("features", "samples")).thenReturn(table);
+            String filter = "dt >= '2026-11-01' AND region = '华东'";
+            when(f.db.getPartitionPaths("features", "samples", filter))
+                    .thenReturn(List.of("hdfs:///warehouse/samples/dt=2026-11-01/region=华东"));
+            String sql = "TRAIN MODEL `rank` CHECKPOINT='v1' ON `features`.`samples` WHERE ";
+            ModelManager.trainModel((SqlTrainModel) CompileManager.parseSql(
+                    sql + "`dt` >= '2026-11-01' AND region = '华东'"), "default");
+            ArgumentCaptor<ModelTrainConf> config = ArgumentCaptor.forClass(ModelTrainConf.class);
+            verify(f.controller).genModelTrainK8sYaml(any(), config.capture());
+            assertEquals(List.of("hdfs:///warehouse/samples/dt=2026-11-01/region=华东/*"), config.getValue().getTrainDataPaths());
+
+            for (String condition : List.of("price > 10", "LOWER(dt) = 'today'", "dt = 'x' IS TRUE")) {
+                var invalid = (SqlTrainModel) CompileManager.parseSql(sql + condition);
+                assertTrue(assertThrows(IllegalArgumentException.class, () -> ModelManager.trainModel(invalid, "default"))
+                        .getMessage().contains("WHERE"));
+            }
+            verify(f.db).getPartitionPaths(any(), any(), any());
+
+            var noMatch = (SqlTrainModel) CompileManager.parseSql(sql + "dt = '1900-01-01'");
+            assertTrue(assertThrows(IllegalArgumentException.class, () -> ModelManager.trainModel(noMatch, "default"))
+                    .getMessage().contains("No training data partitions found"));
+            verify(f.controller, times(1)).genModelTrainK8sYaml(any(), any());
         }
     }
 

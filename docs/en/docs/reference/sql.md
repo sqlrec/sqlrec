@@ -618,14 +618,17 @@ Train or download a model and create a checkpoint.
 
 Training backends require an `ON` table. For Hugging Face, `TRAIN MODEL` downloads a model without `ON`. See [the model guide](../guides/model-lifecycle.md) for backend differences.
 
+`WHERE` selects partitions of the `ON` table through Hive Metastore. Training reads all samples in the selected partitions. Use Hive partition-filter syntax and unqualified partition keys. To filter by a regular column such as `label`, write the filtered samples to a partitioned training table first. SQLRec rejects invalid filters and filters that match no partitions before submitting the job.
+
 Retrying the same checkpoint is idempotent: running or succeeded tasks return the existing checkpoint. Failed tasks stop and remove the old Kubernetes resources, then resubmit while preserving the model directory and checkpoint record. TZRec resumes from saved progress in that directory; progress recovery for other backends depends on their training entry point. Keep training data and configuration unchanged when retrying. To retrain, change parameters, or add training epochs, use a new checkpoint name and optionally select an existing model with `FROM`.
+
+`FROM` requires a different, succeeded `origin` checkpoint from the same model and an existing source directory.
 
 **Syntax:**
 
 ```sql
 TRAIN MODEL model_name CHECKPOINT = 'checkpoint_name'
-    [ON data_source]
-    [WHERE condition]
+    [ON data_source [WHERE condition]]
     [FROM 'existing_checkpoint']
     [WITH ('property_name' = 'property_value' [, ...])]
 ```
@@ -636,9 +639,9 @@ TRAIN MODEL model_name CHECKPOINT = 'checkpoint_name'
 |-----------|-------------|
 | `model_name` | Name of the model to train |
 | `checkpoint_name` | Checkpoint name to identify training results |
-| `data_source` | Training table; required by training backends, omitted for Hugging Face downloads |
-| `condition` | Optional. WHERE condition to filter training data |
-| `existing_checkpoint` | Optional. Continue training from existing checkpoint |
+| `data_source` | Partitioned Hive training table, required by training backends and omitted for Hugging Face downloads |
+| `condition` | Optional. Filter for selecting Hive partitions |
+| `existing_checkpoint` | Optional. Succeeded source `origin` checkpoint |
 | `property_name` | Optional. Training property name |
 | `property_value` | Optional. Training property value |
 
@@ -647,7 +650,7 @@ TRAIN MODEL model_name CHECKPOINT = 'checkpoint_name'
 ```sql
 TRAIN MODEL my_model CHECKPOINT = 'v1.0'
     ON training_data
-    WHERE status = 'active';
+    WHERE dt = '2026-09-13';
 
 TRAIN MODEL my_model CHECKPOINT = 'v2.0'
     ON training_data
