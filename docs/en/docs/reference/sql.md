@@ -4,6 +4,8 @@ This page covers SQLRec's extended SQL syntax. For ordinary `SELECT`, `INSERT`, 
 
 Table columns, SQL function input fields, and query result columns do not support the `ROW` type, including `ROW` nested inside `ARRAY` or `MAP`.
 
+For queries executed locally by SQLRec, `ORDER BY` sorts `NULL` values last by default in both ascending and descending order. An explicit `NULLS FIRST` or `NULLS LAST` takes precedence. Queries forwarded to Flink follow Flink's ordering semantics.
+
 Find a statement by task:
 
 | What you want to do | Start here |

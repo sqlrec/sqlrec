@@ -70,6 +70,29 @@ public class NormalSqlCompilerTest {
     }
 
     @Test
+    void orderByPutsMissingScoresLastByDefault() throws Exception {
+        CalciteSchema schema = CalciteSchema.createRootSchema(false);
+        String query = """
+                SELECT item_id FROM (VALUES (1, CAST(NULL AS DOUBLE)),
+                    (2, CAST(0.9 AS DOUBLE)), (3, CAST(0.4 AS DOUBLE))) AS candidates(item_id, score)
+                ORDER BY score
+                """;
+        Map<String, List<Integer>> expectedOrders = Map.of(
+                "ASC", List.of(3, 2, 1),
+                "DESC", List.of(2, 3, 1),
+                "DESC LIMIT 1", List.of(2),
+                "DESC NULLS FIRST", List.of(1, 2, 3),
+                "DESC NULLS LAST", List.of(2, 3, 1));
+
+        for (var entry : expectedOrders.entrySet()) {
+            String sql = query + entry.getKey();
+            var bindable = NormalSqlCompiler.getNormalSqlBindable(sql, schema, Consts.DEFAULT_SCHEMA_NAME);
+            var itemIds = bindable.bind(schema, new ExecuteContextImpl(schema)).select(row -> row[0]).toList();
+            assertEquals(entry.getValue(), itemIds, sql);
+        }
+    }
+
+    @Test
     void sortedJoinKeepsUniqueColumnNamesWhenCached() throws Exception {
         CalciteSchema schema = CalciteSchema.createRootSchema(false);
         schema.add(Consts.DEFAULT_SCHEMA_NAME, new AbstractSchema()).add("myTable", new MyTable());

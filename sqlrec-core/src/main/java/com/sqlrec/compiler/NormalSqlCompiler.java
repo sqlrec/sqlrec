@@ -10,6 +10,7 @@ import org.apache.calcite.adapter.enumerable.EnumerableInterpretable;
 import org.apache.calcite.adapter.enumerable.EnumerableRel;
 import org.apache.calcite.adapter.enumerable.EnumerableRelImplementor;
 import org.apache.calcite.config.Lex;
+import org.apache.calcite.config.NullCollation;
 import org.apache.calcite.jdbc.CalciteSchema;
 import org.apache.calcite.jdbc.JavaTypeFactoryImpl;
 import org.apache.calcite.linq4j.tree.ClassDeclaration;
@@ -210,7 +211,7 @@ public class NormalSqlCompiler {
                 getOperatorTable(catalogReader),
                 catalogReader,
                 new SqlTypeFactoryImpl(RelDataTypeSystem.DEFAULT),
-                SqlValidator.Config.DEFAULT
+                SqlValidator.Config.DEFAULT.withDefaultNullCollation(NullCollation.LAST)
         );
     }
 

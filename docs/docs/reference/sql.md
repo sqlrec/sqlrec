@@ -4,6 +4,8 @@
 
 表字段、SQL 函数的输入字段和查询结果列暂不支持 `ROW` 类型，包括 `ARRAY` 或 `MAP` 中嵌套的 `ROW`。
 
+SQLRec 本地执行的 `ORDER BY` 默认将 `NULL` 排在末尾，升序和降序都适用。显式指定的 `NULLS FIRST` 或 `NULLS LAST` 优先。转发给 Flink 的 SQL 遵循 Flink 的排序语义。
+
 按任务查找：
 
 | 你要做什么 | 从这里开始 |
