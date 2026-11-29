@@ -175,7 +175,7 @@ Keep namespace, version, path, and architecture settings consistent between reso
 | `FLINK_SQL_GATEWAY_ADDRESS` | Gateway host; defaults to `NODE_IP` during deployment, and an empty address disables forwarding |
 | `FLINK_SQL_GATEWAY_PORT` | Gateway NodePort and SQLRec connection port, default `30018` |
 | `FLINK_SQL_GATEWAY_CONNECT_TIMEOUT` | SQLRec container runtime setting; connection and RPC read timeout, default `600000` ms (10 minutes) |
-| `SQLREC_THRIFT_PORT` / `SQLREC_REST_PORT` | JDBC/Beeline / REST NodePorts, default `30000` / `30001` |
+| `SQLREC_THRIFT_PORT` / `SQLREC_REST_PORT` | JDBC/Beeline and REST listener ports and NodePorts, default `30000` and `30001` |
 | `RUSTFS_ACCESS_KEY` / `RUSTFS_SECRET_KEY` | Shared S3 credentials |
 | `DEPLOY_TIMEOUT` | Deployment wait timeout, default `3600` seconds |
 
@@ -219,11 +219,15 @@ For multiple accounts, set `AUTH_USERNAME=alice,bob` and `AUTH_PASSWORD=alice-se
 
 Set these values in the container environment or in a file loaded by `bin/server.sh` through `SQLREC_ENV_CONF`. Changes require a restart or redeployment; SQL `SET` and request `params` cannot override them. Deployment templates write credentials into container environment variables, including the rendered YAML.
 
-- HTTP and UI require Basic credentials; missing or incorrect credentials return `401`. `GET /metrics` remains anonymous.
+- HTTP and UI require Basic credentials. Missing or incorrect credentials return `401`. `GET /health` and `GET /metrics` allow anonymous access.
 - Authenticated clients have the same permissions; role-based and per-resource authorization are not available.
 - Basic and SASL PLAIN do not encrypt transport. Use HTTPS or an appropriate TLS tunnel where required.
 
 Client examples, including Beeline and PyHive, are in [Client Connections](../guides/clients.md).
+
+### Health checks
+
+The main SQLRec Deployment uses `GET /health` on the REST port as its readiness probe. The endpoint returns `200` with `{"status":"ok"}`. The Pod receives Service traffic once ready and stops receiving it after three consecutive probe failures. Set `SQLREC_VERSION` to an image version that includes `/health` when using this template.
 
 ### Gateway Forwarding Configuration
 

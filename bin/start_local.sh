@@ -15,7 +15,7 @@ then Minikube discovery. Explicit component settings override defaults;
 empty settings are preserved. SQLREC_ENV_CONF can name an environment file.
 Use JAVA_HOME to select JDK 21+ and JDK_JAVA_OPTIONS for JVM options.
 REST/UI and Thrift use their application defaults (30001 and 30000).
-Override REST_SERVER_PORT or THRIFT_SERVER_PORT as needed.
+Override SQLREC_REST_PORT or SQLREC_THRIFT_PORT as needed.
 Logs default to sqlrec-frontend/target/logs. Press Ctrl+C to stop.
 EOF
     exit 0

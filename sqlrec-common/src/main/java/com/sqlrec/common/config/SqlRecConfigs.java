@@ -61,15 +61,15 @@ public class SqlRecConfigs {
             null,
             Boolean.class
     );
-    public static final ConfigOption<Integer> THRIFT_SERVER_PORT = new ConfigOption<>(
-            "THRIFT_SERVER_PORT",
+    public static final ConfigOption<Integer> SQLREC_THRIFT_PORT = new ConfigOption<>(
+            "SQLREC_THRIFT_PORT",
             30000,
             "port of thrift server",
             null,
             Integer.class
     );
-    public static final ConfigOption<Integer> REST_SERVER_PORT = new ConfigOption<>(
-            "REST_SERVER_PORT",
+    public static final ConfigOption<Integer> SQLREC_REST_PORT = new ConfigOption<>(
+            "SQLREC_REST_PORT",
             30001,
             "port of rest server",
             null,

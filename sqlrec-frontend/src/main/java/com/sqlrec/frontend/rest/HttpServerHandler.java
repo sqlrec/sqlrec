@@ -11,6 +11,7 @@ import com.sqlrec.frontend.utils.RestUtils;
 import io.micrometer.core.instrument.Tags;
 import io.netty.channel.ChannelFuture;
 import io.netty.channel.ChannelFutureListener;
+import io.netty.channel.ChannelHandler;
 import io.netty.channel.ChannelHandlerContext;
 import io.netty.channel.SimpleChannelInboundHandler;
 import io.netty.handler.codec.http.*;
@@ -31,6 +32,7 @@ public class HttpServerHandler extends SimpleChannelInboundHandler<FullHttpReque
     public static final String SQL_V1_PATH = "/sql/v1";
     public static final String API_V1_PREFIX = "/api/v1/";
     public static final String METRICS_PATH = "/metrics";
+    public static final String HEALTH_PATH = "/health";
     public static final String UI_STATIC_PREFIX = "/ui/static/";
     public static final String UI_API_PREFIX = "/ui/api/";
 
@@ -44,6 +46,23 @@ public class HttpServerHandler extends SimpleChannelInboundHandler<FullHttpReque
         this.uiHandler = uiHandler;
     }
 
+    /** Answer probes on the I/O thread even when business requests have filled their queue. */
+    public static ChannelHandler healthProbeHandler() {
+        return new SimpleChannelInboundHandler<FullHttpRequest>() {
+            @Override
+            protected void channelRead0(ChannelHandlerContext ctx, FullHttpRequest request) {
+                if (HttpMethod.GET.equals(request.method()) && HEALTH_PATH.equals(request.uri())) {
+                    long startNanos = System.nanoTime();
+                    writeResponse(ctx, request, healthResponse(), HEALTH_PATH, startNanos);
+                    return;
+                }
+                // Use the business handler for the rest of this connection to preserve response order.
+                ctx.pipeline().remove(this);
+                ctx.fireChannelRead(request.retain());
+            }
+        };
+    }
+
     // Request lifecycle
 
     @Override
@@ -54,9 +73,9 @@ public class HttpServerHandler extends SimpleChannelInboundHandler<FullHttpReque
         FullHttpResponse response;
 
         try {
-            boolean publicMetrics = HttpMethod.GET.equals(request.method())
-                    && METRICS_PATH.equals(decoder.rawPath());
-            if (!publicMetrics && !isAuthenticated(request)) {
+            boolean publicGet = HttpMethod.GET.equals(request.method())
+                    && (METRICS_PATH.equals(decoder.rawPath()) || HEALTH_PATH.equals(decoder.rawPath()));
+            if (!publicGet && !isAuthenticated(request)) {
                 response = RestUtils.error(HttpResponseStatus.UNAUTHORIZED, "authentication required");
                 response.headers().set(HttpHeaderNames.WWW_AUTHENTICATE,
                         "Basic realm=\"SQLRec\", charset=\"UTF-8\"");
@@ -117,6 +136,9 @@ public class HttpServerHandler extends SimpleChannelInboundHandler<FullHttpReque
         if (METRICS_PATH.equals(path)) {
             return requireMethod(request, HttpMethod.GET, this::handleMetrics);
         }
+        if (HEALTH_PATH.equals(path)) {
+            return requireMethod(request, HttpMethod.GET, HttpServerHandler::healthResponse);
+        }
         if (path.startsWith(UI_STATIC_PREFIX) || path.startsWith(UI_API_PREFIX)) {
             return requireMethod(request, HttpMethod.GET, () -> handleUi(request));
         }
@@ -168,6 +190,10 @@ public class HttpServerHandler extends SimpleChannelInboundHandler<FullHttpReque
         return RestUtils.ok(PrometheusMetricsUtils.getPrometheusRegistry().scrape(), "text/plain");
     }
 
+    private static FullHttpResponse healthResponse() {
+        return RestUtils.ok("{\"status\":\"ok\"}");
+    }
+
     private FullHttpResponse handleUi(RequestContext request) throws Exception {
         if (!SqlRecConfigs.ENABLE_REST_UI_API.getValue()) {
             return RestUtils.error(HttpResponseStatus.FORBIDDEN,
@@ -178,7 +204,7 @@ public class HttpServerHandler extends SimpleChannelInboundHandler<FullHttpReque
 
     // Response and metrics
 
-    private void writeResponse(ChannelHandlerContext ctx, FullHttpRequest request,
+    private static void writeResponse(ChannelHandlerContext ctx, FullHttpRequest request,
                                FullHttpResponse response, String path, long startNanos) {
         Tags tags = Tags.of("path", metricsPath(path))
                 .and("method", request.method().name())
@@ -198,7 +224,7 @@ public class HttpServerHandler extends SimpleChannelInboundHandler<FullHttpReque
     }
 
     private static String metricsPath(String path) {
-        if (SQL_V1_PATH.equals(path) || METRICS_PATH.equals(path)) {
+        if (SQL_V1_PATH.equals(path) || METRICS_PATH.equals(path) || HEALTH_PATH.equals(path)) {
             return path;
         }
         if (path.startsWith(API_V1_PREFIX)) {

@@ -23,11 +23,12 @@ public class ThriftServer {
         PrometheusMetricsUtils.initMetrics();
         CalciteSchemaFactory.createCalciteSchema();
 
-        TServerSocket serverTransport = new TServerSocket(SqlRecConfigs.THRIFT_SERVER_PORT.getValue());
+        int port = SqlRecConfigs.SQLREC_THRIFT_PORT.getValue();
+        TServerSocket serverTransport = new TServerSocket(port);
         TCLIServiceImpl serviceImpl = new TCLIServiceImpl();
 
         try {
-            logger.info("Thrift server is running on port {}", SqlRecConfigs.THRIFT_SERVER_PORT.getValue());
+            logger.info("Thrift server is running on port {}", port);
             TThreadPoolServer.Args tArgs = new TThreadPoolServer.Args(serverTransport);
             tArgs.protocolFactory(new TBinaryProtocol.Factory());
             if (Authentication.isEnabled()) {

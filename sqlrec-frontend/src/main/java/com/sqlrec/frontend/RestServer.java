@@ -34,6 +34,7 @@ public class RestServer {
 
     public static void main(String[] args) throws InterruptedException {
         Authentication.validateConfig();
+        int port = SqlRecConfigs.SQLREC_REST_PORT.getValue();
         int businessExecutorThreads = SqlRecConfigs.REST_BUSINESS_EXECUTOR_THREADS.getValue();
         int businessMaxPendingTasks = SqlRecConfigs.REST_BUSINESS_MAX_PENDING_TASKS.getValue();
         validateBusinessExecutorConfig(businessExecutorThreads, businessMaxPendingTasks);
@@ -54,7 +55,7 @@ public class RestServer {
                     .bindTo(MetricsUtils.getCompositeMeterRegistry());
             logger.info(
                     "RestServer is running on port {}, businessExecutorThreads={}, businessMaxPendingTasks={}",
-                    SqlRecConfigs.REST_SERVER_PORT.getValue(),
+                    port,
                     businessExecutorThreads,
                     businessMaxPendingTasks);
             ServerBootstrap b = new ServerBootstrap();
@@ -69,13 +70,14 @@ public class RestServer {
                                     SqlRecConfigs.REST_MAX_CONTENT_LENGTH.getValue()));
                             ch.pipeline().addLast(new IdleStateHandler(
                                     SqlRecConfigs.REST_KEEP_ALIVE_IDLE_TIMEOUT.getValue(), 0, 0));
+                            ch.pipeline().addLast(HttpServerHandler.healthProbeHandler());
                             ch.pipeline().addLast(businessGroup, new HttpServerHandler());
                         }
                     })
                     .option(ChannelOption.SO_BACKLOG, 128)
                     .childOption(ChannelOption.SO_KEEPALIVE, true);
 
-            ChannelFuture f = b.bind(SqlRecConfigs.REST_SERVER_PORT.getValue()).sync();
+            ChannelFuture f = b.bind(port).sync();
             f.channel().closeFuture().sync();
         } finally {
             businessGroup.shutdownGracefully();

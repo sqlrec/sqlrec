@@ -41,7 +41,7 @@ class HttpAuthenticationTest {
     }
 
     @Test
-    void protectsEveryRouteExceptExactMetricsGetBeforeParsingOrDispatch() {
+    void protectsOtherRoutesBeforeParsingOrDispatch() {
         UiHandler ui = mock(UiHandler.class);
         try (var sql = mockStatic(RestSqlExecutor.class);
              var api = mockStatic(RestFunctionExecutor.class)) {
@@ -55,12 +55,33 @@ class HttpAuthenticationTest {
                 assertUnauthorized(channel, request(HttpMethod.GET, "/ui/static/index.html", ""));
                 assertUnauthorized(channel, request(HttpMethod.GET, "/ui/api/functions", ""));
                 assertUnauthorized(channel, request(HttpMethod.POST, "/metrics", ""));
+                assertUnauthorized(channel, request(HttpMethod.POST, "/health", ""));
+                assertUnauthorized(channel, request(HttpMethod.GET, "/health/", ""));
+                assertUnauthorized(channel, request(HttpMethod.GET, "/health%2f", ""));
                 verifyNoInteractions(ui);
                 sql.verifyNoInteractions();
                 api.verifyNoInteractions();
             } finally {
                 channel.finishAndReleaseAll();
             }
+        }
+    }
+
+    @Test
+    void healthIsPublicOnNewAndReusedConnections() {
+        HttpServerHandler business = spy(new HttpServerHandler(mock(UiHandler.class)));
+        EmbeddedChannel channel = new EmbeddedChannel(HttpServerHandler.healthProbeHandler(), business);
+        try {
+            DefaultFullHttpRequest probe = request(HttpMethod.GET, "/health", "");
+            assertHealthy(channel, probe);
+            verify(business, never()).channelRead0(any(), any());
+
+            assertUnauthorized(channel, request(HttpMethod.GET, "/ui/api/functions", ""));
+            DefaultFullHttpRequest subsequentProbe = request(HttpMethod.GET, "/health?probe=true", "");
+            subsequentProbe.headers().set(HttpHeaderNames.AUTHORIZATION, "Basic invalid");
+            assertHealthy(channel, subsequentProbe);
+        } finally {
+            channel.finishAndReleaseAll();
         }
     }
 
@@ -212,6 +233,19 @@ class HttpAuthenticationTest {
             assertEquals("Basic realm=\"SQLRec\", charset=\"UTF-8\"",
                     response.headers().get(HttpHeaderNames.WWW_AUTHENTICATE));
             assertTrue(response.content().toString(CharsetUtil.UTF_8).contains("authentication required"));
+        } finally {
+            response.release();
+        }
+    }
+
+    private static void assertHealthy(EmbeddedChannel channel, DefaultFullHttpRequest request) {
+        channel.writeInbound(request);
+        FullHttpResponse response = channel.readOutbound();
+        assertNotNull(response);
+        try {
+            assertEquals(HttpResponseStatus.OK, response.status());
+            assertEquals("{\"status\":\"ok\"}", response.content().toString(CharsetUtil.UTF_8));
+            assertNull(response.headers().get(HttpHeaderNames.WWW_AUTHENTICATE));
         } finally {
             response.release();
         }

@@ -175,7 +175,7 @@ bash ./deploy/deploy_components.sh
 | `FLINK_SQL_GATEWAY_ADDRESS` | Gateway 主机地址；部署时默认 `NODE_IP`，空地址禁用转发 |
 | `FLINK_SQL_GATEWAY_PORT` | Gateway NodePort 和 SQLRec 连接端口，默认 `30018` |
 | `FLINK_SQL_GATEWAY_CONNECT_TIMEOUT` | SQLRec 容器运行时配置；连接和 RPC 读取超时，默认 `600000` 毫秒（10 分钟） |
-| `SQLREC_THRIFT_PORT` / `SQLREC_REST_PORT` | JDBC/Beeline / REST NodePort，默认 `30000` / `30001` |
+| `SQLREC_THRIFT_PORT` / `SQLREC_REST_PORT` | JDBC/Beeline / REST 的进程监听端口和 NodePort，默认 `30000` / `30001` |
 | `RUSTFS_ACCESS_KEY` / `RUSTFS_SECRET_KEY` | 共享 S3 凭据 |
 | `DEPLOY_TIMEOUT` | 部署等待超时，默认 `3600` 秒 |
 
@@ -219,11 +219,15 @@ AUTH_ENABLED=true AUTH_USERNAME=alice AUTH_PASSWORD='replace-with-your-password'
 
 配置可直接写入容器环境，也可放入由 `bin/server.sh` 通过 `SQLREC_ENV_CONF` 加载的环境文件。修改后重启或重新部署，SQL `SET` 和请求 `params` 不能覆盖。部署模板将凭证写入容器环境变量，渲染后的 YAML 也包含凭证。
 
-- HTTP 和 UI 使用 Basic 认证，缺少或错误凭证返回 `401`；`GET /metrics` 仍匿名开放。
+- HTTP 和 UI 使用 Basic 认证，缺少或错误凭证返回 `401`。`GET /health` 和 `GET /metrics` 允许匿名访问。
 - 所有认证客户端拥有相同能力，尚无角色或资源级权限控制。
 - Basic 和 SASL PLAIN 不加密传输，需要时使用 HTTPS 或 TLS 隧道保护连接。
 
 Beeline、PyHive 等客户端示例见[客户端连接](../guides/clients.md)。
+
+### 健康检查
+
+SQLRec 主部署通过就绪探针请求 REST 端口的 `GET /health`。该接口返回 `200` 和 `{"status":"ok"}`。Pod 就绪后才接收 Service 流量，运行中连续探测失败 3 次后暂停接收流量。使用此模板部署时，通过 `SQLREC_VERSION` 选择包含 `/health` 接口的新镜像。
 
 ### Gateway 转发配置
 
