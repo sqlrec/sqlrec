@@ -61,16 +61,14 @@ public class CallSqlRecApiFunction {
                 url, inputs, context.getVariables());
         List<Map<String, Object>> dataRows = response.getData();
 
-        if (dataRows == null || dataRows.isEmpty()) {
-            String msg = response.getMsg();
+        String msg = response.getMsg();
+        if (dataRows == null || (dataRows.isEmpty() && msg != null && !msg.isBlank())) {
             throw new RuntimeException("remote sqlrec api call failed: "
-                    + (msg == null ? "remote api returned empty data" : msg));
+                    + (msg == null || msg.isBlank() ? "remote api response is missing data" : msg));
         }
 
-        // infer output fields from response rows
         List<RelDataTypeField> dataFields = JsonRows.inferFields(dataRows);
 
-        // Decode inferred and explicitly declared schemas with the same conversion policy.
         var outputSchema = new SqlTypeFactoryImpl(RelDataTypeSystem.DEFAULT).createStructType(dataFields);
         List<Object[]> outRows = new ArrayList<>(dataRows.size());
         for (Map<String, Object> rowMap : dataRows) {

@@ -10,6 +10,7 @@ import org.junit.jupiter.api.Test;
 import java.lang.reflect.Type;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 
@@ -120,6 +121,26 @@ public class JsonRowEncodingTest {
         assertEquals("{\"id\":1}", JsonRows.encodeRowByFields(new Object[]{1, null},
                 List.of(DataTypeUtils.getRelDataTypeField("id", 0, SqlTypeName.INTEGER),
                         DataTypeUtils.getRelDataTypeField("country", 1, SqlTypeName.VARCHAR))));
+    }
+
+    @Test
+    void nestedEncodingPreservesArrayPositionsAndUsesEachFormatsNullPolicy() {
+        var matrix = List.of(Collections.singletonList(null), List.of(9007199254740993L));
+        var attributes = Collections.singletonMap("score", null);
+        var row = new Object[]{matrix, attributes};
+        var fields = List.of(new FieldSchema("matrix", "ARRAY<ARRAY<BIGINT>>"),
+                new FieldSchema("attributes", "MAP<VARCHAR,BIGINT>"));
+        var dataFields = List.of(DataTypeUtils.getRelDataTypeField("matrix", 0, fields.get(0).getType()),
+                DataTypeUtils.getRelDataTypeField("attributes", 1, fields.get(1).getType()));
+
+        assertEquals("{\"matrix\":[[null],[9007199254740993]],\"attributes\":{}}", JsonRows.encodeRow(row, fields));
+        String request = "[{\"matrix\":[[null],[9007199254740993]],\"attributes\":{\"score\":null}}]";
+        assertEquals(request, JsonRows.encodeRows(Collections.singletonList(row), fields, dataFields));
+        var namedRow = new java.util.LinkedHashMap<String, Object>();
+        namedRow.put("matrix", matrix);
+        namedRow.put("attributes", attributes);
+        assertEquals(request, JsonRows.encodeRows(List.of(namedRow)));
+        assertEquals("[]", JsonRows.encodeRows(List.of()));
     }
 
     private List<RelDataTypeField> createTestDataFields() {

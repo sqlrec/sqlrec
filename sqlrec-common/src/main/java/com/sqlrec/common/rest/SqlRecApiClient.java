@@ -50,8 +50,8 @@ public final class SqlRecApiClient {
      * return the parsed {@link ExecuteData} response.
      *
      * <p>The caller is responsible for inspecting {@link ExecuteData#getData()} and
-     * {@link ExecuteData#getMsg()} to decide whether the call succeeded; an empty/null
-     * {@code data} typically indicates a remote-side failure described by {@code msg}.
+     * {@link ExecuteData#getMsg()} to decide whether the call succeeded. An empty
+     * {@code data} list can represent a successful result with zero rows.
      *
      * @param url        remote API url
      * @param data       input tables keyed by table name, each table is a list of row maps (may be {@code null})

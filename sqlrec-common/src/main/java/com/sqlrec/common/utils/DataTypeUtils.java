@@ -248,7 +248,7 @@ public class DataTypeUtils {
         SqlTypeName secondType = second.getSqlTypeName();
         if (firstType != secondType) {
             if (allowRowConversion) {
-                return SqlTypeName.STRING_TYPES.contains(firstType)
+                return secondType == SqlTypeName.NULL || SqlTypeName.STRING_TYPES.contains(firstType)
                         || (SqlTypeName.NUMERIC_TYPES.contains(firstType) && SqlTypeName.NUMERIC_TYPES.contains(secondType));
             }
             return SqlTypeName.STRING_TYPES.contains(firstType) && SqlTypeName.STRING_TYPES.contains(secondType);

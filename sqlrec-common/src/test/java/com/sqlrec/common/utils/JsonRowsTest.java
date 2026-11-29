@@ -2,7 +2,11 @@ package com.sqlrec.common.utils;
 
 import com.google.gson.JsonObject;
 import com.google.gson.JsonSyntaxException;
+import com.sqlrec.common.rest.ExecuteData;
 import com.sqlrec.common.schema.FieldSchema;
+import org.apache.calcite.rel.type.RelDataTypeSystem;
+import org.apache.calcite.sql.type.SqlTypeFactoryImpl;
+import org.apache.calcite.sql.type.SqlTypeName;
 import org.junit.jupiter.api.Test;
 
 import java.math.BigDecimal;
@@ -80,6 +84,70 @@ class JsonRowsTest {
 
         assertArrayEquals(new Object[]{Arrays.asList(Arrays.asList(0.25d, null), null, List.of(), null),
                 List.of(), null, null}, row);
+    }
+
+    @Test
+    void decodesApiRowsWithInferredTypesWithoutLosingEmptyArrays() {
+        var data = JsonUtils.fromJson(
+                "{\"data\":[{\"empty\":[],\"nullElements\":[null],\"nullValue\":null,\"text\":\"[]\"}]}",
+                ExecuteData.class).getData();
+        var typeFactory = new SqlTypeFactoryImpl(RelDataTypeSystem.DEFAULT);
+        var schema = typeFactory.createStructType(JsonRows.inferFields(data));
+
+        assertArrayEquals(new Object[]{List.of(), Collections.singletonList(null), null, "[]"},
+                JsonRows.decode(data.get(0), schema));
+    }
+
+    @Test
+    void decodesAnyWithoutCoercingNativeValues() {
+        var typeFactory = new SqlTypeFactoryImpl(RelDataTypeSystem.DEFAULT);
+        var schema = typeFactory.builder().add("value", SqlTypeName.ANY).build();
+        var nativeValue = Map.of("items", List.of(1L, true));
+        assertSame(nativeValue, JsonRows.decode(Map.of("value", nativeValue), schema)[0]);
+        assertEquals(nativeValue, JsonRows.decode("{\"value\":{\"items\":[1,true]}}", schema)[0]);
+        assertNull(JsonRows.decode("{\"value\":null}", schema)[0]);
+    }
+
+    @Test
+    void decodesNativeArraysAndJsonTextAccordingToTheDeclaredType() {
+        var typeFactory = new SqlTypeFactoryImpl(RelDataTypeSystem.DEFAULT);
+        var schema = DataTypeUtils.getRelDataType(typeFactory, List.of(new FieldSchema("ids", "ARRAY<INTEGER>"),
+                new FieldSchema("text", "CHAR(10)"), new FieldSchema("scalar", "INTEGER"),
+                new FieldSchema("mapping", "MAP<INTEGER,BIGINT>"), new FieldSchema("wrongShape", "MAP<INTEGER,BIGINT>")));
+        var values = Map.of("ids", new int[]{1, 2}, "text", new long[]{1, 2}, "scalar", new int[]{1},
+                "mapping", "{\"3\":7}", "wrongShape", "[]");
+
+        assertArrayEquals(new Object[]{List.of(1, 2), "[1,2]", null, Map.of(3, 7L), null},
+                JsonRows.decode(values, schema));
+    }
+
+    @Test
+    void decodesSingleJsonObjectByFieldNameAndRejectsMalformedObjects() {
+        JsonObject object = JsonRows.readObjects("{\"flag\":true,\"id\":7}").get(0);
+        assertArrayEquals(new Object[]{7, true, null}, JsonRows.decode(object, fields));
+        assertThrows(JsonSyntaxException.class, () -> JsonRows.decode("{\"id\":", fields));
+    }
+
+    @Test
+    void validatesNullabilityAtEachNestedArrayLevel() {
+        var source = JsonRows.inferFields(List.of(Map.of("matrix", List.of(List.of())))).get(0);
+        var nullable = DataTypeUtils.getRelDataType("ARRAY<ARRAY<BIGINT>>");
+        var field = JsonRows.nestedArrayConversion(nullable, source);
+        assertNotNull(field);
+        assertNull(JsonRows.nestedArrayConversion(DataTypeUtils.getRelDataType("VARCHAR"), source));
+        assertNull(JsonRows.nestedArrayConversion(DataTypeUtils.getRelDataType("ARRAY<BIGINT>"), source));
+        assertNull(JsonRows.nestedArrayConversion(nullable, DataTypeUtils.getRelDataTypeField("matrix", 0, "VARCHAR")));
+
+        assertEquals(Arrays.asList(null, Collections.singletonList(null), List.of(7L)),
+                field.decodeArray("[null,[null],[7]]", nullable));
+        assertNull(field.decodeArray(null, nullable));
+        var requiredArray = DataTypeUtils.getRelDataType("ARRAY<ARRAY<BIGINT>> NOT NULL");
+        var requiredInner = DataTypeUtils.getRelDataType("ARRAY<ARRAY<BIGINT> NOT NULL>");
+        var requiredElement = DataTypeUtils.getRelDataType("ARRAY<ARRAY<BIGINT NOT NULL>>");
+        assertThrows(IllegalArgumentException.class, () -> field.decodeArray(null, requiredArray));
+        assertThrows(IllegalArgumentException.class, () -> field.decodeArray("[null]", requiredInner));
+        assertThrows(IllegalArgumentException.class, () -> field.decodeArray("[[null]]", requiredElement));
+        assertEquals(List.of(List.of()), field.decodeArray("[[]]", requiredElement));
     }
 
     @Test

@@ -108,25 +108,19 @@ public class SqlRecApiClientUnitTest {
     }
 
     /**
-     * Test successful function API call: HTTP 200 + valid ExecuteData JSON response.
+     * An empty result list must remain distinguishable from missing or null data.
      */
     @Test
-    public void testCallFunctionApiSuccess() throws IOException {
-        // Mock the HTTP call chain
+    void callFunctionApiDistinguishesEmptyResultFromMissingData() throws IOException {
         when(mockHttpClient.newCall(any(Request.class))).thenReturn(mockCall);
         when(mockCall.execute()).thenReturn(mockResponse);
         when(mockResponse.isSuccessful()).thenReturn(true);
         when(mockResponse.body()).thenReturn(mockBody);
-        when(mockBody.string()).thenReturn("{\"data\":[],\"status\":\"ok\"}");
+        when(mockBody.string()).thenReturn("{\"data\":[]}", "{}", "{\"data\":null}");
 
-        // Build input data
-        Map<String, List<Map<String, Object>>> data = new HashMap<>();
-
-        ExecuteData result = SqlRecApiClient.callFunctionApi(
-                "http://test", data, null);
-
-        // Assert the returned ExecuteData is not null
-        assertNotNull(result);
+        assertEquals(List.of(), SqlRecApiClient.callFunctionApi("http://test", Map.of()).getData());
+        assertNull(SqlRecApiClient.callFunctionApi("http://test", Map.of()).getData());
+        assertNull(SqlRecApiClient.callFunctionApi("http://test", Map.of()).getData());
     }
 
     /**

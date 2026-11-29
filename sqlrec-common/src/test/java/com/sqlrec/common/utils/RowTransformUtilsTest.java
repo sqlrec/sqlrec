@@ -5,6 +5,8 @@ import org.apache.calcite.linq4j.Enumerable;
 import org.apache.calcite.linq4j.Enumerator;
 import org.apache.calcite.linq4j.Linq4j;
 import org.apache.calcite.rel.type.RelDataTypeField;
+import org.apache.calcite.rel.type.RelDataTypeSystem;
+import org.apache.calcite.sql.type.SqlTypeFactoryImpl;
 import org.apache.calcite.sql.type.SqlTypeName;
 import org.junit.jupiter.api.Test;
 
@@ -152,6 +154,31 @@ class RowTransformUtilsTest {
                 DataTypeUtils.getRelDataTypeField("xs", 0, "ARRAY<ARRAY<VARCHAR>>"));
         assertThrows(RuntimeException.class,
                 () -> RowTransformUtils.adaptRowsToSchema(Collections.emptyList(), desired, given));
+    }
+
+    @Test
+    void acceptsMissingSourceSchemaOnlyWhenThereAreNoRows() {
+        var desired = List.of(DataTypeUtils.getRelDataTypeField("id", 0, "BIGINT"));
+        assertTrue(RowTransformUtils.adaptRowsToSchema(Linq4j.emptyEnumerable(), desired, List.of()).isEmpty());
+
+        var failure = assertThrows(RuntimeException.class, () -> RowTransformUtils.adaptRowsToSchema(
+                Collections.singletonList(new Object[]{1L}), desired, List.of()));
+        assertTrue(failure.getMessage().contains("desired field not found in given fields: id"));
+    }
+
+    @Test
+    void adaptsArraysWithUnknownElementTypeToDeclaredArrayType() {
+        var typeFactory = new SqlTypeFactoryImpl(RelDataTypeSystem.DEFAULT);
+        var unknownArray = typeFactory.createArrayType(typeFactory.createSqlType(SqlTypeName.NULL), -1);
+        var given = typeFactory.builder().add("xs", unknownArray).build().getFieldList();
+        var desired = List.of(DataTypeUtils.getRelDataTypeField("xs", 0, "ARRAY<BIGINT>"));
+        var source = List.of(new Object[]{List.of()}, new Object[]{Collections.singletonList(null)}, new Object[]{null});
+
+        var rows = RowTransformUtils.adaptRowsToSchema(source, desired, given);
+
+        assertArrayEquals(new Object[]{List.of()}, rows.get(0));
+        assertArrayEquals(new Object[]{Collections.singletonList(null)}, rows.get(1));
+        assertArrayEquals(new Object[]{null}, rows.get(2));
     }
 
     @Test

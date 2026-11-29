@@ -240,8 +240,16 @@ public final class RowTransformUtils {
             throw new RuntimeException(
                     "adaptRowsToSchema failed, rows/desiredFields/givenFields must not be null");
         }
+        // A zero-row result without a source schema can use the destination schema as-is.
+        if (given.isEmpty() && !desired.isEmpty()) {
+            try (var source = Linq4j.iterableEnumerator(rows)) {
+                if (!source.moveNext()) {
+                    return new ArrayList<>();
+                }
+            }
+        }
         int[] mapping = mapping(desired, given);
-        return mapRows(rows, row -> row == null ? null : adaptRow(row, desired, mapping));
+        return mapRows(rows, row -> row == null ? null : adaptRow(row, desired, given, mapping));
     }
 
     private static <T> List<T> mapRows(Iterable<Object[]> rows, Function1<Object[], T> mapper) {
@@ -276,13 +284,17 @@ public final class RowTransformUtils {
     private static Object[] adaptRow(
             Object[] row,
             List<RelDataTypeField> desired,
+            List<RelDataTypeField> given,
             int[] mapping
     ) {
         Object[] result = new Object[desired.size()];
         for (int i = 0; i < desired.size(); i++) {
             int sourceIndex = mapping[i];
             if (sourceIndex < row.length) {
-                result[i] = convertValue(row[sourceIndex], desired.get(i).getType());
+                RelDataType target = desired.get(i).getType();
+                var nestedArray = JsonRows.nestedArrayConversion(target, given.get(sourceIndex));
+                result[i] = nestedArray == null ? convertValue(row[sourceIndex], target)
+                        : nestedArray.decodeArray(row[sourceIndex], target);
             }
         }
         return result;
@@ -324,11 +336,12 @@ public final class RowTransformUtils {
     }
 
     private static void checkCompatible(RelDataTypeField desired, RelDataTypeField given) {
-        if (given.getType().getSqlTypeName() == SqlTypeName.NULL
-                || DataTypeUtils.compatibleTypes(desired.getType(), given.getType(), true)) {
+        var nestedArray = JsonRows.nestedArrayConversion(desired.getType(), given);
+        RelDataType sourceType = nestedArray == null ? given.getType() : nestedArray.arrayType;
+        if (DataTypeUtils.compatibleTypes(desired.getType(), sourceType, true)) {
             return;
         }
         throw new RuntimeException("adaptRowsToSchema failed, incompatible field type for '"
-                + desired.getName() + "': desired " + desired.getType() + ", given " + given.getType());
+                + desired.getName() + "': desired " + desired.getType() + ", given " + sourceType);
     }
 }

@@ -12,7 +12,9 @@ import com.google.gson.stream.JsonReader;
 import com.google.gson.stream.JsonToken;
 import com.sqlrec.common.schema.FieldSchema;
 import org.apache.calcite.rel.type.RelDataType;
+import org.apache.calcite.rel.type.RelDataTypeFactory;
 import org.apache.calcite.rel.type.RelDataTypeField;
+import org.apache.calcite.rel.type.RelDataTypeFieldImpl;
 import org.apache.calcite.rel.type.RelDataTypeSystem;
 import org.apache.calcite.sql.type.SqlTypeFactoryImpl;
 import org.apache.calcite.sql.type.SqlTypeName;
@@ -25,7 +27,9 @@ import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
+import java.util.function.BiFunction;
 import java.util.function.Function;
 
 /** Reads, infers the schema of, and encodes named rows used in JSON. */
@@ -164,78 +168,153 @@ public final class JsonRows {
         return value instanceof String ? unwrap(JsonParser.parseString((String) value)) : value;
     }
 
-    /** Uses column names in encounter order and gives all-null columns the NULL type. */
+    /** Uses encounter order and preserves unknown array element types as NULL. */
     public static List<RelDataTypeField> inferFields(List<Map<String, Object>> rows) {
         if (rows == null || rows.isEmpty()) {
             return new ArrayList<>();
         }
-        List<FieldSchema> schema = inferFields(rows, Map::keySet, name -> {
+        var typeFactory = new SqlTypeFactoryImpl(RelDataTypeSystem.DEFAULT);
+        return inferFields(rows, Map::keySet, (name, index) -> {
             List<Object> values = new ArrayList<>(rows.size());
             for (Map<String, Object> row : rows) {
                 values.add(row.get(name));
             }
-            return inferJavaType(values);
+            RelDataType type = inferJavaType(values, typeFactory);
+            if (isNestedArray(type)) {
+                // Keep the JSON-text representation available to callers that use VARCHAR.
+                return new NestedArrayField(name, index, nullableType(typeFactory, SqlTypeName.VARCHAR), type);
+            }
+            return new RelDataTypeFieldImpl(name, index, type);
         });
-        return new ArrayList<>(resolveSchema(schema).getFieldList());
+    }
+
+    static NestedArrayField nestedArrayConversion(RelDataType target, RelDataTypeField source) {
+        return source instanceof NestedArrayField && isNestedArray(target) ? (NestedArrayField) source : null;
+    }
+
+    private static boolean isNestedArray(RelDataType type) {
+        return type.getSqlTypeName() == SqlTypeName.ARRAY
+                && type.getComponentType().getSqlTypeName() == SqlTypeName.ARRAY;
+    }
+
+    static final class NestedArrayField extends RelDataTypeFieldImpl {
+        final RelDataType arrayType;
+
+        NestedArrayField(String name, int index, RelDataType textType, RelDataType arrayType) {
+            super(name, index, textType);
+            this.arrayType = arrayType;
+        }
+
+        Object decodeArray(Object value, RelDataType target) {
+            Object decoded = decodeValue(value, target);
+            checkArrayNullability(decoded, target);
+            return decoded;
+        }
+
+        private static void checkArrayNullability(Object value, RelDataType type) {
+            if (value == null && !type.isNullable()) {
+                throw new IllegalArgumentException("Cannot convert null to " + type.getFullTypeString());
+            }
+            if (value instanceof List<?> && type.getSqlTypeName() == SqlTypeName.ARRAY) {
+                for (Object element : (List<?>) value) {
+                    checkArrayNullability(element, type.getComponentType());
+                }
+            }
+        }
     }
 
     /** Uses JSON keys in encounter order and widens mixed numeric literals to DOUBLE. */
     public static List<FieldSchema> inferJsonFields(List<JsonObject> objects) {
-        return inferFields(objects, JsonObject::keySet, name -> {
+        return inferFields(objects, JsonObject::keySet, (name, index) -> {
             List<JsonElement> values = new ArrayList<>(objects.size());
             for (JsonObject object : objects) {
                 values.add(object.get(name));
             }
-            return inferJsonType(values);
+            return new FieldSchema(name, inferJsonType(values));
         });
     }
 
-    private static <T> List<FieldSchema> inferFields(
-            List<T> rows, Function<T, Set<String>> getNames, Function<String, String> inferType) {
+    private static <T, F> List<F> inferFields(
+            List<T> rows, Function<T, Set<String>> getNames, BiFunction<String, Integer, F> inferField) {
         Set<String> names = new LinkedHashSet<>();
         for (T row : rows) {
             names.addAll(getNames.apply(row));
         }
-        List<FieldSchema> fields = new ArrayList<>(names.size());
+        List<F> fields = new ArrayList<>(names.size());
         for (String name : names) {
-            fields.add(new FieldSchema(name, inferType.apply(name)));
+            fields.add(inferField.apply(name, fields.size()));
         }
         return fields;
     }
 
-    private static String inferJavaType(List<?> values) {
+    private static RelDataType inferJavaType(List<?> values, RelDataTypeFactory factory) {
         for (Object value : values) {
             if (value == null) {
                 continue;
             }
-            if (value instanceof List) {
+            if (value instanceof List<?>) {
                 List<Object> elements = new ArrayList<>();
+                boolean arraysOnly = true;
                 for (Object candidate : values) {
-                    if (candidate instanceof List) {
+                    if (candidate instanceof List<?>) {
                         elements.addAll((List<?>) candidate);
+                    } else if (candidate != null) {
+                        arraysOnly = false;
                     }
                 }
-                // Empty and nested Java lists retain their JSON-text fallback.
-                for (Object element : elements) {
-                    if (element != null) {
-                        return element instanceof Map || element instanceof List ? "VARCHAR"
-                                : "ARRAY<" + inferJavaType(elements) + ">";
-                    }
+                Object firstElement = elements.stream().filter(Objects::nonNull).findFirst().orElse(null);
+                if (firstElement instanceof Map || (firstElement == null && !arraysOnly)) {
+                    return nullableType(factory, SqlTypeName.VARCHAR);
                 }
-                return "VARCHAR";
+                if (firstElement instanceof List<?>) {
+                    RelDataType elementType = arraysOnly ? inferNestedArray(elements, factory) : null;
+                    return elementType == null ? nullableType(factory, SqlTypeName.VARCHAR)
+                            : nullableArray(factory, elementType);
+                }
+                RelDataType elementType = inferJavaType(elements, factory);
+                return nullableArray(factory, elementType);
             }
             if (value instanceof Number) {
                 for (Object candidate : values) {
                     if (candidate instanceof Number && !(candidate instanceof Byte || candidate instanceof Short
                             || candidate instanceof Integer || candidate instanceof Long)) {
-                        return "DOUBLE";
+                        return nullableType(factory, SqlTypeName.DOUBLE);
                     }
                 }
-                return "BIGINT";
+                return nullableType(factory, SqlTypeName.BIGINT);
             }
-            return value instanceof Boolean ? "BOOLEAN" : "VARCHAR";
+            return nullableType(factory, value instanceof Boolean ? SqlTypeName.BOOLEAN : SqlTypeName.VARCHAR);
         }
-        return "NULL";
+        return nullableType(factory, SqlTypeName.NULL);
+    }
+
+    private static RelDataType nullableType(RelDataTypeFactory factory, SqlTypeName type) {
+        return factory.createTypeWithNullability(factory.createSqlType(type), true);
+    }
+
+    /** Finds a consistent array shape across sibling arrays and across rows. */
+    private static RelDataType inferNestedArray(List<?> values, RelDataTypeFactory factory) {
+        List<Object> elements = new ArrayList<>();
+        for (Object value : values) {
+            if (value instanceof List<?>) {
+                elements.addAll((List<?>) value);
+            } else if (value != null) {
+                return null;
+            }
+        }
+        RelDataType elementType;
+        if (elements.stream().anyMatch(List.class::isInstance)) {
+            elementType = inferNestedArray(elements, factory);
+        } else if (elements.stream().anyMatch(Map.class::isInstance)) {
+            return null;
+        } else {
+            elementType = inferJavaType(elements, factory);
+        }
+        return elementType == null ? null : nullableArray(factory, elementType);
+    }
+
+    private static RelDataType nullableArray(RelDataTypeFactory factory, RelDataType elementType) {
+        return factory.createTypeWithNullability(factory.createArrayType(elementType, -1), true);
     }
 
     private static String inferJsonType(List<JsonElement> values) {

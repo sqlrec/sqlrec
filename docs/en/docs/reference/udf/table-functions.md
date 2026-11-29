@@ -474,10 +474,10 @@ SELECT * FROM remote_rec;
 **Notes**:
 - `url` must not be empty and must point to a valid SQLRec API endpoint
 - At least one input table is required, and each input table must have a name
-- An exception is thrown when the remote API call fails (empty data or error message returned)
+- A successful `data: []` response produces a zero-row table with the `LIKE` schema. HTTP errors, a missing `data` field, and errors reported alongside an empty result raise exceptions
 - The input table name must match the input table placeholder in the remote function definition
 - This example assumes an input named `user_info` and outputs `item_id BIGINT, score DOUBLE`; adjust both to the remote contract
-- `LIKE` supplies the return schema at compile time and keeps the remote API call in the execution phase. The template determines the type of a column even when all of its values are `NULL`
+- `LIKE` supplies the return schema at compile time and keeps the remote API call in the execution phase. The template determines column types even when all values are `NULL` or empty arrays
 - The function API represents SQL `NULL` values as JSON `null` in response `data` rows
 
 ---

@@ -80,10 +80,60 @@ class JsonRowInferenceTest {
         List<RelDataTypeField> fields = JsonRows.inferFields(Arrays.asList(first, second));
         assertEquals(Arrays.asList("id", "empty", "nested", "values", "late"),
                 fields.stream().map(RelDataTypeField::getName).collect(Collectors.toList()));
-        assertEquals(List.of(SqlTypeName.BIGINT, SqlTypeName.VARCHAR, SqlTypeName.VARCHAR,
+        assertEquals(List.of(SqlTypeName.BIGINT, SqlTypeName.ARRAY, SqlTypeName.VARCHAR,
                         SqlTypeName.ARRAY, SqlTypeName.BOOLEAN),
                 fields.stream().map(field -> field.getType().getSqlTypeName()).collect(Collectors.toList()));
+        assertEquals(SqlTypeName.NULL, fields.get(1).getType().getComponentType().getSqlTypeName());
         assertEquals(SqlTypeName.BIGINT, fields.get(3).getType().getComponentType().getSqlTypeName());
+    }
+
+    @Test
+    void infersNativeNestedArraysAcrossRowsAndKeepsTheirTextSchema() {
+        var fields = JsonRows.inferFields(List.of(
+                Map.of("matrix", Arrays.asList(null, List.of()), "cube", List.of(List.of(List.of()))),
+                Map.of("matrix", List.of(List.of(7L)), "cube", List.of(List.of(List.of("value"))))));
+        var matrix = JsonRows.nestedArrayConversion(DataTypeUtils.getRelDataType("ARRAY<ARRAY<BIGINT>>"),
+                fields.stream().filter(field -> field.getName().equals("matrix")).findFirst().orElseThrow());
+        var cube = JsonRows.nestedArrayConversion(DataTypeUtils.getRelDataType("ARRAY<ARRAY<ARRAY<VARCHAR>>>"),
+                fields.stream().filter(field -> field.getName().equals("cube")).findFirst().orElseThrow());
+
+        assertNotNull(matrix);
+        assertNotNull(cube);
+        assertEquals(SqlTypeName.VARCHAR, matrix.getType().getSqlTypeName());
+        assertEquals(DataTypeUtils.getRelDataType("ARRAY<ARRAY<BIGINT>>"), matrix.arrayType);
+        assertEquals(DataTypeUtils.getRelDataType("ARRAY<ARRAY<ARRAY<VARCHAR>>>"), cube.arrayType);
+    }
+
+    @Test
+    void fallsBackToTextForMixedArrayShapesAndObjectElements() {
+        var desired = DataTypeUtils.getRelDataType("ARRAY<ARRAY<BIGINT>>");
+        List<List<Map<String, Object>>> cases = List.of(
+                List.of(Map.of("value", List.of(List.of(1L), 2L))),
+                List.of(Map.of("value", List.of(List.of(List.of(1L), 2L)))),
+                List.of(Map.of("value", List.of(List.of(Map.of("id", 1L))))),
+                List.of(Map.of("value", List.of(List.of(1L))), Map.of("value", "[[2]]")),
+                List.of(Map.of("value", List.of()), Map.of("value", 2L)));
+        for (var rows : cases) {
+            var field = JsonRows.inferFields(rows).get(0);
+            assertEquals(SqlTypeName.VARCHAR, field.getType().getSqlTypeName(), rows.toString());
+            assertNull(JsonRows.nestedArrayConversion(desired, field), rows.toString());
+        }
+    }
+
+    @Test
+    void infersBigintForNativeIntegralWrappersAndSkipsNullArrayRows() {
+        var fields = JsonRows.inferFields(List.of(Map.of("value", List.of((byte) 1, (short) 2, 3, 4L)),
+                Collections.singletonMap("value", null)));
+        assertEquals(DataTypeUtils.getRelDataType("ARRAY<BIGINT>"), fields.get(0).getType());
+    }
+
+    @Test
+    void infersJsonTextForNullOrObjectColumnsAndSkipsUnrelatedValueShapes() {
+        var fields = JsonRows.inferJsonFields(JsonRows.readObjects(
+                "[{\"id\":1,\"samples\":[1],\"name\":\"x\",\"object\":{},\"unknown\":null},"
+                        + "{\"id\":false,\"samples\":false}]"));
+        assertEquals(List.of("BIGINT", "ARRAY<BIGINT>", "VARCHAR", "VARCHAR", "VARCHAR"),
+                fields.stream().map(FieldSchema::getType).collect(Collectors.toList()));
     }
 
     @Test
