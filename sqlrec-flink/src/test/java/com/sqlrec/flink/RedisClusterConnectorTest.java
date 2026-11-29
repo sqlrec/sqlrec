@@ -143,7 +143,10 @@ class RedisClusterConnectorTest {
         );
 
         List<Row> rows = collectRows(result);
-        assertTrue(rows.size() >= 1, "Should retrieve at least one click from Redis cluster list");
+        assertEquals(3, rows.size());
+        assertEquals(List.of(2001L, 2002L, 2003L), rows.stream()
+                .map(row -> (Long) row.getField(1)).sorted().collect(Collectors.toList()));
+        rows.forEach(row -> assertEquals(userId, row.getField(0)));
     }
 
     // ---- Source: Lookup join with multiple fields ----

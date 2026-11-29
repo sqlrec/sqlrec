@@ -93,9 +93,13 @@ class JdbcCalciteTableTest {
     }
 
     @Test
-    void testAsQueryableThrows() {
+    void asQueryableReturnsRowsFromJdbc() {
         JdbcCalciteTable table = new JdbcCalciteTable(jdbcConfig);
-        table.asQueryable(null, null, "test");
+        List<Object[]> rows = table.<Object[]>asQueryable(null, null, "test").toList();
+        rows.sort(Comparator.comparingInt(row -> ((Number) row[0]).intValue()));
+        assertEquals(2, rows.size());
+        assertArrayEquals(new Object[]{1, "alice", 20}, rows.get(0));
+        assertArrayEquals(new Object[]{2, "bob", 25}, rows.get(1));
     }
 
     @Test

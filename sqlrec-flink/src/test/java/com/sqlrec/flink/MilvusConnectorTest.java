@@ -31,6 +31,7 @@ import org.junit.jupiter.api.extension.RegisterExtension;
 
 import java.util.Arrays;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -144,6 +145,10 @@ class MilvusConnectorTest {
     }
 
     private void createMilvusTable(StreamTableEnvironment tEnv, String tableName) {
+        createMilvusTable(tEnv, tableName, 100);
+    }
+
+    private void createMilvusTable(StreamTableEnvironment tEnv, String tableName, int batchSize) {
         tEnv.executeSql(
                 "CREATE TABLE " + tableName + " (\n" +
                 "  id BIGINT,\n" +
@@ -157,7 +162,7 @@ class MilvusConnectorTest {
                 "  'token' = '" + MILVUS_TOKEN + "',\n" +
                 "  'database' = '" + MILVUS_DB + "',\n" +
                 "  'collection' = '" + TEST_COLLECTION + "',\n" +
-                "  'batch-size' = '100',\n" +
+                "  'batch-size' = '" + batchSize + "',\n" +
                 "  'flush-interval' = '5'\n" +
                 ")"
         );
@@ -194,6 +199,8 @@ class MilvusConnectorTest {
                 "  (" + (baseId + 2) + ", 'Movie C', ARRAY['action', 'horror'], " + generateEmbeddingLiteral(baseId + 2) + ")"
         );
         insertResult.await();
+        assertStoredTitles(tEnv, "milvus_items", Map.of(
+                baseId, "Movie A", baseId + 1, "Movie B", baseId + 2, "Movie C"));
     }
 
     // ---- Sink: Batch INSERT ----
@@ -201,19 +208,22 @@ class MilvusConnectorTest {
     @Test
     void testBatchInsert() throws Exception {
         StreamTableEnvironment tEnv = createTableEnv();
-        createMilvusTable(tEnv, "milvus_batch");
+        createMilvusTable(tEnv, "milvus_batch", 2);
 
         long baseId = System.currentTimeMillis();
 
         StringBuilder sb = new StringBuilder("INSERT INTO milvus_batch VALUES\n");
+        Map<Long, String> titles = new HashMap<>();
         for (int i = 0; i < 5; i++) {
             if (i > 0) sb.append(",\n");
+            titles.put(baseId + i, "Movie " + i);
             sb.append("  (").append(baseId + i)
               .append(", 'Movie ").append(i).append("', ARRAY['action'], ")
               .append(generateEmbeddingLiteral(baseId + i)).append(")");
         }
         TableResult insertResult = tEnv.executeSql(sb.toString());
         insertResult.await();
+        assertStoredTitles(tEnv, "milvus_batch", titles);
     }
 
     // ---- Sink: INSERT with single row ----
@@ -230,6 +240,7 @@ class MilvusConnectorTest {
             "  (" + id + ", 'Solo Movie', ARRAY['sci-fi'], " + generateEmbeddingLiteral(id) + ")"
         );
         insertResult.await();
+        assertStoredTitles(tEnv, "milvus_single", Map.of(id, "Solo Movie"));
     }
 
     // ---- Helpers for read-back verification ----
@@ -282,6 +293,17 @@ class MilvusConnectorTest {
         return rows;
     }
 
+    private void assertStoredTitles(StreamTableEnvironment environment, String table, Map<Long, String> expected)
+            throws Exception {
+        var handler = createReadBackHandler(environment.getCurrentDatabase(), table);
+        var rows = awaitRows(handler, Set.copyOf(expected.keySet()), expected.size());
+        assertEquals(expected.keySet(), rows.keySet(), "All inserted rows must be visible in Milvus");
+        expected.forEach((id, title) -> {
+            assertEquals(1, rows.get(id).size(), "Row count for id " + id);
+            assertEquals(title, String.valueOf(rows.get(id).get(0)[1]), "Title for id " + id);
+        });
+    }
+
     // ---- Sink: INSERT verified by reading rows back from Milvus ----
 
     @Test
@@ -297,13 +319,7 @@ class MilvusConnectorTest {
             "  (" + (baseId + 1) + ", 'Verify B', ARRAY['drama'], " + generateEmbeddingLiteral(baseId + 1) + ")"
         ).await();
 
-        MilvusHandler readHandler = createReadBackHandler(tEnv.getCurrentDatabase(), "milvus_verify");
-        Map<Object, List<Object[]>> rows = awaitRows(
-                readHandler, Set.of(baseId, baseId + 1), 2);
-
-        assertEquals(2, rows.size(), "Both inserted rows must be found in Milvus");
-        assertEquals("Verify A", String.valueOf(rows.get(baseId).get(0)[1]));
-        assertEquals("Verify B", String.valueOf(rows.get(baseId + 1).get(0)[1]));
+        assertStoredTitles(tEnv, "milvus_verify", Map.of(baseId, "Verify A", baseId + 1, "Verify B"));
     }
 
     // ---- Sink: retract stream (DELETE RowKind) drives the delete buffer ----

@@ -14,6 +14,7 @@ import org.junit.jupiter.api.Test;
 
 import java.util.Arrays;
 import java.util.List;
+import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -35,51 +36,34 @@ public class SqlFunctionCompileIntegrationTest {
         );
         new CompileManager().compileSqlFunction("fun2", fun2SqlList);
 
-        fun1SqlList = Arrays.asList(
+        List<String> recursiveSql = Arrays.asList(
                 "create sql function fun1",
                 "call fun2()",
                 "return"
         );
-        Exception e = null;
-        try {
-            new CompileManager().compileSqlFunction("fun1", fun1SqlList);
-        } catch (Exception ex) {
-            e = ex;
-        }
-        assert e != null;
-        assert e.getMessage().contains("circular dependency: fun2->fun1");
+        Exception failure = assertThrows(Exception.class,
+                () -> new CompileManager().compileSqlFunction("fun1", recursiveSql));
+        assertTrue(failure.getMessage().contains("circular dependency: fun2->fun1"), failure::toString);
     }
 
     @Test
     public void testSqlCompileInDb() throws Exception {
         MetadataAccess db = MetadataAccessFactory.getInstance();
-        SqlFunction sqlFunction = new SqlFunction();
-        db.deleteSqlFunction("test_compile1");
-        sqlFunction.setName("test_compile1");
-        sqlFunction.setSqlList("[\"create sql function test_compile1\", \"call test_compile2()\", \"return\"]");
-        sqlFunction.setCreatedAt(System.currentTimeMillis());
-        sqlFunction.setUpdatedAt(System.currentTimeMillis());
-        db.insertSqlFunction(sqlFunction);
-
-        SqlFunction sqlFunction2 = new SqlFunction();
-        db.deleteSqlFunction("test_compile2");
-        sqlFunction2.setName("test_compile2");
-        sqlFunction2.setSqlList("[\"create sql function test_compile2\", \"call test_compile1()\", \"return\"]");
-        sqlFunction2.setCreatedAt(System.currentTimeMillis());
-        sqlFunction2.setUpdatedAt(System.currentTimeMillis());
-        db.insertSqlFunction(sqlFunction2);
-
-        Exception e = null;
+        String suffix = UUID.randomUUID().toString().replace("-", "");
+        String first = "test_compile1_" + suffix;
+        String second = "test_compile2_" + suffix;
         try {
-            new CompileManager().getSqlFunction("test_compile1");
-        } catch (Exception ex) {
-            e = ex;
+            db.insertSqlFunction(SqlFunction.create(first, List.of(
+                    "create sql function " + first, "call " + second + "()", "return")));
+            db.insertSqlFunction(SqlFunction.create(second, List.of(
+                    "create sql function " + second, "call " + first + "()", "return")));
+            Exception failure = assertThrows(Exception.class, () -> new CompileManager().getSqlFunction(first));
+            assertTrue(failure.getMessage().contains("circular dependency: " + first + " trace: " + first + "->" + second),
+                    failure::toString);
+        } finally {
+            db.deleteSqlFunction(first);
+            db.deleteSqlFunction(second);
         }
-        assert e != null;
-        assert e.getMessage().contains("circular dependency: test_compile1 trace: test_compile1->test_compile2");
-
-        db.deleteSqlFunction("test_compile1");
-        db.deleteSqlFunction("test_compile2");
     }
 
     @Test

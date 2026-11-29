@@ -29,6 +29,8 @@ import org.junit.jupiter.api.Test;
 import java.util.*;
 
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
  * Integration test for the Redis Calcite connector in cluster mode.
@@ -222,15 +224,10 @@ public class TestRedisClusterTable {
         new SqlTestCase("delete from ct8 where id = 1", null).test(schema);
 
         // field count > 2 should throw exception
-        boolean exceptionThrown = false;
-        try {
-            getClusterStringRedisTable("ct9", "ID", "INTEGER", "SCORE", "INTEGER", 0,
-                    new FieldSchema("EXTRA", "INTEGER"));
-        } catch (IllegalArgumentException e) {
-            exceptionThrown = true;
-            assert e.getMessage().contains("exactly 2 fields");
-        }
-        assert exceptionThrown : "Expected IllegalArgumentException for field count > 2";
+        var failure = assertThrows(IllegalArgumentException.class, () ->
+                getClusterStringRedisTable("ct9", "ID", "INTEGER", "SCORE", "INTEGER", 0,
+                        new FieldSchema("EXTRA", "INTEGER")));
+        assertTrue(failure.getMessage().contains("exactly 2 fields"));
     }
 
     public static class MyTable extends SqlRecTable implements ScannableTable {

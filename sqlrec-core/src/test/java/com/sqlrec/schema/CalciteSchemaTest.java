@@ -24,7 +24,6 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 
 import java.util.ArrayList;
-import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
 import java.util.Map;
@@ -33,6 +32,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
@@ -183,19 +183,14 @@ public class CalciteSchemaTest {
 
         String sql = "select * from t0";
 
-        System.out.println("\n" + sql);
         SqlNode flinkSqlNode = CompileManager.parseSql(sql);
         BindableInterface bindable = new CompileManager().compileSql(flinkSqlNode, schema, Consts.DEFAULT_SCHEMA_NAME, sql);
 
-        Enumerable enumerable = bindable.bind(schema, new ExecuteContextImpl(schema));
-        assert enumerable != null;
+        Enumerable<Object[]> enumerable = bindable.bind(schema, new ExecuteContextImpl(schema));
+        assertNotNull(enumerable);
         List<Object[]> results = enumerable.toList();
-        assert results.size() == 1;
-        Object[] result = results.get(0);
-        System.out.println(Arrays.toString(result));
-        assert result.length == 2;
-        assert result[0].equals(2);
-        assert result[1].equals("Bob");
+        assertEquals(1, results.size());
+        assertArrayEquals(new Object[]{2, "Bob"}, results.getFirst());
     }
 
     public static class MyTable extends SqlRecTable implements ScannableTable {

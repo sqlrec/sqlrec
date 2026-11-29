@@ -27,6 +27,9 @@ import org.junit.jupiter.api.Test;
 
 import java.util.*;
 
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
 @Tag("integration")
 public class TestRedisTable {
     @Test
@@ -348,15 +351,10 @@ public class TestRedisTable {
         new SqlTestCase("delete from t8 where id = 1", null).test(schema);
 
         // field count > 2 should throw exception
-        boolean exceptionThrown = false;
-        try {
-            getStringRedisTable("t9", "ID", "INTEGER", "SCORE", "INTEGER", 0,
-                    new FieldSchema("EXTRA", "INTEGER"));
-        } catch (IllegalArgumentException e) {
-            exceptionThrown = true;
-            assert e.getMessage().contains("exactly 2 fields");
-        }
-        assert exceptionThrown : "Expected IllegalArgumentException for field count > 2";
+        var failure = assertThrows(IllegalArgumentException.class, () ->
+                getStringRedisTable("t9", "ID", "INTEGER", "SCORE", "INTEGER", 0,
+                        new FieldSchema("EXTRA", "INTEGER")));
+        assertTrue(failure.getMessage().contains("exactly 2 fields"));
     }
 
     public static class MyTable extends SqlRecTable implements ScannableTable {

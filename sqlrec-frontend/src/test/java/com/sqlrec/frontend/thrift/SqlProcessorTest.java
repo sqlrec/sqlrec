@@ -3,7 +3,7 @@ package com.sqlrec.frontend.thrift;
 
 import com.sqlrec.common.config.Consts;
 import com.sqlrec.common.schema.SqlRecTable;
-import com.sqlrec.compiler.CompileManager;
+import com.sqlrec.db.MetadataAccessFactory;
 import com.sqlrec.executor.SqlExecutor;
 import com.sqlrec.executor.SqlProcessResult;
 import com.sqlrec.schema.CalciteSchemaFactory;
@@ -26,6 +26,10 @@ import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
 import java.util.Map;
+import java.util.UUID;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 
 @Tag("integration")
 public class SqlProcessorTest {
@@ -39,49 +43,45 @@ public class SqlProcessorTest {
             }
         });
 
+        String function = "test_sql_processor_" + UUID.randomUUID().toString().replace("-", "");
+        var metadata = MetadataAccessFactory.getInstance();
         CalciteSchemaFactory.setGlobalSchema(schema);
         JavaFunctionUtils.setSkipHmsQuery(true);
-
-        testSqlFunctionCompile(schema);
-
-        List<String> sqlList = Arrays.asList(
-                "create or replace sql function fun1",
-                "define input table input1(id int, name string)",
-                "cache table t1 as SELECT NAME, count(*) as cnt FROM input1 where ID > 1 group by NAME",
-                "return t1",
-                "cache table t1 as SELECT * FROM myTable",
-                "select * from t1",
-                "cache table t2 as SELECT NAME, count(*) as cnt FROM myTable where ID > 1 group by NAME",
-                "select * from t2",
-                "call fun1(t1)",
-                "cache table t3 as call fun1(t1)",
-                "select * from t3",
-                "drop sql function fun1"
-        );
-
-        SqlExecutor executor = new SqlExecutor();
-        for (String sql : sqlList) {
-            System.out.println("\n\n" + sql);
-            SqlProcessResult result = executor.executeSqlAsync(sql);
-            System.out.println(result);
-            assert result != null;
-            if (result.getEnumerable() != null) {
-                List<Object[]> results = result.getEnumerable().toList();
-                for (Object[] row : results) {
-                    System.out.println(java.util.Arrays.toString(row));
-                }
+        try {
+            SqlExecutor executor = new SqlExecutor();
+            for (String sql : List.of(
+                    "create sql function " + function,
+                    "define input table input1(id int, name string)",
+                    "cache table ranked as SELECT NAME, count(*) as cnt FROM input1 where ID > 1 group by NAME",
+                    "return ranked",
+                    "cache table t1 as SELECT * FROM myTable",
+                    "cache table t2 as SELECT NAME, count(*) as cnt FROM myTable where ID > 1 group by NAME")) {
+                assertNotNull(executor.executeSqlAsync(sql), sql);
             }
+
+            assertRows(executor, "select * from t1",
+                    List.of(List.of(1, "Alice"), List.of(2, "Bob"), List.of(3, "Charlie")));
+            List<List<Object>> grouped = List.of(List.of("Bob", 1L), List.of("Charlie", 1L));
+            assertRows(executor, "select * from t2", grouped);
+            assertRows(executor, "call " + function + "(t1)", grouped);
+            assertNotNull(executor.executeSqlAsync("cache table t3 as call " + function + "(t1)"));
+            assertRows(executor, "select * from t3", grouped);
+
+            assertRows(executor, "drop sql function " + function, List.of(List.of("drop sql function success")));
+        } finally {
+            CalciteSchemaFactory.setGlobalSchema(null);
+            JavaFunctionUtils.setSkipHmsQuery(false);
+            metadata.deleteSqlFunction(function);
         }
     }
 
-    public static void testSqlFunctionCompile(CalciteSchema schema) throws Exception {
-        List<String> sqlList = Arrays.asList(
-                "create or replace sql function fun1",
-                "define input table input1(id int, name string)",
-                "cache table t1 as SELECT NAME, count(*) as cnt FROM input1 where ID > 1 group by NAME",
-                "return t1"
-        );
-        new CompileManager().compileSqlFunction("fun1", sqlList);
+    private static void assertRows(SqlExecutor executor, String sql, List<List<Object>> expected) throws Exception {
+        SqlProcessResult result = executor.executeSqlAsync(sql);
+        assertNotNull(result, sql);
+        assertNotNull(result.getEnumerable(), sql);
+        var rows = result.getEnumerable().toList().stream().map(Arrays::asList).toList();
+        assertEquals(expected.size(), rows.size(), sql);
+        assertEquals(new java.util.HashSet<>(expected), new java.util.HashSet<>(rows), sql);
     }
 
     public static class MyTable extends SqlRecTable implements ScannableTable {
