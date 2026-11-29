@@ -179,7 +179,7 @@ class TestComplexJoinRedis {
 
     @Test
     void leftNestedFilterOnKvValueUsesPrimaryKeyLookups() throws Exception {
-        assertQuery("""
+        new SqlTestCase("""
                 select x.request_id, x.item_name, d.name
                 from (
                     select y.detail_id, y.request_id, y.item_name
@@ -195,7 +195,31 @@ class TestComplexJoinRedis {
                 order by x.request_id, x.item_name
                 """, List.of(
                 new Object[]{1, "ItemB", "DetailB"},
-                new Object[]{2, "ItemC", null}), 3);
+                new Object[]{2, "ItemC", null}), """
+                LogicalSort(sort0=[$0], sort1=[$1], dir0=[ASC], dir1=[ASC])
+                  LogicalProject(request_id=[$1], item_name=[$2], name=[$4])
+                    LogicalJoin(condition=[=($0, $3)], joinType=[left])
+                      LogicalProject(detail_id=[$2], request_id=[$0], item_name=[$1])
+                        LogicalFilter(condition=[>=($2, 200)])
+                          LogicalProject(request_id=[$0], item_name=[$5], detail_id=[$6])
+                            LogicalJoin(condition=[=($3, $4)], joinType=[inner])
+                              LogicalJoin(condition=[=($0, $1)], joinType=[inner])
+                                LogicalTableScan(table=[[requests]])
+                                LogicalTableScan(table=[[default, users]])
+                              LogicalTableScan(table=[[default, items]])
+                      LogicalTableScan(table=[[default, details]])
+                """, """
+                EnumerableCalc(expr#0..5=[{inputs}], request_id=[$t1], item_name=[$t2], name=[$t4])
+                  SqlrecEnumerableKvJoin(condition=[=($0, $3)], joinType=[left])
+                    EnumerableSort(sort0=[$1], sort1=[$2], dir0=[ASC], dir1=[ASC])
+                      EnumerableCalc(expr#0..6=[{inputs}], expr#7=[200], expr#8=[>=($t6, $t7)], detail_id=[$t6], request_id=[$t0], item_name=[$t5], $condition=[$t8])
+                        SqlrecEnumerableKvJoin(condition=[=($3, $4)], joinType=[inner])
+                          SqlrecEnumerableKvJoin(condition=[=($0, $1)], joinType=[inner])
+                            EnumerableTableScan(table=[[requests]])
+                            EnumerableTableScan(table=[[default, users]])
+                          EnumerableTableScan(table=[[default, items]])
+                    EnumerableTableScan(table=[[default, details]])
+                """, null).test(schema);
     }
 
     @Test

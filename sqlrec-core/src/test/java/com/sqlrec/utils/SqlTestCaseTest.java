@@ -100,6 +100,22 @@ class SqlTestCaseTest {
     }
 
     @Test
+    void comparesPlanStructureAndLiteralWhitespace() {
+        SqlTestCase testCase = new SqlTestCase("SELECT 'a b'");
+        testCase.expectedPhysicalPlan = "EnumerableCalc(value=['a b'])\n  EnumerableValues(tuples=[[{ 0 }]])";
+        BindableInterface bindable = mock(BindableInterface.class);
+        when(bindable.getPhysicalPlan()).thenReturn("  EnumerableCalc(value=['a b'])  \r\n"
+                + "    EnumerableValues(tuples=[[{ 0 }]])\r\n");
+        assertDoesNotThrow(() -> testCase.checkBindable(bindable));
+
+        when(bindable.getPhysicalPlan()).thenReturn(testCase.expectedPhysicalPlan.replace("a b", "ab"));
+        assertThrows(AssertionError.class, () -> testCase.checkBindable(bindable));
+
+        when(bindable.getPhysicalPlan()).thenReturn(testCase.expectedPhysicalPlan.replace("\n  ", "\n"));
+        assertThrows(AssertionError.class, () -> testCase.checkBindable(bindable));
+    }
+
+    @Test
     void planAndExceptionChecksWorkWithJvmAssertionsDisabled() throws Exception {
         Class<?> checker = new ClassLoader(SqlTestCase.class.getClassLoader()) {
             Class<?> loadWithoutAssertions() throws Exception {

@@ -191,6 +191,8 @@ public class NormalSqlCompilerTest {
                 public org.apache.calcite.linq4j.Enumerable bind(final org.apache.calcite.DataContext root) {
                   return org.apache.calcite.schema.Schemas.enumerable((org.apache.calcite.schema.ScannableTable) root.getRootSchema().getSubSchema("default").getTable("myTable"), root);
                 }
+
+
                 public Class getElementType() {
                   return java.lang.Object[].class;
                 }""";

@@ -47,6 +47,8 @@ import static org.junit.jupiter.api.Assertions.*;
 @Timeout(60)
 class MilvusVectorLookupJoinIntegrationTest {
     private static final String COLLECTION = "sqlrec_vector_join_" + UUID.randomUUID().toString().replace("-", "");
+    private static final String CATEGORY_FILTER = "array_contains(c.genres, q.category)";
+    private static final String CATEGORY_REX_FILTER = "array_contains($5, $1)";
     private static final List<Float> X = List.of(1f, 0f, 0f, 0f);
     private static final List<Float> Y = List.of(0f, 1f, 0f, 0f);
     private static final Map<Long, Candidate> CANDIDATES = Map.of(
@@ -133,14 +135,14 @@ class MilvusVectorLookupJoinIntegrationTest {
 
     @Test
     void topKIsAppliedPerLeftRowAndKeepsTheirCandidatesSeparate() throws Exception {
-        List<Object[]> rows = lookup("queries", "", 2);
+        List<Object[]> rows = lookup("queries", "", null, 2);
         assertMatches(rows, Map.of(1L, List.of(101L, 102L), 2L, List.of(201L, 202L)));
         assertScores(rows, Map.of(1L, List.of(1d, .8d), 2L, List.of(1d, .8d)));
     }
 
     @Test
     void correlatedFilterIsAppliedBeforeTopK() throws Exception {
-        List<Object[]> rows = lookup("crossed_queries", "array_contains(c.genres, q.category)", 1);
+        List<Object[]> rows = lookup("crossed_queries", CATEGORY_FILTER, CATEGORY_REX_FILTER, 1);
         assertMatches(rows, Map.of(1L, List.of(102L), 2L, List.of(202L)));
         assertScores(rows, Map.of(1L, List.of(.6d), 2L, List.of(.6d)));
         for (Object[] row : rows) {
@@ -151,22 +153,22 @@ class MilvusVectorLookupJoinIntegrationTest {
 
     @Test
     void rightSideScalarFilterChangesTheSelectedCandidates() throws Exception {
-        List<Object[]> rows = lookup("queries", "c.id >= 102", 1);
+        List<Object[]> rows = lookup("queries", "c.id >= 102", ">=($3, 102)", 1);
         assertMatches(rows, Map.of(1L, List.of(102L), 2L, List.of(201L)));
         assertScores(rows, Map.of(1L, List.of(.8d), 2L, List.of(1d)));
     }
 
     @Test
     void unmatchedMiddleInputDoesNotDropLaterMatches() throws Exception {
-        List<Object[]> rows = lookup("mixed_queries", "array_contains(c.genres, q.category)", 1);
+        List<Object[]> rows = lookup("mixed_queries", CATEGORY_FILTER, CATEGORY_REX_FILTER, 1);
         assertMatches(rows, Map.of(1L, List.of(101L), 2L, List.of(201L)));
         assertScores(rows, Map.of(1L, List.of(1d), 2L, List.of(1d)));
     }
 
     @Test
     void emptyInputAndNoMatchingCandidatesProduceNoRows() throws Exception {
-        assertTrue(lookup("empty_queries", "", 2).isEmpty());
-        assertTrue(lookup("unmatched_queries", "array_contains(c.genres, q.category)", 2).isEmpty());
+        assertTrue(lookup("empty_queries", "", null, 2).isEmpty());
+        assertTrue(lookup("unmatched_queries", CATEGORY_FILTER, CATEGORY_REX_FILTER, 2).isEmpty());
     }
 
     @Test
@@ -174,7 +176,7 @@ class MilvusVectorLookupJoinIntegrationTest {
         List<Object[]> rows = vectorQuery("SELECT q.id, c.embedding, c.id, c.title, "
                 + "ip(q.embedding, c.embedding) AS score, q.embedding "
                 + "FROM queries q JOIN candidates c ON 1=1 "
-                + "ORDER BY ip(q.embedding, c.embedding) DESC LIMIT 2");
+                + "ORDER BY ip(q.embedding, c.embedding) DESC LIMIT 2", null, 2);
         List<Object[]> canonicalRows = new ArrayList<>();
         for (Object[] row : rows) {
             assertEquals(6, row.length);
@@ -190,15 +192,20 @@ class MilvusVectorLookupJoinIntegrationTest {
         assertScores(canonicalRows, Map.of(1L, List.of(1d, .8d), 2L, List.of(1d, .8d)));
     }
 
-    private static List<Object[]> lookup(String input, String filter, int topK) throws Exception {
+    private static List<Object[]> lookup(String input, String filter, String pushedFilter, int topK) throws Exception {
         return vectorQuery("SELECT q.id, c.id, c.title, ip(q.embedding, c.embedding) AS score FROM "
                 + input + " q JOIN candidates c ON 1=1 " + (filter.isEmpty() ? "" : "WHERE " + filter + " ")
-                + "ORDER BY ip(q.embedding, c.embedding) DESC LIMIT " + topK);
+                + "ORDER BY ip(q.embedding, c.embedding) DESC LIMIT " + topK, pushedFilter, topK);
     }
 
-    private static List<Object[]> vectorQuery(String sql) throws Exception {
+    private static List<Object[]> vectorQuery(String sql, String pushedFilter, int topK) throws Exception {
         var plan = new CompileManager().compileSql(CompileManager.parseSql(sql), schema, Consts.DEFAULT_SCHEMA_NAME, sql);
-        assertTrue(plan.getPhysicalPlan().contains("SqlrecEnumerableVectorLookupJoin"), plan::getPhysicalPlan);
+        List<String> lookups = plan.getPhysicalPlan().lines().map(String::strip)
+                .filter(line -> line.startsWith("SqlrecEnumerableVectorLookupJoin(")).toList();
+        String expected = "SqlrecEnumerableVectorLookupJoin("
+                + (pushedFilter == null ? "" : "pushedFilter=[" + pushedFilter + "], ")
+                + "leftEmbeddingIndex=[2], rightEmbeddingField=[embedding], topKPerLeftRow=[" + topK + "])";
+        assertEquals(List.of(expected), lookups, plan::getPhysicalPlan);
         ExecuteContextImpl context = new ExecuteContextImpl(schema);
         context.setVariable("IGNORE_JOIN_QUERY_EXCEPTION", "false");
         return plan.bind(schema, context).toList();

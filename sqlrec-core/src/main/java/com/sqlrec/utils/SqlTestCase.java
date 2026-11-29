@@ -81,7 +81,8 @@ public class SqlTestCase {
         if (str == null) {
             return null;
         }
-        return str.replaceAll("\\s+", "");
+        // Preserve relative indentation and whitespace inside literals.
+        return str.stripTrailing().stripIndent();
     }
 
     public void test(CalciteSchema schema) throws Exception {
