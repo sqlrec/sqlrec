@@ -21,6 +21,7 @@ import org.apache.calcite.DataContext;
 import org.apache.calcite.jdbc.CalciteSchema;
 import org.apache.calcite.linq4j.Enumerable;
 import org.apache.calcite.linq4j.Linq4j;
+import org.apache.calcite.plan.RelOptPlanner;
 import org.apache.calcite.rel.type.RelDataType;
 import org.apache.calcite.rel.type.RelDataTypeFactory;
 import org.apache.calcite.schema.ScannableTable;
@@ -52,10 +53,10 @@ class MilvusVectorLookupJoinIntegrationTest {
     private static final List<Float> X = List.of(1f, 0f, 0f, 0f);
     private static final List<Float> Y = List.of(0f, 1f, 0f, 0f);
     private static final Map<Long, Candidate> CANDIDATES = Map.of(
-            101L, new Candidate("Alpha", "book", X),
-            102L, new Candidate("Beta", "book", List.of(.8f, .6f, 0f, 0f)),
-            201L, new Candidate("Gamma", "movie", Y),
-            202L, new Candidate("Delta", "movie", List.of(.6f, .8f, 0f, 0f)));
+            101L, new Candidate("Alpha", "book", "archive", X),
+            102L, new Candidate("Beta", "book", "featured", List.of(.8f, .6f, 0f, 0f)),
+            201L, new Candidate("Gamma", "movie", "archive", Y),
+            202L, new Candidate("Delta", "movie", "featured", List.of(.6f, .8f, 0f, 0f)));
     private static MilvusClientV2 client;
     private static CalciteSchema schema;
 
@@ -110,11 +111,16 @@ class MilvusVectorLookupJoinIntegrationTest {
                 "com.sqlrec.udf.scalar.IpFunction");
         UdfManager.addFunction(schema.getSubSchema(Consts.DEFAULT_SCHEMA_NAME, false), "array_contains",
                 "com.sqlrec.udf.scalar.ArrayContainsFunction");
+        UdfManager.addFunction(schema.getSubSchema(Consts.DEFAULT_SCHEMA_NAME, false), "array_contains_all",
+                "com.sqlrec.udf.scalar.ArrayContainsAllFunction");
+        UdfManager.addFunction(schema.getSubSchema(Consts.DEFAULT_SCHEMA_NAME, false), "array_contains_any",
+                "com.sqlrec.udf.scalar.ArrayContainsAnyFunction");
         for (var entry : CANDIDATES.entrySet()) {
             Candidate candidate = entry.getValue();
             String vector = candidate.embedding().stream().map(String::valueOf).collect(Collectors.joining(","));
             execute("INSERT INTO candidates (id, title, genres, embedding) VALUES (" + entry.getKey()
-                    + ", '" + candidate.title() + "', ARRAY['" + candidate.genre() + "'], ARRAY[" + vector + "])");
+                    + ", '" + candidate.title() + "', ARRAY['" + candidate.genre() + "', '" + candidate.tag()
+                    + "'], ARRAY[" + vector + "])");
         }
         // A strong read also verifies that all four fixture rows were inserted.
         assertEquals(List.of(101L, 102L, 201L, 202L), execute("SELECT id FROM candidates ORDER BY id")
@@ -149,6 +155,50 @@ class MilvusVectorLookupJoinIntegrationTest {
             assertEquals(((Number) row[0]).longValue() == 1 ? "book" : "movie",
                     CANDIDATES.get(((Number) row[1]).longValue()).genre());
         }
+    }
+
+    @Test
+    void correlatedArrayContainsAllFiltersCandidatesBeforeTopK() throws Exception {
+        var rows = lookup("queries", "array_contains_all(c.genres, ARRAY[q.category, 'featured'])",
+                "array_contains_all($5, ARRAY($1, 'featured'))", 1);
+        assertMatches(rows, Map.of(1L, List.of(102L), 2L, List.of(202L)));
+        assertScores(rows, Map.of(1L, List.of(.8d), 2L, List.of(.8d)));
+    }
+
+    @Test
+    void arrayContainsAnyAllowsCandidatesMatchingEitherElementBeforeTopK() throws Exception {
+        var rows = lookup("queries", "array_contains_any(c.genres, ARRAY['featured', 'movie'])",
+                "array_contains_any($5, ARRAY('featured', 'movie'))", 1);
+        assertMatches(rows, Map.of(1L, List.of(102L), 2L, List.of(201L)));
+        assertScores(rows, Map.of(1L, List.of(.8d), 2L, List.of(1d)));
+    }
+
+    @Test
+    void scanKeepsBothSidesOfOrWhenOneCannotBePushedDown() throws Exception {
+        String sql = """
+                SELECT id FROM candidates
+                WHERE array_contains(genres, 'featured') OR (CHAR_LENGTH(title) = 5 AND id < 150)
+                ORDER BY id
+                """;
+        var plan = new CompileManager().compileSql(CompileManager.parseSql(sql), schema, Consts.DEFAULT_SCHEMA_NAME, sql);
+        String physical = plan.getPhysicalPlan();
+        assertTrue(physical.contains("FilterableTableScan(table=[[default, candidates]]"), physical);
+        assertTrue(physical.contains("$condition="), physical);
+        assertTrue(physical.contains("CHAR_LENGTH"), physical);
+        assertEquals(List.of(101L, 102L, 202L), plan.bind(schema, new ExecuteContextImpl(schema)).toList()
+                .stream().map(row -> row[0]).toList());
+    }
+
+    @Test
+    void vectorLookupRejectsMixedOrWhenItCannotPushTheCompletePredicate() {
+        String sql = """
+                SELECT c.id FROM queries q JOIN candidates c ON 1=1
+                WHERE array_contains(c.genres, q.category) OR CHAR_LENGTH(c.title) = 5
+                ORDER BY ip(q.embedding, c.embedding) DESC LIMIT 1
+                """;
+        var error = assertThrows(RelOptPlanner.CannotPlanException.class,
+                () -> new CompileManager().compileSql(CompileManager.parseSql(sql), schema, Consts.DEFAULT_SCHEMA_NAME, sql));
+        assertTrue(error.getMessage().contains("Missing conversion is LogicalJoin"), error::getMessage);
     }
 
     @Test
@@ -256,7 +306,7 @@ class MilvusVectorLookupJoinIntegrationTest {
         }
     }
 
-    private record Candidate(String title, String genre, List<Float> embedding) {}
+    private record Candidate(String title, String genre, String tag, List<Float> embedding) {}
 
     private static final class QueryTable extends SqlRecTable implements ScannableTable {
         private final Object[][] rows;

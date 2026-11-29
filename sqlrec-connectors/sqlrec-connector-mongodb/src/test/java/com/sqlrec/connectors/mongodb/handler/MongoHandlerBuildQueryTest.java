@@ -464,6 +464,22 @@ class MongoHandlerBuildQueryTest {
     }
 
     @Test
+    void searchCombinesDisjointRangesAndNullWithoutChangingTheirBounds() {
+        var age = rexBuilder.makeInputRef(typeFactory.createSqlType(SqlTypeName.INTEGER), 2);
+        RangeSet<BigDecimal> ranges = TreeRangeSet.create();
+        ranges.add(Range.closedOpen(BigDecimal.TEN, BigDecimal.valueOf(20)));
+        ranges.add(Range.openClosed(BigDecimal.valueOf(21), BigDecimal.valueOf(25)));
+        var argument = rexBuilder.makeSearchArgumentLiteral(Sarg.of(RexUnknownAs.TRUE, ranges), age.getType());
+        BsonDocument actual = toBsonDocument(invokeBuildQuery(List.of(
+                rexBuilder.makeCall(SqlStdOperatorTable.SEARCH, age, argument))));
+
+        assertEquals(BsonDocument.parse("{\"$or\": ["
+                + "{\"$and\": [{\"age\": {\"$gte\": 10}}, {\"age\": {\"$lt\": 20}}]},"
+                + "{\"$and\": [{\"age\": {\"$gt\": 21}}, {\"age\": {\"$lte\": 25}}]},"
+                + "{\"age\": null}]}"), actual);
+    }
+
+    @Test
     void testSearchIncludesNullWhenSargRequiresIt() throws Exception {
         RexInputRef ageRef = rexBuilder.makeInputRef(typeFactory.createSqlType(SqlTypeName.INTEGER), 2);
         RangeSet<BigDecimal> ranges = TreeRangeSet.create();

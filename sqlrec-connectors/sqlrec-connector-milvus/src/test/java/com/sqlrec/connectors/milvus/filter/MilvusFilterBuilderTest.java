@@ -231,6 +231,21 @@ class MilvusFilterBuilderTest {
     }
 
     @Test
+    void literalOnTheLeftOfJoinComparisonPreservesItsDirection() {
+        var rightId = rexBuilder.makeCall(SqlStdOperatorTable.LESS_THAN,
+                integer(7), input(1, SqlTypeName.INTEGER));
+        assertTrue(MilvusFilterBuilder.supportsJoinFilter(rightId, 1, 1));
+        assertEquals("7 < id", MilvusFilterBuilder.buildJoinFilter(rightId, new Object[]{42}, List.of("id")));
+
+        for (int index : List.of(0, 2)) { // The left-only field and the first index beyond the right table.
+            var invalid = rexBuilder.makeCall(SqlStdOperatorTable.LESS_THAN,
+                    integer(7), input(index, SqlTypeName.INTEGER));
+            assertFalse(MilvusFilterBuilder.supportsJoinFilter(invalid, 1, 1));
+            assertNull(MilvusFilterBuilder.buildJoinFilter(invalid, new Object[]{42}, List.of("id")));
+        }
+    }
+
+    @Test
     void rejectsLeftOnlyAndComputedJoinPredicates() {
         RexNode leftOnly = rexBuilder.makeCall(SqlStdOperatorTable.EQUALS,
                 input(0, SqlTypeName.INTEGER), integer(1));
