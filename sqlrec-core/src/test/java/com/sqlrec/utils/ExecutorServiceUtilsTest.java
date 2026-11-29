@@ -75,20 +75,27 @@ public class ExecutorServiceUtilsTest {
     }
 
     @Test
-    void timeoutCancelsOnlyChildScope() {
+    void timeoutInterruptsWorkerAndCancelsOnlyChildScope() throws Exception {
         ExecuteContextImpl parent = new ExecuteContextImpl(CalciteSchema.createRootSchema(false));
         ExecuteContextImpl child = parent.clone();
         CountDownLatch release = new CountDownLatch(1);
+        CountDownLatch interrupted = new CountDownLatch(1);
         try {
             TimeoutException failure = assertThrows(TimeoutException.class, () -> ExecutorServiceUtils.execute(() -> {
-                await(release);
+                try {
+                    release.await();
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    interrupted.countDown();
+                }
                 return null;
-            }, child, 100));
+            }, child, 1000));
 
-            assertEquals("Task execution timeout after 100ms", failure.getMessage());
+            assertEquals("Task execution timeout after 1000ms", failure.getMessage());
             assertInstanceOf(TimeoutException.class, failure.getCause());
             assertTrue(child.isCancelled());
             assertFalse(parent.isCancelled());
+            assertTrue(interrupted.await(3, TimeUnit.SECONDS));
         } finally {
             release.countDown();
         }

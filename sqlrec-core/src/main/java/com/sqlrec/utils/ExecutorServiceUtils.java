@@ -55,7 +55,8 @@ public final class ExecutorServiceUtils {
         if (timeoutMillis <= 0) {
             return task.get();
         }
-        CompletableFuture<T> future = submit(task);
+        // Keep the executor's Future so cancellation can interrupt blocking work.
+        Future<T> future = executorService.submit(task::get);
         try {
             return future.get(timeoutMillis, TimeUnit.MILLISECONDS);
         } catch (InterruptedException failure) {

@@ -154,12 +154,12 @@ public class IfBindableCancelTest {
                 try {
                     started.countDown();
                     release.await();
-                    thenCancelled.set(context.isCancelled());
                     return Linq4j.emptyEnumerable();
                 } catch (InterruptedException failure) {
                     Thread.currentThread().interrupt();
                     throw new RuntimeException(failure);
                 } finally {
+                    thenCancelled.set(context.isCancelled());
                     finished.countDown();
                 }
             }
