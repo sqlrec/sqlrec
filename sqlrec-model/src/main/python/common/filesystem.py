@@ -107,8 +107,8 @@ def load_pipeline_config(path: str) -> dict[str, Any]:
     return json.loads(read_text(path))
 
 
-def read_parquet_table(paths: str | Iterable[str]) -> pa.Table:
-    """Read one or more comma-separated parquet paths into a single Table."""
+def read_parquet_table(paths: str | Iterable[str], *, columns: list[str] | None = None) -> pa.Table:
+    """Read parquet files into a single Table, optionally selecting ordered columns per file."""
     if isinstance(paths, str):
         path_list = [p.strip() for p in paths.split(",") if p.strip()]
     else:
@@ -131,9 +131,25 @@ def read_parquet_table(paths: str | Iterable[str]) -> pa.Table:
             raise FileNotFoundError(f"No parquet files found at {p}")
         for fp in file_paths:
             fs, _ = url_to_fs(fp)
-            pf = pq.ParquetFile(fp, filesystem=fs)
-            tables.append(pf.read())
-            pf.close()
+            with pq.ParquetFile(fp, filesystem=fs) as pf:
+                if columns is None:
+                    tables.append(pf.read())
+                    continue
+                available = set(pf.schema_arrow.names)
+                missing = [name for name in columns if name not in available]
+                if missing:
+                    raise ValueError(f"Parquet file '{fp}' is missing required columns: {missing}")
+                # Parquet projections can also match nested paths. Select exact top-level names.
+                table = pf.read(columns=columns).select(columns)
+
+            if tables and table.schema != tables[0].schema:
+                for expected, actual in zip(tables[0].schema, table.schema):
+                    if actual != expected:
+                        raise ValueError(
+                            f"Parquet file '{fp}' has incompatible column '{actual.name}': "
+                            f"expected {expected}, found {actual}"
+                        )
+            tables.append(table)
     return pa.concat_tables(tables)
 
 

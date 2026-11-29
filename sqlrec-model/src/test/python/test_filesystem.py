@@ -55,6 +55,26 @@ class FilesystemTest(unittest.TestCase):
         with self.assertRaisesRegex(FileNotFoundError, "missing"):
             filesystem.read_parquet_table(f"{self.base}/missing/*.parquet")
 
+    def test_parquet_projection_reports_incompatible_required_columns(self):
+        first = f"{self.base}/first.parquet"
+        second = f"{self.base}/second.parquet"
+        columns = ["score", "label"]
+        good = pa.table({"score": [0.25], "label": [1]})
+        with self.fs.open(first, "wb") as stream:
+            pq.write_table(good, stream)
+
+        for table, error in (
+            (good.drop(["score"]), r"second\.parquet.*missing required columns: \['score'\]"),
+            (good.drop(["label"]), r"second\.parquet.*missing required columns: \['label'\]"),
+            (pa.table({"score": ["wrong type"], "label": [1]}),
+             r"second\.parquet.*incompatible column 'score'.*double.*string"),
+        ):
+            with self.subTest(error=error):
+                with self.fs.open(second, "wb") as stream:
+                    pq.write_table(table, stream)
+                with self.assertRaisesRegex(ValueError, error):
+                    filesystem.read_parquet_table([first, second], columns=columns)
+
     def test_writes_text_and_binary_to_new_parent_directories(self):
         with tempfile.TemporaryDirectory() as local_dir:
             text_path = str(Path(local_dir) / "text" / "notes.txt")

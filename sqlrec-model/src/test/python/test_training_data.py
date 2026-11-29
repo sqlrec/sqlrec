@@ -1,16 +1,51 @@
-"""Float-only trainers retain their input validation contract."""
+"""GBDT training data loading and feature validation tests."""
 
 from pathlib import Path
 import runpy
 import sys
+import tempfile
 import types
 import unittest
 from unittest.mock import Mock, patch
 
 import pandas as pd
+import pyarrow as pa
+import pyarrow.parquet as pq
 
 from common import filesystem
 from common.training_data import validate_float_features
+
+
+class TrainingInputsCaptured(Exception):
+    pass
+
+
+class ParquetTrainingDataTest(unittest.TestCase):
+    def test_all_trainers_ignore_unused_columns_that_differ_between_files(self):
+        old = pa.table({"ctr": [0.25], "trace_id": ["r1"], "price": [10.0], "label": [0]})
+        new = pa.table({"label": [1], "price": [20.0], "ctr": [0.5], "trace_id": [2], "source": ["feed"]})
+        with tempfile.TemporaryDirectory() as directory:
+            old_path = Path(directory) / "old.parquet"
+            new_path = Path(directory) / "new.parquet"
+            pq.write_table(old, old_path)
+            pq.write_table(new, new_path)
+            config = {"train_input_path": f"{old_path},{new_path}", "model_dir": directory,
+                      "label_columns": "label", "feature_columns": ["price", "ctr"]}
+
+            for framework, constructor in (("lightgbm", "Dataset"), ("xgboost", "DMatrix"),
+                                           ("catboost", "Pool")):
+                with self.subTest(framework=framework):
+                    library = types.ModuleType(framework)
+                    capture = Mock(side_effect=TrainingInputsCaptured)
+                    setattr(library, constructor, capture)
+                    path = Path(__file__).resolve().parents[2] / f"main/python/gbdt/train_{framework}.py"
+                    with patch.dict(sys.modules, {framework: library}), patch("logging.basicConfig"):
+                        module = runpy.run_path(str(path))
+                    with self.assertRaises(TrainingInputsCaptured):
+                        module["train"](config)
+                    features = capture.call_args.args[0]
+                    self.assertEqual(features.values.tolist(), [[10.0, 0.25], [20.0, 0.5]])
+                    self.assertEqual(capture.call_args.kwargs["label"].tolist(), [0, 1])
 
 
 class FloatFeatureValidationTest(unittest.TestCase):

@@ -16,7 +16,7 @@ import pandas as pd
 
 from common import filesystem as common
 from common.cli import load_pipeline_config_from_args
-from common.training_data import resolve_feature_columns
+from common.training_data import load_training_table, resolve_feature_columns
 
 logger = logging.getLogger("gbdt.train_catboost")
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
@@ -78,7 +78,7 @@ def train(config: dict) -> None:
     params_block = config.get("params", {})
 
     logger.info("Loading training data from %s", train_input_path)
-    table = common.read_parquet_table(train_input_path)
+    table = load_training_table(train_input_path, label_col, feature_cols)
     # Capture Arrow values before the destructive pandas conversion. Nullable
     # integers otherwise become floats, losing both their category spelling and
     # precision for large IDs; pandas 3 also infers a separate string dtype.

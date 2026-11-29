@@ -6,12 +6,20 @@ from logging import Logger
 from common import filesystem
 
 
+def load_training_table(path: str, label_col: str, feature_cols: list[str]):
+    """Project configured inputs before concatenation, or read all columns to infer features."""
+    if not feature_cols:
+        return filesystem.read_parquet_table(path)
+    columns = list(dict.fromkeys([*feature_cols, label_col]))
+    return filesystem.read_parquet_table(path, columns=columns)
+
+
 def load_float_training_data(config: dict, label_col: str, model_name: str, logger: Logger):
     """Load labeled training data and validate the selected float features."""
     path = config["train_input_path"]
     feature_cols = list(config.get("feature_columns", []))
     logger.info("Loading training data from %s", path)
-    frame = filesystem.to_pandas(filesystem.read_parquet_table(path))
+    frame = filesystem.to_pandas(load_training_table(path, label_col, feature_cols))
     logger.info("Loaded %d rows, columns=%s", len(frame), list(frame.columns))
 
     feature_cols = resolve_feature_columns(frame.columns, label_col, feature_cols)
