@@ -20,6 +20,7 @@ import org.bson.BsonDouble;
 import org.bson.BsonInt64;
 import org.bson.BsonString;
 import org.bson.conversions.Bson;
+import org.bson.types.Decimal128;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
@@ -413,6 +414,20 @@ class MongoHandlerBuildQueryTest {
         var names = toBsonDocument(inPredicate(SqlTypeName.VARCHAR, 1, strings))
                 .getDocument("name").getArray("$in");
         assertEquals(List.of(new BsonString("Alice"), new BsonString("Bob")), names.getValues());
+    }
+
+    @Test
+    void decimalComparisonsPreserveScaleInEitherOperandOrder() {
+        var amount = new BigDecimal("3.125");
+        var value = rexBuilder.makeExactLiteral(amount);
+        var field = rexBuilder.makeInputRef(typeFactory.createSqlType(SqlTypeName.DOUBLE), 2);
+        var direct = rexBuilder.makeCall(SqlStdOperatorTable.GREATER_THAN_OR_EQUAL, field, value);
+        var reversed = rexBuilder.makeCall(SqlStdOperatorTable.LESS_THAN_OR_EQUAL, value, field);
+
+        for (var comparison : List.of(direct, reversed)) {
+            var bson = toBsonDocument(invokeBuildQuery(List.of(comparison)));
+            assertEquals(new Decimal128(amount), bson.getDocument("age").getDecimal128("$gte").getValue());
+        }
     }
 
     @Test

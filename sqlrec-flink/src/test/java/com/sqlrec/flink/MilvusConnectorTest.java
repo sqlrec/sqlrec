@@ -38,7 +38,7 @@ import java.util.Set;
 import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 
 /**
  * Integration test for the Milvus Flink connector.
@@ -199,7 +199,7 @@ class MilvusConnectorTest {
                 "  (" + (baseId + 2) + ", 'Movie C', ARRAY['action', 'horror'], " + generateEmbeddingLiteral(baseId + 2) + ")"
         );
         insertResult.await();
-        assertStoredTitles(tEnv, "milvus_items", Map.of(
+        assertStoredRows(tEnv, "milvus_items", Map.of(
                 baseId, "Movie A", baseId + 1, "Movie B", baseId + 2, "Movie C"));
     }
 
@@ -223,7 +223,7 @@ class MilvusConnectorTest {
         }
         TableResult insertResult = tEnv.executeSql(sb.toString());
         insertResult.await();
-        assertStoredTitles(tEnv, "milvus_batch", titles);
+        assertStoredRows(tEnv, "milvus_batch", titles);
     }
 
     // ---- Sink: INSERT with single row ----
@@ -240,7 +240,7 @@ class MilvusConnectorTest {
             "  (" + id + ", 'Solo Movie', ARRAY['sci-fi'], " + generateEmbeddingLiteral(id) + ")"
         );
         insertResult.await();
-        assertStoredTitles(tEnv, "milvus_single", Map.of(id, "Solo Movie"));
+        assertStoredRows(tEnv, "milvus_single", Map.of(id, "Solo Movie"));
     }
 
     // ---- Helpers for read-back verification ----
@@ -293,15 +293,24 @@ class MilvusConnectorTest {
         return rows;
     }
 
-    private void assertStoredTitles(StreamTableEnvironment environment, String table, Map<Long, String> expected)
+    private Map<Object, List<Object[]>> assertStoredRows(
+            StreamTableEnvironment environment, String table, Map<Long, String> expected)
             throws Exception {
         var handler = createReadBackHandler(environment.getCurrentDatabase(), table);
         var rows = awaitRows(handler, Set.copyOf(expected.keySet()), expected.size());
         assertEquals(expected.keySet(), rows.keySet(), "All inserted rows must be visible in Milvus");
         expected.forEach((id, title) -> {
             assertEquals(1, rows.get(id).size(), "Row count for id " + id);
-            assertEquals(title, String.valueOf(rows.get(id).get(0)[1]), "Title for id " + id);
+            Object[] row = rows.get(id).get(0);
+            assertEquals(title, row[1], "Title for id " + id);
+            List<?> actual = assertInstanceOf(List.class, row[3]);
+            Double[] embedding = generateEmbeddingArray(id);
+            assertEquals(embedding.length, actual.size(), "Vector dimension for id " + id);
+            for (int i = 0; i < embedding.length; i++) {
+                assertEquals(embedding[i], ((Number) actual.get(i)).doubleValue(), 1e-6, "Vector value at index " + i);
+            }
         });
+        return rows;
     }
 
     // ---- Sink: INSERT verified by reading rows back from Milvus ----
@@ -319,7 +328,9 @@ class MilvusConnectorTest {
             "  (" + (baseId + 1) + ", 'Verify B', ARRAY['drama'], " + generateEmbeddingLiteral(baseId + 1) + ")"
         ).await();
 
-        assertStoredTitles(tEnv, "milvus_verify", Map.of(baseId, "Verify A", baseId + 1, "Verify B"));
+        var rows = assertStoredRows(tEnv, "milvus_verify", Map.of(baseId, "Verify A", baseId + 1, "Verify B"));
+        assertEquals(List.of("action"), rows.get(baseId).get(0)[2]);
+        assertEquals(List.of("drama"), rows.get(baseId + 1).get(0)[2]);
     }
 
     // ---- Sink: retract stream (DELETE RowKind) drives the delete buffer ----
@@ -349,8 +360,6 @@ class MilvusConnectorTest {
         Map<Object, List<Object[]>> rows = awaitRows(
                 readHandler, Set.of(baseId, baseId + 1, baseId + 2), 2);
 
-        assertEquals(2, rows.size(), "2 of 3 ids should remain after the retract delete");
-        assertFalse(rows.containsKey(baseId + 1),
-                "deleted id must no longer be in Milvus");
+        assertEquals(Set.of(baseId, baseId + 2), rows.keySet());
     }
 }

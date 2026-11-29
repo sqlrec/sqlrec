@@ -315,7 +315,7 @@ final class MongoFilterTranslator {
         String fieldName = getFieldName(left);
         RexLiteral literal = getLiteral(right);
         if (fieldName != null && literal != null) {
-            return filterFactory.apply(fieldName, literal.getValue2());
+            return filterFactory.apply(fieldName, comparisonValue(literal));
         }
 
         // Try reversed: literal on left, field on right
@@ -324,7 +324,7 @@ final class MongoFilterTranslator {
         if (fieldName != null && literal != null) {
             SqlKind reversed = REVERSED_COMPARISON.getOrDefault(call.getKind(), call.getKind());
             java.util.function.BiFunction<String, Object, Bson> reversedOp = COMPARISON_OPS.get(reversed);
-            return (reversedOp != null ? reversedOp : filterFactory).apply(fieldName, literal.getValue2());
+            return (reversedOp != null ? reversedOp : filterFactory).apply(fieldName, comparisonValue(literal));
         }
 
         String leftFieldName = getFieldName(left);
@@ -338,6 +338,12 @@ final class MongoFilterTranslator {
         }
         logger.warn("Cannot convert filter to MongoDB query: {}", call);
         return null;
+    }
+
+    private Object comparisonValue(RexLiteral literal) {
+        // getValue2() returns the unscaled integer for a DECIMAL such as 3.125.
+        return literal.getType().getSqlTypeName() == SqlTypeName.DECIMAL
+                ? literal.getValueAs(BigDecimal.class) : literal.getValue2();
     }
 
     private String getMongoExpressionComparison(SqlKind kind) {

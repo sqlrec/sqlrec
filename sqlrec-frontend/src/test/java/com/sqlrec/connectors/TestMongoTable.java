@@ -6,39 +6,39 @@ import com.mongodb.client.MongoClients;
 import com.mongodb.client.model.IndexOptions;
 import com.sqlrec.common.config.Consts;
 import com.sqlrec.common.config.SqlRecConfigs;
+import com.sqlrec.common.schema.CacheTable;
 import com.sqlrec.common.schema.FieldSchema;
 import com.sqlrec.common.schema.SqlRecTable;
 import com.sqlrec.connectors.mongodb.calcite.MongoCalciteTable;
 import com.sqlrec.connectors.mongodb.config.MongoConfig;
-import com.sqlrec.schema.CalciteSchemaFactory;
 import com.sqlrec.utils.SqlTestCase;
 import org.apache.calcite.DataContext;
 import org.apache.calcite.jdbc.CalciteSchema;
+import org.apache.calcite.jdbc.JavaTypeFactoryImpl;
 import org.apache.calcite.linq4j.Enumerable;
 import org.apache.calcite.linq4j.Linq4j;
 import org.apache.calcite.rel.type.RelDataType;
 import org.apache.calcite.rel.type.RelDataTypeFactory;
 import org.apache.calcite.schema.ScannableTable;
-import org.apache.calcite.schema.Table;
 import org.apache.calcite.schema.impl.AbstractSchema;
 import org.apache.calcite.sql.type.SqlTypeName;
 import org.bson.Document;
 import org.checkerframework.checker.nullness.qual.Nullable;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.BeforeAll;
-import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.AfterEach;
 
 import java.util.Arrays;
-import java.util.ArrayList;
 import java.util.Collections;
-import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -47,25 +47,25 @@ public class TestMongoTable {
 
     private static final String MONGO_URI = "mongodb://sqlrec:abc123456@" + SqlRecConfigs.DEFAULT_TEST_IP.getValue() + ":30029";
     private static final String TEST_DATABASE = "sqlrec_test";
-    private static final String TEST_COLLECTION = "sqlrec_mongo_test_"
+    private final String collectionName = "sqlrec_mongo_test_"
             + UUID.randomUUID().toString().replace("-", "");
-    private static MongoClient collectionClient;
+    private MongoClient collectionClient;
 
-    @BeforeAll
-    static void createTestCollection() {
+    @BeforeEach
+    void createTestCollection() {
         collectionClient = MongoClients.create(MONGO_URI);
-        collectionClient.getDatabase(TEST_DATABASE).createCollection(TEST_COLLECTION);
-        collectionClient.getDatabase(TEST_DATABASE).getCollection(TEST_COLLECTION)
+        collectionClient.getDatabase(TEST_DATABASE).createCollection(collectionName);
+        collectionClient.getDatabase(TEST_DATABASE).getCollection(collectionName)
                 .createIndex(new Document("id", 1), new IndexOptions().unique(true));
     }
 
-    @AfterAll
-    static void dropTestCollection() {
+    @AfterEach
+    void dropTestCollection() {
         if (collectionClient == null) {
             return;
         }
         try {
-            collectionClient.getDatabase(TEST_DATABASE).getCollection(TEST_COLLECTION).drop();
+            collectionClient.getDatabase(TEST_DATABASE).getCollection(collectionName).drop();
         } finally {
             collectionClient.close();
         }
@@ -73,26 +73,12 @@ public class TestMongoTable {
 
     @Test
     public void testMongoTable() throws Exception {
-        Map<String, Table> tableMap = new HashMap<>();
-        var table = getMongoTable();
-        tableMap.put("t1", table);
-        tableMap.put("t2", new MyTable());
-
-        CalciteSchema schema = CalciteSchema.createRootSchema(false);
-        schema.add(Consts.DEFAULT_SCHEMA_NAME, new AbstractSchema() {
-            @Override
-            protected Map<String, Table> getTableMap() {
-                return tableMap;
-            }
-        });
-        CalciteSchemaFactory.setGlobalSchema(schema);
-
-        new SqlTestCase("select * from t1").test(schema);
-
-        // insert
-        new SqlTestCase("insert into t1 (id, name, age) values (1, 'Alice', 30)", null).test(schema);
-        new SqlTestCase("insert into t1 (id, name, age) values (2, 'Bob', 25)", null).test(schema);
-        new SqlTestCase("insert into t1 (id, name, age) values (3, 'Charlie', 35)", null).test(schema);
+        var table = mongoTable(List.of(new FieldSchema("id", "INTEGER"), new FieldSchema("name", "VARCHAR"),
+                new FieldSchema("age", "INTEGER")));
+        CalciteSchema schema = schema(table);
+        new SqlTestCase("select * from t1", List.of()).test(schema);
+        new SqlTestCase("insert into t1 values (1, 'Alice', 30), (2, 'Bob', 25), (3, 'Charlie', 35)",
+                List.<Object[]>of(new Object[]{3L})).test(schema);
 
         // verify insert results
         new SqlTestCase("select * from t1 where id = 1",
@@ -150,7 +136,7 @@ public class TestMongoTable {
                         new Object[]{3, "Charlie", null, null, null}
                 )).test(schema);
 
-        var collection = collectionClient.getDatabase(TEST_DATABASE).getCollection(TEST_COLLECTION);
+        var collection = collectionClient.getDatabase(TEST_DATABASE).getCollection(collectionName);
         var originalId = collection.find(new Document("id", 1)).first().get("_id");
         collection.updateOne(new Document("id", 1), new Document("$set", new Document("extra", "keep")));
         new SqlTestCase("update t1 set id = id + 10 where id in (1, 2)",
@@ -191,16 +177,53 @@ public class TestMongoTable {
         new SqlTestCase("delete from t1 where id = 13", null).test(schema);
     }
 
-    public static MongoCalciteTable getMongoTable() {
-        List<FieldSchema> fieldSchemas = new ArrayList<>();
-        fieldSchemas.add(new FieldSchema("id", "INTEGER"));
-        fieldSchemas.add(new FieldSchema("name", "VARCHAR"));
-        fieldSchemas.add(new FieldSchema("age", "INTEGER"));
+    @Test
+    void sqlAndBsonPreserveLongsArraysMapsBooleansAndNulls() throws Exception {
+        var table = mongoTable(List.of(
+                new FieldSchema("id", "BIGINT"), new FieldSchema("label", "VARCHAR"),
+                new FieldSchema("score", "DOUBLE"), new FieldSchema("active", "BOOLEAN"),
+                new FieldSchema("tags", "ARRAY<VARCHAR>"), new FieldSchema("counts", "MAP<VARCHAR, BIGINT>"),
+                new FieldSchema("note", "VARCHAR")));
+        var schema = schema(table);
+        var rows = Linq4j.asEnumerable(new Object[][]{
+                {9007199254740993L, "电影", 3.125d, true, List.of("red", "blue"), Map.of("views", 7L), null},
+                {9007199254740994L, "é", -0.5d, false, List.of("green"), Map.of("views", 0L), "ready"}
+        });
+        schema.add("input_rows", new CacheTable("input_rows", rows, table.getRowType(new JavaTypeFactoryImpl()).getFieldList()));
+        new SqlTestCase("insert into t1 select * from input_rows", List.<Object[]>of(new Object[]{2L})).test(schema);
 
+        var collection = collectionClient.getDatabase(TEST_DATABASE).getCollection(collectionName);
+        Document first = collection.find(new Document("id", 9007199254740993L)).first();
+        assertNotNull(first);
+        assertEquals(9007199254740993L, first.getLong("id"));
+        assertEquals(3.125d, first.getDouble("score"));
+        assertEquals(true, first.getBoolean("active"));
+        assertEquals(List.of("red", "blue"), first.getList("tags", String.class));
+        assertEquals(new Document("views", 7L), first.get("counts"));
+        assertTrue(first.containsKey("note"));
+        assertNull(first.get("note"));
+
+        new SqlTestCase("select * from t1 where id = 9007199254740994",
+                List.<Object[]>of(new Object[]{9007199254740994L, "é", -0.5d, false,
+                        List.of("green"), Map.of("views", 0L), "ready"})).test(schema);
+        new SqlTestCase("select * from t1 where score >= 3.125 and active = true and note is null",
+                List.<Object[]>of(new Object[]{9007199254740993L, "电影", 3.125d, true,
+                        List.of("red", "blue"), Map.of("views", 7L), null})).test(schema);
+    }
+
+    private CalciteSchema schema(MongoCalciteTable table) {
+        var schema = CalciteSchema.createRootSchema(false);
+        var database = schema.add(Consts.DEFAULT_SCHEMA_NAME, new AbstractSchema());
+        database.add("t1", table);
+        database.add("t2", new MyTable());
+        return schema;
+    }
+
+    private MongoCalciteTable mongoTable(List<FieldSchema> fieldSchemas) {
         MongoConfig mongoConfig = new MongoConfig();
         mongoConfig.uri = MONGO_URI;
         mongoConfig.database = TEST_DATABASE;
-        mongoConfig.collection = TEST_COLLECTION;
+        mongoConfig.collection = collectionName;
         mongoConfig.fieldSchemas = fieldSchemas;
         mongoConfig.primaryKey = "id";
         mongoConfig.primaryKeyIndex = 0;

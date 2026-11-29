@@ -1,124 +1,172 @@
 package com.sqlrec.connectors;
 
+import com.google.protobuf.ByteString;
 import com.sqlrec.common.config.Consts;
 import com.sqlrec.common.config.SqlRecConfigs;
+import com.sqlrec.common.schema.CacheTable;
 import com.sqlrec.common.schema.FieldSchema;
 import com.sqlrec.common.utils.JsonUtils;
 import com.sqlrec.connectors.kafka.calcite.KafkaCalciteTable;
 import com.sqlrec.connectors.kafka.config.KafkaConfig;
 import com.sqlrec.connectors.kafka.utils.KafkaProducerUtils;
-import com.sqlrec.schema.CalciteSchemaFactory;
+import com.sqlrec.connectors.redis.proto.RedisAllTypes;
 import com.sqlrec.utils.SqlTestCase;
 import org.apache.calcite.jdbc.CalciteSchema;
-import org.apache.calcite.schema.Table;
+import org.apache.calcite.jdbc.JavaTypeFactoryImpl;
+import org.apache.calcite.linq4j.Linq4j;
 import org.apache.calcite.schema.impl.AbstractSchema;
-import org.junit.jupiter.api.Tag;
-import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.BeforeAll;
-import org.junit.jupiter.api.AfterAll;
 import org.apache.kafka.clients.admin.AdminClient;
 import org.apache.kafka.clients.admin.AdminClientConfig;
 import org.apache.kafka.clients.admin.NewTopic;
 import org.apache.kafka.clients.consumer.ConsumerConfig;
 import org.apache.kafka.clients.consumer.KafkaConsumer;
 import org.apache.kafka.common.TopicPartition;
+import org.apache.kafka.common.serialization.ByteArrayDeserializer;
 import org.apache.kafka.common.serialization.StringDeserializer;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Tag;
+import org.junit.jupiter.api.Test;
 
+import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.ArrayList;
-import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Collections;
 import java.util.UUID;
 import java.util.concurrent.TimeUnit;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
 @Tag("integration")
-public class TestKafkaTable {
+class TestKafkaTable {
     private static final String BOOTSTRAP_SERVERS = SqlRecConfigs.DEFAULT_TEST_IP.getValue() + ":30021";
-    private static final String TEST_TOPIC = "sqlrec_kafka_test_"
-            + UUID.randomUUID().toString().replace("-", "");
-    private static AdminClient adminClient;
+    private static final Duration READ_TIMEOUT = Duration.ofSeconds(15);
 
-    @BeforeAll
-    static void createTestTopic() throws Exception {
-        adminClient = AdminClient.create(Collections.singletonMap(
-                AdminClientConfig.BOOTSTRAP_SERVERS_CONFIG, BOOTSTRAP_SERVERS));
-        adminClient.createTopics(Collections.singletonList(new NewTopic(TEST_TOPIC, 1, (short) 1)))
-                .all().get(30, TimeUnit.SECONDS);
+    private final String topic = "sqlrec_kafka_test_" + UUID.randomUUID();
+    private AdminClient admin;
+
+    @BeforeEach
+    void createTopic() throws Exception {
+        admin = AdminClient.create(Map.of(AdminClientConfig.BOOTSTRAP_SERVERS_CONFIG, BOOTSTRAP_SERVERS));
+        admin.createTopics(List.of(new NewTopic(topic, 1, (short) 1))).all().get(30, TimeUnit.SECONDS);
     }
 
-    @AfterAll
-    static void dropTestTopic() throws Exception {
-        if (adminClient == null) {
+    @AfterEach
+    void dropTopic() throws Exception {
+        if (admin == null) {
             return;
         }
         try {
-            // Drain asynchronous writes before deleting, so a late send cannot
-            // recreate the topic when broker auto-creation is enabled.
             KafkaProducerUtils.closeAll();
-            if (adminClient.listTopics().names().get(30, TimeUnit.SECONDS).contains(TEST_TOPIC)) {
-                adminClient.deleteTopics(Collections.singletonList(TEST_TOPIC))
-                        .all().get(30, TimeUnit.SECONDS);
+            if (admin.listTopics().names().get(30, TimeUnit.SECONDS).contains(topic)) {
+                admin.deleteTopics(List.of(topic)).all().get(30, TimeUnit.SECONDS);
             }
         } finally {
-            adminClient.close();
+            admin.close();
         }
     }
 
     @Test
-    public void testKafkaTable() throws Exception {
-        CalciteSchema schema = CalciteSchema.createRootSchema(false);
-        schema.add(Consts.DEFAULT_SCHEMA_NAME, new AbstractSchema() {
-            @Override
-            protected Map<String, Table> getTableMap() {
-                Map<String, Table> tableMap = new HashMap<>();
-                tableMap.put("t1", getKafkaTable());
-                return tableMap;
-            }
-        });
-        CalciteSchemaFactory.setGlobalSchema(schema);
+    void insertUsesKafkaTableModifyAndPublishesJson() throws Exception {
+        CalciteSchema schema = schema("json", null, List.of(
+                new FieldSchema("ID", "INTEGER"), new FieldSchema("NAME", "VARCHAR"), new FieldSchema("CNT", "INTEGER")));
+        new SqlTestCase("insert into t1 (ID, NAME, CNT) values (1, 'Alice1', 1)",
+                List.<Object[]>of(new Object[]{1L}), """
+                LogicalTableModify(table=[[default, t1]], operation=[INSERT], flattened=[false])
+                  LogicalValues(tuples=[[{ 1, 'Alice1', 1 }]])
+                """, """
+                SqlrecEnumerableTableModify(table=[[default, t1]], operation=[INSERT], flattened=[false])
+                  EnumerableValues(tuples=[[{ 1, 'Alice1', 1 }]])
+                """, null).test(schema);
 
-        try {
-            new SqlTestCase("insert into t1 (ID, NAME, CNT) values (1, 'Alice1', 1)", null, """
-                    LogicalTableModify(table=[[default, t1]], operation=[INSERT], flattened=[false])
-                      LogicalValues(tuples=[[{ 1, 'Alice1', 1 }]])""", """
-                    SqlrecEnumerableTableModify(table=[[default, t1]], operation=[INSERT], flattened=[false])
-                      EnumerableValues(tuples=[[{ 1, 'Alice1', 1 }]])""", null).test(schema);
-
-            KafkaProducerUtils.closeAll();
-            try (var consumer = new KafkaConsumer<>(Map.of(
-                    ConsumerConfig.BOOTSTRAP_SERVERS_CONFIG, BOOTSTRAP_SERVERS,
-                    ConsumerConfig.ENABLE_AUTO_COMMIT_CONFIG, false),
-                    new StringDeserializer(), new StringDeserializer())) {
-                var partitions = List.of(new TopicPartition(TEST_TOPIC, 0));
-                consumer.assign(partitions);
-                consumer.seekToBeginning(partitions);
-                var records = consumer.poll(Duration.ofSeconds(10));
-                assertEquals(1, records.count(), "INSERT must publish a record to the broker");
-                assertEquals(Map.of("ID", 1L, "NAME", "Alice1", "CNT", 1L),
-                        JsonUtils.parseJsonToMap(records.iterator().next().value()));
-            }
-        } finally {
-            CalciteSchemaFactory.setGlobalSchema(null);
-        }
+        assertEquals(List.of(Map.of("ID", 1L, "NAME", "Alice1", "CNT", 1L)), readJson(1));
     }
 
-    public static Table getKafkaTable() {
-        List<FieldSchema> fieldSchemas = new ArrayList<>();
-        fieldSchemas.add(new FieldSchema("ID", "INTEGER"));
-        fieldSchemas.add(new FieldSchema("NAME", "VARCHAR"));
-        fieldSchemas.add(new FieldSchema("CNT", "INTEGER"));
+    @Test
+    void jsonBatchPreservesTypesAndOmitsNullFields() throws Exception {
+        CalciteSchema schema = schema("json", null, List.of(
+                new FieldSchema("id", "BIGINT"), new FieldSchema("label", "VARCHAR"),
+                new FieldSchema("score", "DOUBLE"), new FieldSchema("active", "BOOLEAN"),
+                new FieldSchema("tags", "ARRAY<VARCHAR>"), new FieldSchema("counts", "MAP<VARCHAR, BIGINT>"),
+                new FieldSchema("note", "VARCHAR")),
+                new Object[]{9007199254740993L, "电影", 3.125d, true, List.of("a", "b"), Map.of("views", 7L), "shown"},
+                new Object[]{9007199254740994L, "é", -0.5d, false, List.of("c"), Map.of("views", 0L), null});
+        new SqlTestCase("insert into t1 select * from input_rows", List.<Object[]>of(new Object[]{2L})).test(schema);
 
-        KafkaConfig kafkaConfig = new KafkaConfig();
-        kafkaConfig.bootstrapServers = BOOTSTRAP_SERVERS;
-        kafkaConfig.format = "json";
-        kafkaConfig.topic = TEST_TOPIC;
-        kafkaConfig.fieldSchemas = fieldSchemas;
-        kafkaConfig.lingerMs = 5000;
+        assertEquals(List.of(
+                Map.of("id", 9007199254740993L, "label", "电影", "score", 3.125d, "active", true,
+                        "tags", List.of("a", "b"), "counts", Map.of("views", 7L), "note", "shown"),
+                Map.of("id", 9007199254740994L, "label", "é", "score", -0.5d, "active", false,
+                        "tags", List.of("c"), "counts", Map.of("views", 0L))), readJson(2));
+    }
 
-        return new KafkaCalciteTable(kafkaConfig);
+    @Test
+    void protobufPreservesWireTypesAndOptionalPresence() throws Exception {
+        CalciteSchema schema = schema("protobuf", RedisAllTypes.class.getName(), List.of(
+                new FieldSchema("int64_value", "BIGINT"), new FieldSchema("bytes_value", "VARBINARY"),
+                new FieldSchema("status", "VARCHAR"), new FieldSchema("repeated_int32", "ARRAY<INTEGER>"),
+                new FieldSchema("attributes", "MAP<VARCHAR, BIGINT>"), new FieldSchema("optional_string", "VARCHAR")),
+                new Object[]{9007199254740993L, new byte[]{0, 10, (byte) 255}, "ACTIVE", List.of(1, -2),
+                        Map.of("counter", 8L), ""},
+                new Object[]{9007199254740994L, new byte[]{(byte) 128}, "DISABLED", List.of(0), Map.of("counter", 0L), null});
+        new SqlTestCase("insert into t1 select * from input_rows", List.<Object[]>of(new Object[]{2L})).test(schema);
+
+        List<byte[]> messages = readMessages(2);
+        assertEquals(RedisAllTypes.newBuilder().setInt64Value(9007199254740993L)
+                .setBytesValue(ByteString.fromHex("000aff")).setStatus(RedisAllTypes.Status.ACTIVE)
+                .addAllRepeatedInt32(List.of(1, -2)).putAttributes("counter", 8).setOptionalString("").build(),
+                RedisAllTypes.parseFrom(messages.get(0)));
+        assertEquals(RedisAllTypes.newBuilder().setInt64Value(9007199254740994L)
+                .setBytesValue(ByteString.fromHex("80")).setStatus(RedisAllTypes.Status.DISABLED)
+                .addRepeatedInt32(0).putAttributes("counter", 0).build(),
+                RedisAllTypes.parseFrom(messages.get(1)));
+    }
+
+    private CalciteSchema schema(String format, String protobufClass, List<FieldSchema> fields, Object[]... rows) {
+        KafkaConfig config = new KafkaConfig();
+        config.bootstrapServers = BOOTSTRAP_SERVERS;
+        config.topic = topic;
+        config.format = format;
+        config.protobufMessageClassName = protobufClass;
+        config.fieldSchemas = fields;
+        config.lingerMs = 50;
+
+        CalciteSchema schema = CalciteSchema.createRootSchema(false);
+        var table = new KafkaCalciteTable(config);
+        schema.add(Consts.DEFAULT_SCHEMA_NAME, new AbstractSchema()).add("t1", table);
+        if (rows.length > 0) {
+            var inputFields = table.getRowType(new JavaTypeFactoryImpl()).getFieldList();
+            schema.add("input_rows", new CacheTable("input_rows", Linq4j.asEnumerable(rows), inputFields));
+        }
+        return schema;
+    }
+
+    private List<Map<String, Object>> readJson(int count) {
+        return readMessages(count).stream()
+                .map(message -> JsonUtils.parseJsonToMap(new String(message, StandardCharsets.UTF_8)))
+                .toList();
+    }
+
+    private List<byte[]> readMessages(int count) {
+        KafkaProducerUtils.closeAll();
+        try (var consumer = new KafkaConsumer<>(Map.of(
+                ConsumerConfig.BOOTSTRAP_SERVERS_CONFIG, BOOTSTRAP_SERVERS,
+                ConsumerConfig.ENABLE_AUTO_COMMIT_CONFIG, false),
+                new StringDeserializer(), new ByteArrayDeserializer())) {
+            TopicPartition partition = new TopicPartition(topic, 0);
+            List<TopicPartition> partitions = List.of(partition);
+            consumer.assign(partitions);
+            consumer.seek(partition, 0);
+            assertEquals((long) count, consumer.endOffsets(partitions, READ_TIMEOUT).get(partition));
+
+            List<byte[]> messages = new ArrayList<>();
+            long deadline = System.nanoTime() + READ_TIMEOUT.toNanos();
+            while (messages.size() < count && System.nanoTime() < deadline) {
+                consumer.poll(Duration.ofMillis(250)).forEach(record -> messages.add(record.value()));
+            }
+            assertEquals(count, messages.size(), "All produced records must be readable");
+            return messages;
+        }
     }
 }

@@ -1,306 +1,158 @@
 package com.sqlrec.flink;
 
 import com.sqlrec.common.config.SqlRecConfigs;
-import org.apache.flink.streaming.api.datastream.DataStream;
 import org.apache.flink.streaming.api.environment.StreamExecutionEnvironment;
 import org.apache.flink.table.api.TableResult;
 import org.apache.flink.table.api.bridge.java.StreamTableEnvironment;
 import org.apache.flink.test.junit5.MiniClusterExtension;
 import org.apache.flink.types.Row;
 import org.apache.flink.types.RowKind;
-import org.apache.flink.util.CloseableIterator;
 import org.junit.jupiter.api.Tag;
-import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.RegisterExtension;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 
+import java.math.BigDecimal;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
-import java.util.stream.Collectors;
+import java.util.Locale;
+import java.util.UUID;
 
-import static org.junit.jupiter.api.Assertions.*;
+import static org.junit.jupiter.api.Assertions.assertEquals;
 
-/**
- * Integration test for the Redis Flink connector.
- *
- * Tests SQL-based INSERT (sink) and lookup join SELECT (source) operations
- * against a live Redis instance. Uses MiniCluster for real Flink job execution.
- *
- * Requires a running Redis at {@code redis://<DEFAULT_TEST_IP>:30017/0}.
- * Tagged "integration" to skip in regular builds.
- *
- * Note: DELETE FROM is not supported in Flink streaming mode, so tests use
- * unique IDs per run to avoid data conflicts and skip cleanup.
- */
 @Tag("integration")
 class RedisConnectorTest {
-
     @RegisterExtension
     static final MiniClusterExtension MINI_CLUSTER = new MiniClusterExtension();
 
-    private static final String REDIS_URL =
-            "redis://" + SqlRecConfigs.DEFAULT_TEST_IP.getValue() + ":30017/0";
+    enum Mode {
+        SINGLE(30017), CLUSTER(30040);
 
-    private StreamTableEnvironment createTableEnv() {
-        StreamExecutionEnvironment env = StreamExecutionEnvironment.getExecutionEnvironment();
+        final int port;
+
+        Mode(int port) {
+            this.port = port;
+        }
+    }
+
+    @ParameterizedTest
+    @EnumSource(Mode.class)
+    void jsonLookupPreservesTypesAndUnmatchedRows(Mode mode) throws Exception {
+        var env = createTableEnv();
+        String table = createRedisTable(env, mode, "id BIGINT, name STRING, score DOUBLE, active BOOLEAN, "
+                + "tags ARRAY<STRING>, note STRING, price DECIMAL(8, 2), weight FLOAT", "id", "'data-structure' = 'json'");
+        env.executeSql("INSERT INTO " + table + " VALUES "
+                + "(1, '电影', 3.125, TRUE, ARRAY['red', 'blue'], 'shown', 12.34, CAST(0.5 AS FLOAT)), "
+                + "(2, 'Bob', -0.5, FALSE, ARRAY['green'], CAST(NULL AS STRING), 0.00, CAST(-0.25 AS FLOAT))")
+                .await();
+        probe(env, "BIGINT", "(1), (2), (999), (CAST(NULL AS BIGINT))");
+
+        assertRows(lookup(env, table, "LEFT JOIN", "id",
+                        "p.id, r.name, r.score, r.active, r.tags, r.note, r.price, r.weight"),
+                Row.of(1L, "电影", 3.125d, true, new String[]{"red", "blue"}, "shown", new BigDecimal("12.34"), 0.5f),
+                Row.of(2L, "Bob", -0.5d, false, new String[]{"green"}, null, new BigDecimal("0.00"), -0.25f),
+                Row.of(999L, null, null, null, null, null, null, null),
+                Row.of(null, null, null, null, null, null, null, null));
+    }
+
+    @ParameterizedTest
+    @EnumSource(Mode.class)
+    void listLookupKeepsAllRetainedRows(Mode mode) throws Exception {
+        var env = createTableEnv();
+        String table = createRedisTable(env, mode, "id BIGINT, movie_id BIGINT, event_time BIGINT", "id",
+                "'data-structure' = 'list', 'max-list-size' = '3', 'batch-size' = '2'");
+        env.executeSql("INSERT INTO " + table + " VALUES (1, 2001, 1700000000), (1, 2002, 1700000001), "
+                + "(1, 2003, 1700000002), (1, 2004, 1700000003)").await();
+        probe(env, "BIGINT", "(1), (2)");
+
+        assertRows(lookup(env, table, "JOIN", "id", "r.id, r.movie_id, r.event_time"),
+                Row.of(1L, 2002L, 1700000001L), Row.of(1L, 2003L, 1700000002L), Row.of(1L, 2004L, 1700000003L));
+    }
+
+    @ParameterizedTest
+    @EnumSource(Mode.class)
+    void retractStreamDeletesOnlyTheRetractedKey(Mode mode) throws Exception {
+        var stream = StreamExecutionEnvironment.getExecutionEnvironment();
+        stream.setParallelism(1);
+        var env = StreamTableEnvironment.create(stream);
+        String table = createRedisTable(env, mode, "id BIGINT, gender STRING, age BIGINT", "id",
+                "'data-structure' = 'json', 'batch-size' = '10', 'flush-interval' = '1'");
+        var changelog = stream.fromElements(
+                Row.ofKind(RowKind.INSERT, 1L, "F", 24L),
+                Row.ofKind(RowKind.INSERT, 2L, "M", 32L),
+                Row.ofKind(RowKind.INSERT, 3L, "F", 18L),
+                Row.ofKind(RowKind.DELETE, 2L, "M", 32L));
+        env.fromChangelogStream(changelog).executeInsert(table).await();
+        probe(env, "BIGINT", "(1), (2), (3)");
+
+        assertRows(lookup(env, table, "JOIN", "id", "p.id, r.gender, r.age"),
+                Row.of(1L, "F", 24L), Row.of(3L, "F", 18L));
+    }
+
+    @ParameterizedTest
+    @EnumSource(Mode.class)
+    void stringCodecFlushesFullAndPartialBatches(Mode mode) throws Exception {
+        var env = createTableEnv();
+        String table = createRedisTable(env, mode, "id BIGINT, name STRING", "id",
+                "'data-structure' = 'string', 'batch-size' = '2', 'flush-interval' = '1'");
+        env.executeSql("INSERT INTO " + table + " VALUES (1, 'Alice'), (2, '电影'), (3, '')").await();
+        probe(env, "BIGINT", "(1), (2), (3)");
+
+        assertRows(lookup(env, table, "JOIN", "id", "p.id, r.name"),
+                Row.of(1L, "Alice"), Row.of(2L, "电影"), Row.of(3L, ""));
+    }
+
+    @ParameterizedTest
+    @EnumSource(Mode.class)
+    void protobufSinkAndLookupRoundTrip(Mode mode) throws Exception {
+        var env = createTableEnv();
+        String table = createRedisTable(env, mode, "`value` STRING", "`value`",
+                "'data-structure' = 'json', 'format' = 'protobuf', "
+                        + "'protobuf.message-class-name' = 'com.google.protobuf.StringValue'");
+        env.executeSql("INSERT INTO " + table + " VALUES ('电影'), ('é')").await();
+        probe(env, "STRING", "('电影'), ('é'), ('missing')");
+
+        assertRows(lookup(env, table, "JOIN", "`value`", "p.id, r.`value`"),
+                Row.of("电影", "电影"), Row.of("é", "é"));
+    }
+
+    private static StreamTableEnvironment createTableEnv() {
+        var env = StreamExecutionEnvironment.getExecutionEnvironment();
         env.setParallelism(1);
         return StreamTableEnvironment.create(env);
     }
 
-    /**
-     * Creates a temporary view with a proctime column for lookup join.
-     * Lookup joins require a time attribute on the left (driving) side.
-     */
-    private void createProbeView(StreamTableEnvironment tEnv, String viewName, String valuesSql) {
-        tEnv.executeSql(
-                "CREATE TEMPORARY VIEW " + viewName + " AS\n" +
-                "SELECT id, PROCTIME() AS proctime FROM (\n" +
-                valuesSql + "\n" +
-                ") AS t (id)"
-        );
+    private static String createRedisTable(StreamTableEnvironment env, Mode mode, String columns, String key,
+                                           String options) {
+        String name = "redis_test_" + UUID.randomUUID().toString().replace("-", "");
+        env.executeSql(String.format(
+                "CREATE TABLE %s (%s, PRIMARY KEY (%s) NOT ENFORCED) WITH (\n"
+                        + "    'connector' = 'redis', 'url' = 'redis://%s:%d/0',\n"
+                        + "    'redis-mode' = '%s', 'ttl' = '1200', %s\n"
+                        + ")", name, columns, key, SqlRecConfigs.DEFAULT_TEST_IP.getValue(), mode.port,
+                mode.name().toLowerCase(Locale.ROOT), options));
+        return name;
     }
 
-    // ---- Sink: INSERT into Redis (JSON mode) + Source: lookup join ----
-
-    @Test
-    void testInsertAndLookupJsonMode() throws Exception {
-        StreamTableEnvironment tEnv = createTableEnv();
-
-        tEnv.executeSql(
-                "CREATE TABLE redis_users (\n" +
-                "  user_id BIGINT,\n" +
-                "  gender STRING,\n" +
-                "  age BIGINT,\n" +
-                "  PRIMARY KEY (user_id) NOT ENFORCED\n" +
-                ") WITH (\n" +
-                "  'connector' = 'redis',\n" +
-                "  'url' = '" + REDIS_URL + "',\n" +
-                "  'data-structure' = 'json'\n" +
-                ")"
-        );
-
-        // Use unique IDs to avoid conflicts
-        long baseId = System.currentTimeMillis();
-
-        // Insert rows
-        TableResult insertResult = tEnv.executeSql(
-                "INSERT INTO redis_users VALUES\n" +
-                "  (" + baseId + ", 'F', 24),\n" +
-                "  (" + (baseId + 1) + ", 'M', 32),\n" +
-                "  (" + (baseId + 2) + ", 'F', 18)"
-        );
-        insertResult.await();
-
-        // Verify by reading back via lookup join
-        createProbeView(tEnv, "source_users",
-                "  VALUES (" + baseId + "), (" + (baseId + 1) + "), (" + (baseId + 2) + ")");
-
-        TableResult result = tEnv.executeSql(
-                "SELECT u.id, r.gender, r.age\n" +
-                "FROM source_users AS u\n" +
-                "JOIN redis_users FOR SYSTEM_TIME AS OF u.proctime AS r\n" +
-                "ON u.id = r.user_id"
-        );
-
-        List<Row> rows = collectRows(result);
-        assertEquals(3, rows.size(), "Should retrieve 3 users from Redis");
+    private static void probe(StreamTableEnvironment env, String type, String values) {
+        env.executeSql(String.format(
+                "CREATE TEMPORARY VIEW probe AS\n"
+                        + "SELECT CAST(id AS %s) AS id, PROCTIME() AS proctime FROM (VALUES %s) AS t(id)", type, values));
     }
 
-    // ---- Sink: INSERT into Redis (list mode) + Source: lookup join ----
-
-    @Test
-    void testInsertAndLookupListMode() throws Exception {
-        StreamTableEnvironment tEnv = createTableEnv();
-
-        tEnv.executeSql(
-                "CREATE TABLE redis_clicks (\n" +
-                "  user_id BIGINT,\n" +
-                "  movie_id BIGINT,\n" +
-                "  bhv_time BIGINT,\n" +
-                "  PRIMARY KEY (user_id) NOT ENFORCED\n" +
-                ") WITH (\n" +
-                "  'connector' = 'redis',\n" +
-                "  'url' = '" + REDIS_URL + "',\n" +
-                "  'data-structure' = 'list',\n" +
-                "  'ttl' = '3600'\n" +
-                ")"
-        );
-
-        long userId = System.currentTimeMillis();
-
-        // Insert multiple items for the same user (list appends)
-        TableResult insertResult = tEnv.executeSql(
-                "INSERT INTO redis_clicks VALUES\n" +
-                "  (" + userId + ", 2001, 1700000000),\n" +
-                "  (" + userId + ", 2002, 1700000001),\n" +
-                "  (" + userId + ", 2003, 1700000002)"
-        );
-        insertResult.await();
-
-        // Verify via lookup join - should get entries from the list
-        createProbeView(tEnv, "query_src",
-                "  VALUES (" + userId + ")");
-
-        TableResult result = tEnv.executeSql(
-                "SELECT r.user_id, r.movie_id\n" +
-                "FROM query_src AS q\n" +
-                "JOIN redis_clicks FOR SYSTEM_TIME AS OF q.proctime AS r\n" +
-                "ON q.id = r.user_id"
-        );
-
-        List<Row> rows = collectRows(result);
-        assertEquals(3, rows.size());
-        assertEquals(List.of(2001L, 2002L, 2003L), rows.stream()
-                .map(row -> (Long) row.getField(1)).sorted().collect(Collectors.toList()));
-        rows.forEach(row -> assertEquals(userId, row.getField(0)));
+    private static TableResult lookup(StreamTableEnvironment env, String table, String join, String key,
+                                      String projection) {
+        return env.executeSql(String.format("SELECT %s FROM probe p %s %s FOR SYSTEM_TIME AS OF p.proctime AS r "
+                + "ON p.id = r.%s", projection, join, table, key));
     }
 
-    // ---- Source: Lookup join with multiple fields ----
-
-    @Test
-    void testLookupJoinMultipleFields() throws Exception {
-        StreamTableEnvironment tEnv = createTableEnv();
-
-        tEnv.executeSql(
-                "CREATE TABLE redis_profile (\n" +
-                "  uid BIGINT,\n" +
-                "  name STRING,\n" +
-                "  score DOUBLE,\n" +
-                "  PRIMARY KEY (uid) NOT ENFORCED\n" +
-                ") WITH (\n" +
-                "  'connector' = 'redis',\n" +
-                "  'url' = '" + REDIS_URL + "',\n" +
-                "  'data-structure' = 'json'\n" +
-                ")"
-        );
-
-        long baseId = System.currentTimeMillis();
-
-        // Insert test data
-        tEnv.executeSql(
-                "INSERT INTO redis_profile VALUES\n" +
-                "  (" + baseId + ", 'Alice', 95.5),\n" +
-                "  (" + (baseId + 1) + ", 'Bob', 87.0)"
-        ).await();
-
-        // Lookup join: query existing and non-existing keys
-        createProbeView(tEnv, "probe",
-                "  VALUES (" + baseId + "), (" + (baseId + 1) + "), (" + (baseId + 999) + ")");
-
-        TableResult result = tEnv.executeSql(
-                "SELECT p.id, r.name, r.score\n" +
-                "FROM probe AS p\n" +
-                "JOIN redis_profile FOR SYSTEM_TIME AS OF p.proctime AS r\n" +
-                "ON p.id = r.uid"
-        );
-
-        List<Row> rows = collectRows(result);
-        assertEquals(2, rows.size(), "Should find 2 matching rows (excluding non-existent)");
-    }
-
-    // ---- Sink: retract stream (DELETE RowKind) drives the delete buffer ----
-
-    @Test
-    void testDeleteViaRetractStream() throws Exception {
-        // one shared env: fromChangelogStream requires the stream to come from
-        // the same StreamExecutionEnvironment as the table environment
-        StreamExecutionEnvironment env = StreamExecutionEnvironment.getExecutionEnvironment();
-        env.setParallelism(1);
-        StreamTableEnvironment tEnv = StreamTableEnvironment.create(env);
-
-        tEnv.executeSql(
-            "CREATE TABLE redis_retract (\n" +
-            "  user_id BIGINT,\n" +
-            "  gender STRING,\n" +
-            "  age BIGINT,\n" +
-            "  PRIMARY KEY (user_id) NOT ENFORCED\n" +
-            ") WITH (\n" +
-            "  'connector' = 'redis',\n" +
-            "  'url' = '" + REDIS_URL + "',\n" +
-            "  'data-structure' = 'json',\n" +
-            "  'batch-size' = '10',\n" +
-            "  'flush-interval' = '1'\n" +
-            ")"
-        );
-
-        long baseId = System.currentTimeMillis();
-
-        // Changelog stream: 3 inserts followed by a retract delete of baseId+1.
-        // This drives the sink's delete path (batchDelete -> DEL) end to end.
-        DataStream<Row> changelog = env.fromElements(
-            Row.ofKind(RowKind.INSERT, baseId, "F", 24L),
-            Row.ofKind(RowKind.INSERT, baseId + 1, "M", 32L),
-            Row.ofKind(RowKind.INSERT, baseId + 2, "F", 18L),
-            Row.ofKind(RowKind.DELETE, baseId + 1, "M", 32L)
-        );
-        tEnv.fromChangelogStream(changelog).executeInsert("redis_retract").await();
-
-        // All three ids were probed: only the two non-deleted should remain
-        createProbeView(tEnv, "probe_retract",
-            "  VALUES (" + baseId + "), (" + (baseId + 1) + "), (" + (baseId + 2) + ")");
-        TableResult result = tEnv.executeSql(
-            "SELECT u.id\n" +
-            "FROM probe_retract AS u\n" +
-            "JOIN redis_retract FOR SYSTEM_TIME AS OF u.proctime AS r\n" +
-            "ON u.id = r.user_id"
-        );
-
-        List<Long> foundIds = collectRows(result).stream()
-            .map(r -> (Long) r.getField(0))
-            .collect(Collectors.toList());
-        assertEquals(2, foundIds.size(), "2 of 3 ids should remain after the retract delete");
-        assertFalse(foundIds.contains(baseId + 1), "deleted id must no longer be in Redis");
-    }
-
-    // ---- Sink + Source: string codec mode with small batch-size flush ----
-
-    @Test
-    void testInsertAndLookupStringMode() throws Exception {
-        StreamTableEnvironment tEnv = createTableEnv();
-
-        tEnv.executeSql(
-            "CREATE TABLE redis_str (\n" +
-            "  user_id BIGINT,\n" +
-            "  name STRING,\n" +
-            "  PRIMARY KEY (user_id) NOT ENFORCED\n" +
-            ") WITH (\n" +
-            "  'connector' = 'redis',\n" +
-            "  'url' = '" + REDIS_URL + "',\n" +
-            "  'data-structure' = 'string',\n" +
-            "  'batch-size' = '2',\n" +
-            "  'flush-interval' = '1'\n" +
-            ")"
-        );
-
-        long baseId = System.currentTimeMillis();
-
-        tEnv.executeSql(
-            "INSERT INTO redis_str VALUES\n" +
-            "  (" + baseId + ", 'Alice'),\n" +
-            "  (" + (baseId + 1) + ", 'Bob')"
-        ).await();
-
-        createProbeView(tEnv, "probe_str",
-            "  VALUES (" + baseId + "), (" + (baseId + 1) + ")");
-        TableResult result = tEnv.executeSql(
-            "SELECT u.id, r.name\n" +
-            "FROM probe_str AS u\n" +
-            "JOIN redis_str FOR SYSTEM_TIME AS OF u.proctime AS r\n" +
-            "ON u.id = r.user_id"
-        );
-
-        List<Row> rows = collectRows(result);
-        assertEquals(2, rows.size(), "StringCodec round trip should return both rows");
-    }
-
-    // ---- Helpers ----
-
-    private static List<Row> collectRows(TableResult result) throws Exception {
-        List<Row> rows = new ArrayList<>();
-        try (CloseableIterator<Row> it = result.collect()) {
-            while (it.hasNext()) {
-                rows.add(it.next());
-            }
+    private static void assertRows(TableResult result, Row... expected) throws Exception {
+        var actual = new ArrayList<Row>();
+        try (var rows = result.collect()) {
+            rows.forEachRemaining(actual::add);
         }
-        return rows;
+        assertEquals(expected.length, actual.size(), actual::toString);
+        assertEquals(new HashSet<>(List.of(expected)), new HashSet<>(actual));
     }
 }
