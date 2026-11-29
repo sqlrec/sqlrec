@@ -1,4 +1,5 @@
 #!/bin/bash
+set -eo pipefail
 dir=$(dirname $(realpath $0))
 
 source ${dir}/../deploy/env.sh

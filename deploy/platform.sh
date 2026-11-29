@@ -158,9 +158,11 @@ configure_java_distribution() {
 configure_host_tools() {
     local prefix
     if [ "${DEPLOY_OS}" = darwin ] && command -v brew >/dev/null 2>&1; then
-        prefix="$(brew --prefix gettext 2>/dev/null || true)"
-        [ -n "${prefix}" ] && prepend_path "${prefix}/bin"
-        prefix="$(brew --prefix libpq 2>/dev/null || true)"
-        [ -n "${prefix}" ] && prepend_path "${prefix}/bin"
+        if prefix="$(brew --prefix gettext 2>/dev/null)" && [ -n "${prefix}" ]; then
+            prepend_path "${prefix}/bin"
+        fi
+        if prefix="$(brew --prefix libpq 2>/dev/null)" && [ -n "${prefix}" ]; then
+            prepend_path "${prefix}/bin"
+        fi
     fi
 }
