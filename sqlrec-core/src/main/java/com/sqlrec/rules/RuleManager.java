@@ -8,6 +8,7 @@ import org.apache.calcite.plan.RelOptUtil;
 import org.apache.calcite.plan.volcano.VolcanoPlanner;
 import org.apache.calcite.rel.RelCollationTraitDef;
 import org.apache.calcite.rel.rules.CoreRules;
+import org.apache.calcite.rel.rules.JoinPushThroughJoinRule;
 
 public class RuleManager {
     public static final SqlRecFilterTableScanRule FILTER_SCAN =
@@ -67,6 +68,8 @@ public class RuleManager {
 
         planner.removeRule(CoreRules.JOIN_PUSH_EXPRESSIONS);
         planner.removeRule(CoreRules.JOIN_COMMUTE);
+        // This rewrite can move a KV lookup table ahead of the input supplying its key.
+        planner.removeRule(JoinPushThroughJoinRule.LEFT);
         planner.removeRule(EnumerableRules.ENUMERABLE_MERGE_JOIN_RULE);
         planner.removeRule(EnumerableRules.ENUMERABLE_JOIN_RULE);
     }

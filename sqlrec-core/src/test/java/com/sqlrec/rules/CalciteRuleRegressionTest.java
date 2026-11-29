@@ -22,6 +22,7 @@ import org.apache.calcite.rel.AbstractRelNode;
 import org.apache.calcite.rel.RelNode;
 import org.apache.calcite.rel.logical.LogicalFilter;
 import org.apache.calcite.rel.logical.LogicalJoin;
+import org.apache.calcite.rel.rules.JoinPushThroughJoinRule;
 import org.apache.calcite.rel.type.RelDataType;
 import org.apache.calcite.rel.type.RelDataTypeFactory;
 import org.apache.calcite.rex.RexBuilder;
@@ -102,6 +103,13 @@ public class CalciteRuleRegressionTest {
         List<Object[]> rows = execute(compile("select name from left_table where (id, name) in ((1, 'Alice'))"));
         assertEquals(1, rows.size());
         assertArrayEquals(new Object[]{"Alice"}, rows.getFirst());
+    }
+
+    @Test
+    void kvPlannerDisablesLeftJoinPushThrough() {
+        assertTrue(RuleManager.createPlanner(false).getRules().contains(JoinPushThroughJoinRule.LEFT));
+        assertEquals(List.of(JoinPushThroughJoinRule.RIGHT), RuleManager.createPlanner(true).getRules().stream()
+                .filter(JoinPushThroughJoinRule.class::isInstance).toList());
     }
 
     @Test

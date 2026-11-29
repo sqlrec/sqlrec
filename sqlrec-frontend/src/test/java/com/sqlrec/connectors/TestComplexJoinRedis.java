@@ -178,11 +178,8 @@ class TestComplexJoinRedis {
     }
 
     @Test
-    @SilenceLoggers(SqlRecKvTable.class)
-    void leftNestedFilterOnKvValueCurrentlyRequiresUnsupportedScan() {
-        // Record the current boundary: optimization makes items the driving table.
-        // Replace this error assertion with result assertions when that SQL shape is supported.
-        var failure = assertThrows(UnsupportedOperationException.class, () -> assertQuery("""
+    void leftNestedFilterOnKvValueUsesPrimaryKeyLookups() throws Exception {
+        assertQuery("""
                 select x.request_id, x.item_name, d.name
                 from (
                     select y.detail_id, y.request_id, y.item_name
@@ -198,8 +195,29 @@ class TestComplexJoinRedis {
                 order by x.request_id, x.item_name
                 """, List.of(
                 new Object[]{1, "ItemB", "DetailB"},
-                new Object[]{2, "ItemC", null}), 3));
+                new Object[]{2, "ItemC", null}), 3);
+    }
+
+    @Test
+    @SilenceLoggers(SqlRecKvTable.class)
+    void nonKeyFilterAloneCannotScanRedis() throws Exception {
+        var bindable = NormalSqlCompiler.getNormalSqlBindable(
+                "select name from items where cnt >= 200", schema, Consts.DEFAULT_SCHEMA_NAME);
+        var failure = assertThrows(UnsupportedOperationException.class,
+                () -> bindable.bind(schema, new ExecuteContextImpl(schema)).toList());
         assertEquals("scan is not support by redis", failure.getMessage());
+    }
+
+    @Test
+    void redisTableWithKnownKeyCanDriveTheJoin() throws Exception {
+        assertQuery("""
+                select i.name
+                from users driver
+                join users u on driver.id = u.id
+                join items i on u.cnt = i.id
+                where driver.id = 1
+                order by i.name
+                """, List.of(new Object[]{"ItemA"}, new Object[]{"ItemB"}), 2);
     }
 
     @Test
