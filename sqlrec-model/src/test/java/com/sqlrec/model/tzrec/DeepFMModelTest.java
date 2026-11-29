@@ -17,7 +17,7 @@ class DeepFMModelTest {
     private final DeepFMModel controller = new DeepFMModel();
 
     @Test
-    void trainYamlMatchesCompleteExpectedYaml() {
+    void distributedTrainYamlMatchesCompleteExpectedYaml() {
         String actual = fullTrainingYaml();
         String expectedYaml = """
 ---
@@ -30,7 +30,7 @@ data:
     train_input_path: "/fixture/train.parquet"
     eval_input_path: "/fixture/eval.parquet"
     eval_config {}
-    model_dir: "/fixture/deepfm/v1"
+    model_dir: "hdfs://namenode/fixture/deepfm/v1"
     train_config {
         sparse_optimizer {
             adagrad_optimizer {
@@ -53,7 +53,7 @@ data:
         tensorboard_summaries: "global_gradient_norm"
         log_step_count_steps: 100
         save_checkpoints_steps: 1000
-        fine_tune_checkpoint: "/fixture/deepfm/base"
+        fine_tune_checkpoint: "hdfs://namenode/fixture/deepfm/base"
     }
     data_config {
         batch_size: 16
@@ -130,7 +130,7 @@ data:
     torchrun --master_addr=$MASTER_ADDR --master_port=$MASTER_PORT \\
         --nnodes=$NNODES --nproc-per-node=$NPROC_PER_NODE --node_rank=$NODE_RANK \\
         /app/run.py --mode train \\
-        --pipeline_config_path /data/pipeline.config --continue_train --restore_optimizer true
+        --pipeline_config_path /data/pipeline.config --continue_train --restore_optimizer false
 ---
 apiVersion: "v1"
 kind: "Service"
@@ -140,8 +140,8 @@ spec:
   clusterIP: "None"
   ports:
   - name: "torch-distributed"
-    port: 29500
-    targetPort: 29500
+    port: 29601
+    targetPort: 29601
   selector:
     job-name: "deepfm-train-job"
 ---
@@ -150,10 +150,10 @@ kind: "Job"
 metadata:
   name: "deepfm-train-job"
 spec:
-  backoffLimit: 1
+  backoffLimit: 0
   completionMode: "Indexed"
-  completions: 1
-  parallelism: 1
+  completions: 2
+  parallelism: 2
   template:
     spec:
       containers:
@@ -166,20 +166,27 @@ spec:
         - name: "SERVICE_NAME"
           value: "deepfm-train-job-headless"
         - name: "MASTER_PORT"
-          value: "29500"
+          value: "29601"
         - name: "NNODES"
-          value: "1"
+          value: "2"
         - name: "NPROC_PER_NODE"
-          value: "1"
+          value: "3"
         - name: "USE_FSSPEC"
           value: "1"
         - name: "USE_SPAWN_MULTI_PROCESS"
           value: "1"
         - name: "USE_FARM_HASH_TO_BUCKETIZE"
           value: "true"
+        - name: "TORCH_MANUAL_SEED"
+          value: "27"
+        - name: "NUMPY_MANUAL_SEED"
+          value: "27"
         image: "sqlrec/tzrec:%s-cpu"
         name: "tzrec-job"
         resources:
+          limits:
+            cpu: "4"
+            memory: "8Gi"
           requests:
             cpu: "2"
             memory: "4Gi"
@@ -208,7 +215,7 @@ metadata:
 data:
   pipeline.config: |
     train_input_path: "/fixture/train.parquet"
-    model_dir: "/fixture/deepfm/v1"
+    model_dir: "hdfs://namenode/fixture/deepfm/v1"
     data_config {
         batch_size: 17
         dataset_type: ParquetDataset
@@ -285,7 +292,7 @@ data:
         --nnodes=$NNODES --nproc-per-node=$NPROC_PER_NODE --node_rank=$NODE_RANK \\
         /app/run.py --mode export \\
         --pipeline_config_path /data/pipeline.config \\
-        --export_dir '/fixture/deepfm/v1_export'
+        --export_dir 'hdfs://namenode/fixture/deepfm/v1_export'
 ---
 apiVersion: "v1"
 kind: "Service"
@@ -295,8 +302,8 @@ spec:
   clusterIP: "None"
   ports:
   - name: "torch-distributed"
-    port: 29500
-    targetPort: 29500
+    port: 29602
+    targetPort: 29602
   selector:
     job-name: "deepfm-export-job"
 ---
@@ -321,7 +328,7 @@ spec:
         - name: "SERVICE_NAME"
           value: "deepfm-export-job-headless"
         - name: "MASTER_PORT"
-          value: "29500"
+          value: "29602"
         - name: "NNODES"
           value: "1"
         - name: "NPROC_PER_NODE"
@@ -335,6 +342,9 @@ spec:
         image: "sqlrec/tzrec:%s-cpu"
         name: "tzrec-job"
         resources:
+          limits:
+            cpu: "4"
+            memory: "8Gi"
           requests:
             cpu: "2"
             memory: "4Gi"
@@ -445,14 +455,18 @@ spec:
         - "bash"
         - "/app/server.sh"
         - "--scripted_model_dir"
-        - "/fixture/deepfm/v1_export"
+        - "hdfs://namenode/fixture/deepfm/v1_export"
         env:
         - name: "USE_FSSPEC"
-          value: "1"
+          value: "0"
         - name: "USE_SPAWN_MULTI_PROCESS"
           value: "1"
         - name: "USE_FARM_HASH_TO_BUCKETIZE"
           value: "true"
+        - name: "TORCH_MANUAL_SEED"
+          value: "27"
+        - name: "NUMPY_MANUAL_SEED"
+          value: "27"
         image: "custom/tzrec:v2"
         name: "tzrec-service"
         ports:
@@ -507,11 +521,16 @@ spec:
     private String fullTrainingYaml() {
         ModelTrainConf train = new ModelTrainConf();
         train.setId("deepfm-train");
-        train.setModelDir("/fixture/deepfm/v1");
-        train.setBaseModelDir("/fixture/deepfm/base");
+        train.setModelDir("hdfs://namenode/fixture/deepfm/v1");
+        train.setBaseModelDir("hdfs://namenode/fixture/deepfm/base");
         train.setTrainDataPaths(List.of("/fixture/train.parquet"));
-        train.setParams(Map.of("batch_size", "16", "num_workers", "0", "num_epochs", "2",
-                "eval_input_path", "/fixture/eval.parquet", "pod_cpu_cores", "2", "pod_memory", "4Gi"));
+        train.setParams(Map.ofEntries(
+                Map.entry("batch_size", "16"), Map.entry("num_workers", "0"), Map.entry("num_epochs", "2"),
+                Map.entry("eval_input_path", "/fixture/eval.parquet"), Map.entry("restore_optimizer", "false"),
+                Map.entry("nnodes", "2"), Map.entry("nproc_per_node", "3"), Map.entry("master_port", "29601"),
+                Map.entry("pod_cpu_cores", "2"), Map.entry("pod_memory", "4Gi"),
+                Map.entry("pod_cpu_limit", "4"), Map.entry("pod_memory_limit", "8Gi"),
+                Map.entry("random_seed", "27")));
         return controller.genModelTrainK8sYaml(model(), train);
     }
 
@@ -519,19 +538,21 @@ spec:
         ModelExportConf export = new ModelExportConf();
         export.setId("deepfm-export");
         export.setCheckpointName("v1");
-        export.setBaseModelDir("/fixture/deepfm/v1");
+        export.setBaseModelDir("hdfs://namenode/fixture/deepfm/v1");
         export.setTrainDataPaths(List.of("/fixture/train.parquet"));
         export.setParams(Map.of("batch_size", "17", "nnodes", "3", "nproc_per_node", "4",
-                "pod_cpu_cores", "2", "pod_memory", "4Gi"));
+                "pod_cpu_cores", "2", "pod_memory", "4Gi", "pod_cpu_limit", "4", "pod_memory_limit", "8Gi",
+                "master_port", "29602"));
         return controller.genModelExportK8sYaml(model(), export);
     }
 
     private String fullServiceYaml(boolean custom) {
         ServiceConf service = new ServiceConf();
         service.setId("deepfm-service");
-        service.setModelCheckpointDir("/fixture/deepfm/v1_export");
+        service.setModelCheckpointDir(custom ? "hdfs://namenode/fixture/deepfm/v1_export" : "/fixture/deepfm/v1_export");
         service.setParams(custom ? Map.of("image", "custom/tzrec", "version", "v2", "replicas", "3",
-                "pod_cpu_cores", "4", "pod_memory", "16Gi", "pod_cpu_limit", "8", "pod_memory_limit", "32Gi") : Map.of());
+                "pod_cpu_cores", "4", "pod_memory", "16Gi", "pod_cpu_limit", "8", "pod_memory_limit", "32Gi",
+                "USE_FSSPEC", "0", "random_seed", "27") : Map.of());
         return controller.getServiceK8sYaml(model(), service);
     }
 }

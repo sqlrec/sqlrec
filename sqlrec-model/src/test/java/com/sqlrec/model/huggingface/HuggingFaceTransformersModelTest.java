@@ -210,6 +210,8 @@ class HuggingFaceTransformersModelTest {
                 UnsupportedOperationException.class,
                 () -> controller.getExportCheckpoints(new ModelExportConf()));
         assertTrue(error.getMessage().contains("does not support model export"));
+        assertEquals(error.getMessage(), assertThrows(UnsupportedOperationException.class,
+                () -> controller.genModelExportK8sYaml(new ModelConf(), new ModelExportConf())).getMessage());
     }
 
     @Test

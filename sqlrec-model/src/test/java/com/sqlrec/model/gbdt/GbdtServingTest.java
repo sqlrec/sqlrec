@@ -3,9 +3,6 @@ package com.sqlrec.model.gbdt;
 import com.sqlrec.common.model.ModelConf;
 import com.sqlrec.common.model.ModelController;
 import com.sqlrec.common.model.ServiceConf;
-import io.fabric8.kubernetes.api.model.Container;
-import io.fabric8.kubernetes.api.model.apps.Deployment;
-import io.fabric8.kubernetes.client.utils.Serialization;
 import org.junit.jupiter.api.Test;
 
 import java.util.List;
@@ -15,24 +12,16 @@ import static org.junit.jupiter.api.Assertions.*;
 
 class GbdtServingTest {
     @Test
-    void allBackendsInheritModelSettingsAndWaitForHealthyServer() {
+    void allBackendsRenderCompleteServingResourcesWithInheritedSettings() {
         for (ModelController controller : List.of(new LightGBMModel(), new XGBoostModel(), new CatBoostModel())) {
             ModelConf model = new ModelConf();
             Map<String, String> params = Map.of("image", "custom/gbdt", "version", "v2",
                     "pod_memory", "8Gi", "pod_cpu_cores", "4", "replicas", "2");
             model.setParams(params);
             ServiceConf service = service(Map.of());
-            Deployment deployment = deployment(controller.getServiceK8sYaml(model, service));
-            Container container = deployment.getSpec().getTemplate().getSpec().getContainers().get(0);
-            assertEquals("custom/gbdt:v2", container.getImage());
-            assertEquals("8", container.getResources().getRequests().get("memory").getAmount());
-            assertEquals("Gi", container.getResources().getRequests().get("memory").getFormat());
-            assertEquals("4", container.getResources().getRequests().get("cpu").getAmount());
-            assertEquals(2, deployment.getSpec().getReplicas());
-            assertEquals("/health", container.getReadinessProbe().getHttpGet().getPath());
-            assertEquals(80, container.getReadinessProbe().getHttpGet().getPort().getIntVal());
-            assertEquals("/health", container.getStartupProbe().getHttpGet().getPath());
-            assertEquals(120, container.getStartupProbe().getFailureThreshold());
+            String server = controller instanceof CatBoostModel ? "catboost_server" : "onnx_server";
+            assertEquals(expectedServingYaml(server, "v2", 2, "4", "8Gi"),
+                    controller.getServiceK8sYaml(model, service), controller.getModelName());
             assertEquals(params, model.getParams());
             assertEquals(Map.of(), service.getParams());
         }
@@ -43,12 +32,8 @@ class GbdtServingTest {
         ModelConf model = new ModelConf();
         model.setParams(Map.of("image", "custom/gbdt", "version", "v2", "pod_memory", "8Gi", "replicas", "2"));
         ServiceConf service = service(Map.of("version", "v3", "pod_memory", "16Gi", "replicas", "3"));
-        Deployment deployment = deployment(new LightGBMModel().getServiceK8sYaml(model, service));
-        Container container = deployment.getSpec().getTemplate().getSpec().getContainers().get(0);
-        assertEquals("custom/gbdt:v3", container.getImage());
-        assertEquals("16", container.getResources().getRequests().get("memory").getAmount());
-        assertEquals("Gi", container.getResources().getRequests().get("memory").getFormat());
-        assertEquals(3, deployment.getSpec().getReplicas());
+        assertEquals(expectedServingYaml("onnx_server", "v3", 3, "1", "16Gi"),
+                new LightGBMModel().getServiceK8sYaml(model, service));
     }
 
     private static ServiceConf service(Map<String, String> params) {
@@ -59,7 +44,70 @@ class GbdtServingTest {
         return service;
     }
 
-    private static Deployment deployment(String yaml) {
-        return Serialization.unmarshal(yaml.split("\n---")[0], Deployment.class);
+    private static String expectedServingYaml(String server, String version, int replicas, String cpu, String memory) {
+        return """
+                ---
+                apiVersion: "apps/v1"
+                kind: "Deployment"
+                metadata:
+                  name: "gbdt-serving-test"
+                spec:
+                  replicas: %d
+                  selector:
+                    matchLabels:
+                      app: "gbdt-serving-test"
+                  template:
+                    metadata:
+                      labels:
+                        app: "gbdt-serving-test"
+                    spec:
+                      containers:
+                      - command:
+                        - "bash"
+                        - "-c"
+                        - |
+                          #!/bin/bash
+                          set -ex
+
+                          LOCAL_CACHE_DIR=${LOCAL_CACHE_DIR:-/tmp/gbdt_model_cache}
+                          rm -rf "$LOCAL_CACHE_DIR"
+                          ${HADOOP_HOME}/bin/hadoop fs -get 'hdfs://namenode/models/v1_export' "$LOCAL_CACHE_DIR"
+
+                          exec /app/%s "$LOCAL_CACHE_DIR" 80
+                        image: "custom/gbdt:%s"
+                        name: "gbdt-service"
+                        ports:
+                        - containerPort: 80
+                          name: "http"
+                        readinessProbe:
+                          httpGet:
+                            path: "/health"
+                            port: 80
+                          periodSeconds: 5
+                          timeoutSeconds: 5
+                        resources:
+                          requests:
+                            cpu: "%s"
+                            memory: "%s"
+                        startupProbe:
+                          failureThreshold: 120
+                          httpGet:
+                            path: "/health"
+                            port: 80
+                          periodSeconds: 5
+                          timeoutSeconds: 5
+                ---
+                apiVersion: "v1"
+                kind: "Service"
+                metadata:
+                  name: "gbdt-serving-test"
+                spec:
+                  ports:
+                  - name: "server"
+                    port: 80
+                    targetPort: 80
+                  selector:
+                    app: "gbdt-serving-test"
+                """.formatted(replicas, server, version, cpu, memory);
     }
 }
