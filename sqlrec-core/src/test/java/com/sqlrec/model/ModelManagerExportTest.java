@@ -36,14 +36,14 @@ class ModelManagerExportTest {
     }
 
     @Test
-    void repeatedExportsUseDifferentKubernetesResourceNames() throws Exception {
+    void repeatedExportsUseTheSameJobId() throws Exception {
         try (ExportFixture f = new ExportFixture()) {
             f.checkpoint("export_a", Consts.CHECKPOINT_STATUS_FAILED);
             f.export();
             String previous = f.export.getId();
             f.export();
-            assertNotNull(previous);
-            assertNotEquals(previous, f.export.getId());
+            assertEquals(K8sYamlUtils.checkpointJobId("export", "rank", "source"), previous);
+            assertEquals(previous, f.export.getId());
         }
     }
 
@@ -70,7 +70,7 @@ class ModelManagerExportTest {
     }
 
     @Test
-    void validatesBeforeReplacingExportsAndPersistsBeforeApplyingYaml() throws Exception {
+    void validatesAfterStoppingTheOldJobAndBeforeReplacingExports() throws Exception {
         for (String status : List.of(Consts.CHECKPOINT_STATUS_FAILED, Consts.CHECKPOINT_STATUS_SUCCEEDED)) {
             try (ExportFixture fixture = new ExportFixture()) {
                 fixture.checkpoint("export_a", status).setYaml("old-job");
@@ -88,7 +88,7 @@ class ModelManagerExportTest {
                 assertEquals(List.of("export_a", "export_b"),
                         result.stream().map(CheckpointInfo::getCheckpointName).toList());
                 assertEquals(List.of(
-                        "generate", "validate", "stop:old-job", "remove:/models/rank/export_a", "delete:export_a",
+                        "generate", "stop:old-job", "validate", "remove:/models/rank/export_a", "delete:export_a",
                         "remove:/models/rank/export",
                         "insert:export_a", "insert:export_b", "apply"), fixture.events);
                 assertEquals(2, fixture.inserted.size());
@@ -117,7 +117,7 @@ class ModelManagerExportTest {
             verify(f.db, never()).upsertCheckpoint(any());
             verify(f.db, never()).deleteCheckpoint(any(), any());
             verify(f.db, never()).hdfsDeletePath(any());
-            f.k8s.verify(() -> K8sManager.deleteYamlAndWait(any()), never());
+            f.k8s.verify(() -> K8sManager.deleteYamlAndWait("old-job"));
             f.k8s.verify(() -> K8sManager.applyYaml(any()), never());
         }
     }
@@ -156,6 +156,7 @@ class ModelManagerExportTest {
             verify(fixture.db, never()).hdfsDeletePath(any());
             verify(fixture.db, never()).deleteCheckpoint(any(), any());
             verify(fixture.db, never()).insertCheckpoint(any());
+            fixture.k8s.verify(() -> K8sManager.validateYaml(any()), never());
             fixture.k8s.verify(() -> K8sManager.applyYaml(any()), never());
         }
     }
@@ -185,8 +186,7 @@ class ModelManagerExportTest {
             verify(fixture.db, never()).hdfsDeletePath(any());
             verify(fixture.db, never()).deleteCheckpoint(any(), any());
             verify(fixture.db, never()).insertCheckpoint(any());
-            fixture.k8s.verify(() -> K8sManager.validateYaml("injected-yaml"));
-            fixture.k8s.verifyNoMoreInteractions();
+            fixture.k8s.verifyNoInteractions();
         }
     }
 
@@ -201,8 +201,7 @@ class ModelManagerExportTest {
             assertThrows(IllegalArgumentException.class, fixture::export);
             verify(fixture.db, never()).hdfsDeletePath(any());
             verify(fixture.db, never()).deleteCheckpoint(any(), any());
-            fixture.k8s.verify(() -> K8sManager.validateYaml("injected-yaml"));
-            fixture.k8s.verifyNoMoreInteractions();
+            fixture.k8s.verifyNoInteractions();
         }
     }
 
@@ -307,6 +306,7 @@ class ModelManagerExportTest {
             export.setModelName("rank");
             export.setCheckpointName("source");
             export.setParams(Map.of());
+            export.setId(K8sYamlUtils.checkpointJobId("export", "rank", "source"));
 
             stubModel("rank", model);
             converter.when(() -> ModelEntityConverter.convertToModelExportConf(statement))

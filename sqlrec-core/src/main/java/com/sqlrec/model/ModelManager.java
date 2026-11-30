@@ -140,11 +140,8 @@ public class ModelManager {
             throw new IllegalArgumentException("No training data partitions found for " + sqlTrainModel.getDataSource()
                     + (sqlTrainModel.getWhereCondition() == null ? "" : " with WHERE " + sqlTrainModel.getWhereCondition()));
         }
-        modelTrainConf.setId(K8sYamlUtils.checkpointAttemptJobId("train",
-                modelTrainConf.getModelName(), modelTrainConf.getCheckpointName()));
         String k8sYaml = modelController.genModelTrainK8sYaml(modelConfig, modelTrainConf);
         k8sYaml = K8sYamlUtils.injectPodConfig(k8sYaml, modelTrainConf.getParams());
-        k8sYaml = K8sManager.validateYaml(k8sYaml);
 
         if (existingCheckpoint != null) {
             validateCheckpointModification(db, existingCheckpoint);
@@ -152,6 +149,7 @@ public class ModelManager {
                 K8sManager.deleteYamlAndWait(existingCheckpoint.getYaml());
             }
         }
+        k8sYaml = K8sManager.validateYaml(k8sYaml);
         Checkpoint checkpoint = createCheckpoint(
                 modelTrainConf.getModelName(),
                 modelTrainConf.getCheckpointName(),
@@ -217,13 +215,12 @@ public class ModelManager {
             }
         }
 
-        modelExportConf.setId(K8sYamlUtils.checkpointAttemptJobId("export",
-                modelExportConf.getModelName(), modelExportConf.getCheckpointName()));
         String k8sYaml = modelController.genModelExportK8sYaml(modelConfig, modelExportConf);
         k8sYaml = K8sYamlUtils.injectPodConfig(k8sYaml, modelExportConf.getParams());
-        k8sYaml = K8sManager.validateYaml(k8sYaml);
 
-        deleteExportCheckpoints(db, modelExportConf.getModelName(), checkpoints.existing());
+        stopExportJobs(db, checkpoints.existing());
+        k8sYaml = K8sManager.validateYaml(k8sYaml);
+        deleteExportCheckpoints(db, checkpoints.existing());
         if (StringUtils.isNotEmpty(cleanPath)) db.hdfsDeletePath(cleanPath);
 
         String modelName = modelExportConf.getModelName();
@@ -360,7 +357,7 @@ public class ModelManager {
         }
     }
 
-    private static void deleteExportCheckpoints(MetadataAccess db, String modelName, List<Checkpoint> checkpoints) throws Exception {
+    private static void stopExportJobs(MetadataAccess db, List<Checkpoint> checkpoints) throws Exception {
         Set<String> oldYamls = new LinkedHashSet<>();
         // Preflight every output before deleting the first one.
         for (Checkpoint checkpoint : checkpoints) {
@@ -373,9 +370,12 @@ public class ModelManager {
         for (String yaml : oldYamls) {
             K8sManager.deleteYamlAndWait(yaml);
         }
+    }
+
+    private static void deleteExportCheckpoints(MetadataAccess db, List<Checkpoint> checkpoints) throws Exception {
         for (Checkpoint checkpoint : checkpoints) {
             log.info("Model {} re export checkpoint {}, deleting old first",
-                    modelName, checkpoint.getCheckpointName());
+                    checkpoint.getModelName(), checkpoint.getCheckpointName());
             db.hdfsDeletePath(validateCheckpointModification(db, checkpoint));
             db.deleteCheckpoint(checkpoint.getModelName(), checkpoint.getCheckpointName());
         }

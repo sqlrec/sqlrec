@@ -28,7 +28,7 @@ class ModelJobTestFixture implements AutoCloseable {
     ModelJobTestFixture() {
         CheckpointTestSupport.stubCompletion(db);
         metadata.when(MetadataAccessFactory::getInstance).thenReturn(db);
-        yaml.when(() -> K8sYamlUtils.checkpointAttemptJobId(anyString(), anyString(), anyString())).thenCallRealMethod();
+        yaml.when(() -> K8sYamlUtils.checkpointJobId(anyString(), anyString(), anyString())).thenCallRealMethod();
         k8s.when(() -> K8sManager.validateYaml(anyString())).thenAnswer(call -> call.getArgument(0));
     }
 

@@ -19,6 +19,7 @@ import io.fabric8.kubernetes.api.model.ConfigMap;
 import io.fabric8.kubernetes.api.model.HasMetadata;
 import io.fabric8.kubernetes.api.model.Service;
 import io.fabric8.kubernetes.api.model.batch.v1.Job;
+import io.fabric8.kubernetes.client.KubernetesClient;
 import org.junit.jupiter.api.DynamicTest;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestFactory;
@@ -42,6 +43,7 @@ class CheckpointJobYamlTest {
             + "'kubernetes.env.CLASSPATH'='/fixtures/classpath', "
             + "'kubernetes.env.HADOOP_CONF_DIR'='/fixtures/hadoop/conf', "
             + "'kubernetes.env.CLIENT_DIR'='/fixtures/client'";
+    private static final String RETRY_OPTION = ", 'kubernetes.env.SQLREC_TEST_RETRY'='enabled'";
     private static final List<String> BACKENDS = List.of(
             "gbdt.lightgbm", "gbdt.xgboost", "gbdt.catboost",
             "tzrec.wide_and_deep", "tzrec.deepfm", "tzrec.dssm", "tzrec.mmoe", "tzrec.rocket_launching",
@@ -49,7 +51,7 @@ class CheckpointJobYamlTest {
 
     @Test
     void namespaceInSqlIsPassedToDryRunAndRejectionDoesNotSaveCheckpoint() throws Exception {
-        try (Fixture f = new Fixture("tzrec.wide_and_deep", "rank_model", false)) {
+        try (Fixture f = new Fixture("tzrec.wide_and_deep", "rank_model")) {
             var statement = (SqlTrainModel) CompileManager.parseSql(
                     "TRAIN MODEL rank_model CHECKPOINT='v4' ON training WITH ("
                             + TASK_OPTIONS.replace("'NAMESPACE'='test'", "'NAMESPACE'='${NAMESPACE}'") + ")");
@@ -72,8 +74,36 @@ class CheckpointJobYamlTest {
     }
 
     @Test
-    void failedSubmissionIsMarkedFailedAndRetryUsesNewSqlAndJob() throws Exception {
-        try (Fixture f = new Fixture("gbdt.lightgbm", "rank_model", false)) {
+    void jobPreflightUsesTheFixedNameAndPersistsTheResolvedNamespace() throws Exception {
+        try (Fixture f = new Fixture("gbdt.lightgbm", "rank_model")) {
+            var statement = (SqlTrainModel) CompileManager.parseSql(
+                    "TRAIN MODEL rank_model CHECKPOINT='v4' ON training WITH ("
+                            + TASK_OPTIONS.replace("'NAMESPACE'='test'", "'NAMESPACE'=''") + ")");
+            String id = K8sYamlUtils.checkpointJobId("train", "rank_model", "v4");
+            KubernetesClient client = mock(KubernetesClient.class);
+            when(client.getNamespace()).thenReturn("fallback");
+            f.k8s.when(() -> K8sManager.validateYaml(anyString())).thenAnswer(call -> {
+                String yaml = call.getArgument(0);
+                var resources = K8sYamlUtils.parseK8sYaml(yaml);
+                var job = resources.stream().filter(Job.class::isInstance).findFirst().orElseThrow();
+                assertEquals(id + "-job", job.getMetadata().getName());
+                assertTrue(resources.stream().anyMatch(resource -> (id + "-cm").equals(resource.getMetadata().getName())));
+                return K8sYamlUtils.bindNamespaces(yaml, resources, client);
+            });
+
+            ModelManager.trainModel(statement, "default");
+
+            String submitted = f.db.getCheckpoint("rank_model", "v4").getYaml();
+            assertEquals(id + "-job", K8sYamlUtils.parseK8sYamlAndGetJobs(submitted).getFirst().getMetadata().getName());
+            assertTrue(K8sYamlUtils.parseK8sYaml(submitted).stream()
+                    .allMatch(resource -> "fallback".equals(resource.getMetadata().getNamespace())));
+            f.k8s.verify(() -> K8sManager.applyYaml(submitted));
+        }
+    }
+
+    @Test
+    void failedSubmissionIsMarkedFailedAndRetryUsesNewSqlWithTheSameJobName() throws Exception {
+        try (Fixture f = new Fixture("gbdt.lightgbm", "rank_model")) {
             RuntimeException submissionFailure = new RuntimeException("apply failed");
             f.k8s.when(() -> K8sManager.applyYaml(anyString())).thenThrow(submissionFailure);
             var statement = (SqlTrainModel) CompileManager.parseSql(
@@ -88,24 +118,24 @@ class CheckpointJobYamlTest {
             f.k8s.when(() -> K8sManager.applyYaml(anyString())).thenAnswer(call -> null);
             var corrected = (SqlTrainModel) CompileManager.parseSql(
                     "TRAIN MODEL rank_model CHECKPOINT='v4' ON training WITH (" + TASK_OPTIONS
-                            + ", 'learning_rate'='0.03')");
+                            + ", 'learning_rate'='0.03'" + RETRY_OPTION + ")");
             ModelManager.trainModel(corrected, "default");
 
             Checkpoint retried = f.db.getCheckpoint("rank_model", "v4");
             assertEquals(Consts.CHECKPOINT_STATUS_CREATED, retried.getStatus());
             assertEquals(CompileManager.getSqlStr(corrected), retried.getDdl());
             assertTrue(retried.getYaml().contains("\"learning_rate\": 0.03"));
-            assertNotEquals(K8sYamlUtils.parseK8sYamlAndGetJobs(failed.getYaml()).getFirst().getMetadata().getName(),
-                    K8sYamlUtils.parseK8sYamlAndGetJobs(retried.getYaml()).getFirst().getMetadata().getName());
-            f.k8s.verify(() -> K8sManager.deleteYamlAndWait(failed.getYaml()));
-            f.k8s.verify(() -> K8sManager.applyYaml(retried.getYaml()));
+            String id = K8sYamlUtils.checkpointJobId("train", "rank_model", "v4");
+            assertTaskResources(failed.getYaml(), id, false);
+            assertTaskResources(retried.getYaml(), id, false);
+            assertRetryYaml(f.k8s, failed.getYaml(), retried.getYaml());
             verify(f.files, never()).deletePath(anyString());
         }
     }
 
     @Test
     void submissionFailureDoesNotFailAConcurrentReplacement() throws Exception {
-        try (Fixture f = new Fixture("gbdt.lightgbm", "rank_model", false)) {
+        try (Fixture f = new Fixture("gbdt.lightgbm", "rank_model")) {
             Checkpoint replacement = new Checkpoint();
             replacement.setModelName("rank_model");
             replacement.setCheckpointName("v4");
@@ -125,23 +155,47 @@ class CheckpointJobYamlTest {
     }
 
     @Test
-    void retriesAndRecreationUseDisjointResourcesWithRealModelControllers() throws Exception {
-        try (Fixture f = new Fixture("gbdt.lightgbm", "rank_model", false)) {
+    void retriesAndRecreationUseFixedNamesWithRealModelControllers() throws Exception {
+        try (Fixture f = new Fixture("gbdt.lightgbm", "rank_model")) {
             String previous = f.train("v1.0");
             assertTrue(f.db.completeCheckpoint(f.db.getCheckpoint("rank_model", "v1.0"), Consts.CHECKPOINT_STATUS_FAILED));
             String retried = f.train("v1.0");
             f.db.deleteCheckpoint("rank_model", "v1.0");
             String recreated = f.train("v1.0");
-            Set<String> names = new java.util.HashSet<>();
+            String id = K8sYamlUtils.checkpointJobId("train", "rank_model", "v1.0");
             for (String yaml : List.of(previous, retried, recreated)) {
-                var job = K8sYamlUtils.parseK8sYamlAndGetJobs(yaml).getFirst();
-                String jobName = job.getMetadata().getName();
-                assertTaskResources(yaml, jobName.substring(0, jobName.length() - "-job".length()), false);
-                for (HasMetadata resource : K8sYamlUtils.parseK8sYaml(yaml)) {
-                    assertTrue(names.add(resource.getMetadata().getName()), "Attempts must not share resource names");
-                }
+                assertTaskResources(yaml, id, false);
             }
         }
+    }
+
+    @Test
+    void repeatedExportsValidateAndSubmitUpdatedYamlWithTheSameResourceNames() throws Exception {
+        try (Fixture f = new Fixture("tzrec.dssm", "rank_model")) {
+            String previous = f.export("v1.0");
+            for (String output : List.of("item", "user")) {
+                assertTrue(f.db.completeCheckpoint(f.db.getCheckpoint("rank_model", "v1.0_export/" + output),
+                        Consts.CHECKPOINT_STATUS_FAILED));
+            }
+            String retried = f.export("v1.0", TASK_OPTIONS + RETRY_OPTION);
+
+            String id = K8sYamlUtils.checkpointJobId("export", "rank_model", "v1.0");
+            assertTaskResources(previous, id, true);
+            assertTaskResources(retried, id, true);
+            assertRetryYaml(f.k8s, previous, retried);
+        }
+    }
+
+    private static void assertRetryYaml(MockedStatic<K8sManager> k8s, String previous, String retried) {
+        assertNotEquals(previous, retried);
+        var job = K8sYamlUtils.parseK8sYamlAndGetJobs(retried).getFirst();
+        assertTrue(job.getSpec().getTemplate().getSpec().getContainers().getFirst().getEnv().stream()
+                .anyMatch(env -> "SQLREC_TEST_RETRY".equals(env.getName()) && "enabled".equals(env.getValue())));
+
+        var order = inOrder(K8sManager.class);
+        order.verify(k8s, () -> K8sManager.deleteYamlAndWait(previous));
+        order.verify(k8s, () -> K8sManager.validateYaml(retried));
+        order.verify(k8s, () -> K8sManager.applyYaml(retried));
     }
 
     @Test
@@ -917,24 +971,13 @@ class CheckpointJobYamlTest {
         final MetadataAccess db = new MetadataAccess(schema, store, files);
         final MockedStatic<MetadataAccessFactory> metadata = mockStatic(MetadataAccessFactory.class);
         final MockedStatic<K8sManager> k8s = mockStatic(K8sManager.class);
-        final MockedStatic<K8sYamlUtils> yamls = mockStatic(K8sYamlUtils.class, CALLS_REAL_METHODS);
         final Map<ConfigOption<String>, String> defaults = new HashMap<>();
         final String backend;
         final ModelConf model;
 
         Fixture(String backend, String modelName) throws Exception {
-            this(backend, modelName, true);
-        }
-
-        Fixture(String backend, String modelName, boolean stableNames) throws Exception {
             this.backend = backend;
             k8s.when(() -> K8sManager.validateYaml(anyString())).thenAnswer(call -> call.getArgument(0));
-            // Snapshot the full YAML deterministically; real attempt uniqueness has its own test.
-            if (stableNames) {
-                yamls.when(() -> K8sYamlUtils.checkpointAttemptJobId(anyString(), anyString(), anyString()))
-                        .thenAnswer(call -> K8sYamlUtils.checkpointJobId(
-                                call.getArgument(0), call.getArgument(1), call.getArgument(2)));
-            }
             for (ConfigOption<String> option : List.of(ModelConfigs.JAVA_HOME, ModelConfigs.HADOOP_HOME,
                     ModelConfigs.CLASSPATH, ModelConfigs.HADOOP_CONF_DIR, ModelConfigs.CLIENT_DIR,
                     ModelConfigs.CLIENT_PV_NAME, ModelConfigs.CLIENT_PVC_NAME)) {
@@ -970,11 +1013,15 @@ class CheckpointJobYamlTest {
                             + " WITH (" + TASK_OPTIONS + ")"), "default");
             assertEquals(1, result.size());
             String yaml = db.getCheckpoint(model.getModelName(), checkpoint).getYaml();
-            k8s.verify(() -> K8sManager.applyYaml(yaml));
+            k8s.verify(() -> K8sManager.applyYaml(yaml), atLeastOnce());
             return yaml;
         }
 
         String export(String checkpoint) throws Exception {
+            return export(checkpoint, TASK_OPTIONS);
+        }
+
+        String export(String checkpoint, String options) throws Exception {
             Checkpoint source = new Checkpoint();
             source.setModelName(model.getModelName());
             source.setCheckpointName(checkpoint);
@@ -984,20 +1031,19 @@ class CheckpointJobYamlTest {
             db.upsertCheckpoint(source);
             var result = ModelManager.exportModel((SqlExportModel) CompileManager.parseSql(
                     "EXPORT MODEL `" + model.getModelName() + "` CHECKPOINT='" + checkpoint
-                            + "' WITH (" + TASK_OPTIONS + ")"), "default");
+                            + "' WITH (" + options + ")"), "default");
             assertEquals(backend.equals("tzrec.dssm") ? 2 : 1, result.size());
             String yaml = db.getCheckpoint(model.getModelName(), result.getFirst().getCheckpointName()).getYaml();
             for (var output : result) {
                 assertEquals(yaml, db.getCheckpoint(model.getModelName(), output.getCheckpointName()).getYaml());
             }
-            k8s.verify(() -> K8sManager.applyYaml(yaml));
+            k8s.verify(() -> K8sManager.applyYaml(yaml), atLeastOnce());
             return yaml;
         }
 
         @Override
         public void close() {
             defaults.forEach(ConfigOption::setDefaultValue);
-            yamls.close();
             k8s.close();
             metadata.close();
         }

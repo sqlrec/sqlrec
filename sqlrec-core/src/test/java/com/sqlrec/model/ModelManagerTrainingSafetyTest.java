@@ -19,25 +19,25 @@ import static org.mockito.Mockito.*;
 
 class ModelManagerTrainingSafetyTest {
     @Test
-    void submissionsAfterCheckpointDeletionAlsoUseDifferentResourceNames() throws Exception {
+    void submissionsAfterCheckpointDeletionUseTheSameJobId() throws Exception {
         try (Fixture f = new Fixture(Consts.CHECKPOINT_STATUS_FAILED)) {
             when(f.db.getCheckpoint("model", "v1")).thenReturn(null);
             ModelManager.trainModel(f.statement, "default");
             String previous = f.train.getId();
             ModelManager.trainModel(f.statement, "default");
-            assertNotNull(previous);
-            assertNotEquals(previous, f.train.getId());
+            assertEquals(K8sYamlUtils.checkpointJobId("train", "model", "v1"), previous);
+            assertEquals(previous, f.train.getId());
         }
     }
 
     @Test
-    void repeatedRetriesUseDifferentKubernetesResourceNames() throws Exception {
+    void repeatedRetriesUseTheSameJobId() throws Exception {
         try (Fixture f = new Fixture(Consts.CHECKPOINT_STATUS_FAILED)) {
             ModelManager.trainModel(f.statement, "default");
             String previous = f.train.getId();
             ModelManager.trainModel(f.statement, "default");
-            assertNotNull(previous);
-            assertNotEquals(previous, f.train.getId());
+            assertEquals(K8sYamlUtils.checkpointJobId("train", "model", "v1"), previous);
+            assertEquals(previous, f.train.getId());
         }
     }
 
@@ -74,7 +74,7 @@ class ModelManagerTrainingSafetyTest {
 
             assertEquals(1, result.size());
             assertEquals("v1", result.get(0).getCheckpointName());
-            assertEquals(List.of("generate", "validate", "stop", "persist", "apply"), events);
+            assertEquals(List.of("generate", "stop", "validate", "persist", "apply"), events);
             verify(f.db).upsertCheckpoint(argThat(checkpoint ->
                     "v1".equals(checkpoint.getCheckpointName())
                             && Consts.CHECKPOINT_STATUS_CREATED.equals(checkpoint.getStatus())
@@ -105,7 +105,7 @@ class ModelManagerTrainingSafetyTest {
     }
 
     @Test
-    void apiValidationFailureDoesNotSaveCheckpointOrStopPreviousAttempt() throws Exception {
+    void apiValidationFailurePreservesCheckpointDataAfterStoppingPreviousJob() throws Exception {
         for (boolean existing : List.of(false, true)) {
             try (Fixture f = new Fixture(Consts.CHECKPOINT_STATUS_FAILED)) {
                 f.db.getCheckpoint("model", "v1").setYaml("old-yaml");
@@ -118,7 +118,7 @@ class ModelManagerTrainingSafetyTest {
                 verify(f.db, never()).insertCheckpoint(any());
                 verify(f.db, never()).upsertCheckpoint(any());
                 verify(f.db, never()).completeCheckpoint(any(), anyString());
-                f.k8s.verify(() -> K8sManager.deleteYamlAndWait(any()), never());
+                f.k8s.verify(() -> K8sManager.deleteYamlAndWait("old-yaml"), times(existing ? 1 : 0));
                 f.k8s.verify(() -> K8sManager.applyYaml(any()), never());
                 f.verifyNoDeletion();
             }
@@ -201,6 +201,7 @@ class ModelManagerTrainingSafetyTest {
             assertSame(failure, assertThrows(RuntimeException.class,
                     () -> ModelManager.trainModel(f.statement, "default")));
             verify(f.db, never()).upsertCheckpoint(any());
+            f.k8s.verify(() -> K8sManager.validateYaml(any()), never());
             f.k8s.verify(() -> K8sManager.applyYaml(any()), never());
             f.verifyNoDeletion();
         }
@@ -243,8 +244,7 @@ class ModelManagerTrainingSafetyTest {
             when(f.db.getServiceListByCheckpoint("model", "v1")).thenReturn(List.of(service));
             assertThrows(IllegalArgumentException.class, () -> ModelManager.trainModel(f.statement, "default"));
             verify(f.db, never()).upsertCheckpoint(any());
-            f.k8s.verify(() -> K8sManager.validateYaml("injected-yaml"));
-            f.k8s.verifyNoMoreInteractions();
+            f.k8s.verifyNoInteractions();
             f.verifyNoDeletion();
         }
     }
@@ -356,6 +356,7 @@ class ModelManagerTrainingSafetyTest {
             when(db.getServiceListByCheckpoint("model", "v1")).thenReturn(List.of());
             model.setPath("/models/model"); model.setParams(Map.of("model", "gbdt.lightgbm"));
             train.setModelName("model"); train.setCheckpointName("v1"); train.setModelDir("/models/model/v1"); train.setTrainDataPaths(List.of());
+            train.setId(K8sYamlUtils.checkpointJobId("train", "model", "v1"));
             stubModel("model", model);
             converter.when(() -> ModelEntityConverter.convertToModelTrainConf(statement)).thenReturn(train);
             converter.when(() -> ModelEntityConverter.getModelCheckpointPath(old)).thenCallRealMethod();
