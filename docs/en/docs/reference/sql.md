@@ -124,8 +124,8 @@ DEFINE INPUT TABLE table_name LIKE existing_table
 **Description:**
 
 `DEFINE INPUT TABLE` supports two ways to define input table structure:
-1. **Explicit Definition**: Directly specify column names and types
-2. **LIKE Clause**: Copy the structure of an existing table, including all column names and types
+1. **Explicit Definition**: Specify column names and types. Columns allow `NULL` by default.
+2. **LIKE Clause**: Copy column names, types, and nullability from an existing table.
 
 **Example:**
 
@@ -664,6 +664,8 @@ Export model training results.
 
 `ON` names a data table read during export, rather than the artifact destination. Artifacts are saved in the configured model storage; their format is determined by the backend.
 
+`WHERE` selects partitions of the `ON` table through Hive Metastore. The condition must use Hive partition filter syntax and reference only unqualified partition keys.
+
 **Syntax:**
 
 ```sql
@@ -680,7 +682,7 @@ EXPORT MODEL model_name CHECKPOINT = 'checkpoint_name'
 | `model_name` | Name of the model to export |
 | `checkpoint_name` | Checkpoint name |
 | `data_source` | Optional. Data table read during export; requirements depend on the backend |
-| `condition` | Optional. WHERE condition |
+| `condition` | Optional. Condition used to select Hive partitions |
 | `property_name` | Optional. Export property name |
 | `property_value` | Optional. Export property value |
 

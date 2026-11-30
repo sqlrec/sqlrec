@@ -2,6 +2,7 @@ package com.sqlrec.compiler;
 
 import com.sqlrec.common.config.SqlRecConfigs;
 import com.sqlrec.common.schema.CacheTable;
+import com.sqlrec.common.utils.RowTransformUtils;
 import com.sqlrec.runtime.ExecuteContextImpl;
 import com.sqlrec.runtime.SqlFunctionBindable;
 import com.sqlrec.schema.CalciteSchemaFactory;
@@ -19,8 +20,11 @@ import org.junit.jupiter.api.Test;
 
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.List;
+import java.util.Map;
 
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
@@ -132,6 +136,27 @@ class SqlFunctionReturnTest {
                 "CALL return_input(input_data)",
                 List.<Object[]>of(new Object[]{6})
         ).test(schema);
+    }
+
+    @Test
+    void declaredInputColumnsSupportNullChecksAndDefaults() throws Exception {
+        SqlFunctionBindable function = compile(
+                "nullable_input",
+                "DEFINE INPUT TABLE candidates(id INT)",
+                "RETURN SELECT id IS NULL AS missing_id, COALESCE(id, 99) AS normalized_id"
+                        + " FROM candidates ORDER BY normalized_id"
+        );
+        var fields = function.getInputTables().getFirst().getValue();
+        List<Map<String, Object>> input = List.of(Collections.singletonMap("id", null), Map.of(), Map.of("id", 7));
+        var rows = RowTransformUtils.convertDataToEnumerable(input, fields);
+        schema.add("candidates", new CacheTable("candidates", rows, fields));
+
+        List<Object[]> result = function.bind(schema, new ExecuteContextImpl(schema)).toList();
+
+        assertEquals(3, result.size());
+        assertArrayEquals(new Object[]{false, 7}, result.get(0));
+        assertArrayEquals(new Object[]{true, 99}, result.get(1));
+        assertArrayEquals(new Object[]{true, 99}, result.get(2));
     }
 
     @Test

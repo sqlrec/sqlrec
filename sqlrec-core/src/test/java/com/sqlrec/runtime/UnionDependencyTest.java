@@ -49,7 +49,7 @@ class UnionDependencyTest {
                     "RETURN CALL throwable_fail(input1, '" + kind + "') LIKE input1"));
             for (String call : List.of("throwable_fail(seed_table, '" + kind + "') LIKE seed_table",
                     "throwable_child(seed_table)",
-                    "GET('callee', 'throwable_child')(seed_table) LIKE seed_table")) {
+                    "GET('callee', 'throwable_child')(seed_table) LIKE FUNCTION 'throwable_child'")) {
                 SqlFunctionBindable union = compile(
                         "CACHE TABLE seed_table AS SELECT 1 AS id",
                         "CACHE TABLE branch_table AS CALL " + call,
@@ -449,7 +449,7 @@ class UnionDependencyTest {
         SqlFunctionBindable child = compileFailingConditionalChild();
         assertFalse(child.getBindableList().getFirst().isIgnoreException());
         for (String call : List.of("failing_if_child(seed_table)",
-                "GET('callee', 'failing_if_child')(seed_table) LIKE seed_table")) {
+                "GET('callee', 'failing_if_child')(seed_table) LIKE FUNCTION 'failing_if_child'")) {
             SqlFunctionBindable function = compile(
                     "CACHE TABLE seed_table AS SELECT 1 AS id",
                     "CACHE TABLE branch_table AS CALL " + call,
@@ -464,7 +464,7 @@ class UnionDependencyTest {
     void failedCallsRemainRequiredWhenReturnedDirectlyOrUsedOutsideUnion() throws Exception {
         compileFailingConditionalChild();
         for (String call : List.of("failing_if_child(seed_table)",
-                "GET('callee', 'failing_if_child')(seed_table) LIKE seed_table")) {
+                "GET('callee', 'failing_if_child')(seed_table) LIKE FUNCTION 'failing_if_child'")) {
             SqlFunctionBindable returned = compile(
                     "CACHE TABLE seed_table AS SELECT 1 AS id",
                     "CACHE TABLE branch_table AS CALL " + call,
@@ -487,7 +487,7 @@ class UnionDependencyTest {
     void aParentConditionUsesTheCalleesRecoveredResult() throws Exception {
         compileRecoverableChild();
         for (String call : List.of("recoverable_child(seed_table)",
-                "GET('callee', 'recoverable_child')(seed_table) LIKE seed_table")) {
+                "GET('callee', 'recoverable_child')(seed_table) LIKE FUNCTION 'recoverable_child'")) {
             SqlFunctionBindable function = compile(
                     "CACHE TABLE seed_table AS SELECT 1 AS id",
                     "CACHE TABLE guard_table AS CALL " + call,
@@ -504,7 +504,7 @@ class UnionDependencyTest {
     void anUnrecoveredCalleeFailureStillFailsAParentCondition() throws Exception {
         compileFailingConditionalChild();
         for (String call : List.of("failing_if_child(seed_table)",
-                "GET('callee', 'failing_if_child')(seed_table) LIKE seed_table")) {
+                "GET('callee', 'failing_if_child')(seed_table) LIKE FUNCTION 'failing_if_child'")) {
             SqlFunctionBindable function = compile(
                     "CACHE TABLE seed_table AS SELECT 1 AS id",
                     "CACHE TABLE guard_table AS CALL " + call,
@@ -524,7 +524,7 @@ class UnionDependencyTest {
         SqlFunctionBindable function = compile(
                 "CACHE TABLE seed_table AS SELECT 1 AS id",
                 "CACHE TABLE branch_table AS CALL GET('callee', 'recoverable_child')"
-                        + "(seed_table) LIKE seed_table",
+                        + "(seed_table) LIKE FUNCTION 'recoverable_child'",
                 "RETURN SELECT * FROM branch_table UNION ALL SELECT 3 AS id");
 
         assertTrue(function.getBindableList().get(1).isIgnoreException());
@@ -617,7 +617,7 @@ class UnionDependencyTest {
                 "CACHE TABLE seed_table AS SELECT 1 AS id",
                 "CACHE TABLE branch_table AS CALL dependency_fail(seed_table)",
                 "CACHE TABLE call_table AS CALL GET('callee', 'healthy_dynamic_child')"
-                        + "(seed_table) LIKE seed_table",
+                        + "(seed_table) LIKE FUNCTION 'healthy_dynamic_child'",
                 "RETURN SELECT * FROM branch_table UNION ALL SELECT * FROM call_table");
 
         assertTrue(function.getBindableList().get(1).isIgnoreException());

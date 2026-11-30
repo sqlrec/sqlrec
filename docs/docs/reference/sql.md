@@ -124,8 +124,8 @@ DEFINE INPUT TABLE table_name LIKE existing_table
 **描述：**
 
 `DEFINE INPUT TABLE` 支持两种方式定义输入表结构：
-1. **显式定义**：直接指定列名和列类型
-2. **LIKE 子句**：复制已有表的结构，包括所有列名和类型
+1. **显式定义**：直接指定列名和列类型，列默认允许 `NULL`
+2. **LIKE 子句**：复制已有表的列名、类型和可空性
 
 **示例：**
 
@@ -664,6 +664,8 @@ TRAIN MODEL my_model CHECKPOINT = 'v2.0'
 
 `ON` 指定导出过程读取的数据表，不是模型产物的写入目标。模型产物保存在配置的模型存储中，格式由模型后端决定。
 
+`WHERE` 通过 Hive Metastore 选择 `ON` 表的分区。条件必须使用 Hive 分区过滤语法，列名必须是未加表名前缀的分区键。
+
 **语法：**
 
 ```sql
@@ -680,7 +682,7 @@ EXPORT MODEL model_name CHECKPOINT = 'checkpoint_name'
 | `model_name` | 要导出的模型名称 |
 | `checkpoint_name` | 检查点名称 |
 | `data_source` | 可选。导出过程读取的数据表，是否需要由模型后端决定 |
-| `condition` | 可选。WHERE 条件 |
+| `condition` | 可选。用于选择 Hive 分区的条件 |
 | `property_name` | 可选。导出属性名 |
 | `property_value` | 可选。导出属性值 |
 

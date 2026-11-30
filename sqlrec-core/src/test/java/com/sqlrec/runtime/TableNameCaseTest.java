@@ -79,8 +79,9 @@ class TableNameCaseTest {
         compile("case_child", "DEFINE INPUT TABLE Input_Table(id integer)", "RETURN INPUT_TABLE");
         SqlFunctionBindable function = compile("case_parent",
                 "CACHE TABLE Seed_Table AS SELECT 7 AS id",
+                "CACHE TABLE Like_Table AS SELECT CAST(NULL AS INTEGER) AS id",
                 "CACHE TABLE Static_Result AS CALL case_child(SEED_TABLE)",
-                "CACHE TABLE Dynamic_Result AS CALL GET('callee', 'case_child')(sEeD_tAbLe) LIKE SEED_TABLE",
+                "CACHE TABLE Dynamic_Result AS CALL GET('callee', 'case_child')(sEeD_tAbLe) LIKE LIKE_TABLE",
                 "RETURN SELECT * FROM STATIC_RESULT UNION ALL SELECT * FROM dynamic_result");
         assertInts(function, List.of(7, 7));
     }

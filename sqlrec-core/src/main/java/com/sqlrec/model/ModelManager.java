@@ -135,7 +135,7 @@ public class ModelManager {
                     + ModelConfigs.MODEL.getValue(modelConfig.getParams()));
         }
         modelTrainConf.setTrainDataPaths(loadTrainingDataPaths(
-                db, sqlTrainModel.getDataSource(), sqlTrainModel.getWhereCondition(), defaultSchema, true));
+                db, sqlTrainModel.getDataSource(), sqlTrainModel.getWhereCondition(), defaultSchema));
         if (sqlTrainModel.getDataSource() != null && modelTrainConf.getTrainDataPaths().isEmpty()) {
             throw new IllegalArgumentException("No training data partitions found for " + sqlTrainModel.getDataSource()
                     + (sqlTrainModel.getWhereCondition() == null ? "" : " with WHERE " + sqlTrainModel.getWhereCondition()));
@@ -185,7 +185,7 @@ public class ModelManager {
         }
         modelExportConf.setBaseModelDir(checkpointPath(modelConfig, sourceCheckpoint, modelExportConf.getCheckpointName()));
         modelExportConf.setTrainDataPaths(loadTrainingDataPaths(
-                db, sqlExportModel.getDataSource(), sqlExportModel.getWhereCondition(), defaultSchema, false));
+                db, sqlExportModel.getDataSource(), sqlExportModel.getWhereCondition(), defaultSchema));
 
         CheckpointCompletion.refresh(db, sourceCheckpoint);
         if (!Consts.CHECKPOINT_STATUS_SUCCEEDED.equals(sourceCheckpoint.getStatus())) {
@@ -307,19 +307,15 @@ public class ModelManager {
     }
 
     private static List<String> loadTrainingDataPaths(
-            MetadataAccess metadata, SqlIdentifier dataSource, SqlNode whereCondition, String defaultSchema, boolean validateFilter
+            MetadataAccess metadata, SqlIdentifier dataSource, SqlNode whereCondition, String defaultSchema
     ) throws Exception {
         if (dataSource == null) {
             return List.of();
         }
         String database = dataSource.isSimple() ? defaultSchema : dataSource.getComponent(0).toString();
         String table = dataSource.isSimple() ? dataSource.toString() : dataSource.getComponent(1).toString();
-        String filter = "";
-        if (whereCondition != null) {
-            filter = validateFilter
-                    ? PartitionFilter.format(whereCondition, metadata.getTable(database, table), database + "." + table)
-                    : whereCondition.toString();
-        }
+        String filter = whereCondition == null ? ""
+                : PartitionFilter.format(whereCondition, metadata.getTable(database, table), database + "." + table);
         List<String> paths = metadata.getPartitionPaths(database, table, filter);
         return PathUtils.fixPathProtocol(paths).stream().map(path -> path + "/*").toList();
     }

@@ -160,11 +160,13 @@ public class DataTypeUtils {
 
         List<RelDataTypeField> relDataTypeFields = new ArrayList<>();
         for (int i = 0; i < columnList.size(); i++) {
+            SqlTypeNameSpec columnType = columnTypeList.get(i);
+            SqlDataTypeSpec typeSpec = new SqlDataTypeSpec(columnType, columnType.getParserPos());
             relDataTypeFields.add(
                     new RelDataTypeFieldImpl(
                             columnList.get(i).getSimple(),
                             i,
-                            columnTypeList.get(i).deriveType(validator)
+                            typeSpec.deriveType(validator, true)
                     )
             );
         }

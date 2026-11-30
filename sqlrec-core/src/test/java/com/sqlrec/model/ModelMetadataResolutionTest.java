@@ -168,6 +168,31 @@ class ModelMetadataResolutionTest {
     }
 
     @Test
+    void exportWhereSelectsHivePartitionsAndRejectsRowPredicates() throws Exception {
+        try (Fixture f = new Fixture()) {
+            f.checkpoint("v1", "/archive/rank", Consts.CHECKPOINT_STATUS_SUCCEEDED);
+            Table table = new Table();
+            table.setPartitionKeys(List.of(new FieldSchema("status", "string", "")));
+            when(f.db.getTable("features", "samples")).thenReturn(table);
+            when(f.db.getPartitionPaths("features", "samples", "status = 'valid'"))
+                    .thenReturn(List.of("hdfs:///warehouse/samples/status=valid"));
+            String sql = "EXPORT MODEL `rank` CHECKPOINT='v1' ON samples WHERE ";
+            var statement = (SqlExportModel) CompileManager.parseSql(sql + "status = 'valid'");
+
+            ModelManager.exportModel(statement, "features");
+
+            ArgumentCaptor<ModelExportConf> config = ArgumentCaptor.forClass(ModelExportConf.class);
+            verify(f.controller).genModelExportK8sYaml(any(), config.capture());
+            assertEquals(List.of("hdfs:///warehouse/samples/status=valid/*"), config.getValue().getTrainDataPaths());
+
+            var invalid = (SqlExportModel) CompileManager.parseSql(sql + "price > 10");
+            assertTrue(assertThrows(IllegalArgumentException.class, () -> ModelManager.exportModel(invalid, "features"))
+                    .getMessage().contains("Hive partition columns"));
+            verify(f.db).getPartitionPaths(any(), any(), any());
+        }
+    }
+
+    @Test
     void serviceCreationAndCacheLoadingRetainTheirCheckpointSnapshot() throws Exception {
         try (Fixture f = new Fixture()) {
             Checkpoint checkpoint = f.checkpoint("v1", "/archive/rank", Consts.CHECKPOINT_STATUS_SUCCEEDED);

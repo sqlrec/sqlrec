@@ -87,9 +87,10 @@ class SqlCallResultSchemaTest {
     void matchingResultsWorkWithTableFunctionAndPartitionLike() throws Exception {
         for (boolean parallel : List.of(false, true)) {
             compile("schema_echo", "DEFINE INPUT TABLE input_table(id integer)", "RETURN input_table");
-            for (String like : List.of("LIKE seed_table", "LIKE FUNCTION 'schema_echo'")) {
+            for (String like : List.of("LIKE nullable_template", "LIKE FUNCTION 'schema_echo'")) {
                 SqlFunctionBindable parent = compile("schema_matching",
                         "CACHE TABLE seed_table AS SELECT 7 AS id",
+                        "CACHE TABLE nullable_template AS SELECT CAST(NULL AS INTEGER) AS id",
                         "CACHE TABLE output_table AS CALL GET('callee', 'schema_echo')(seed_table) "
                                 + like + " PARTITION BY seed_table SIZE 1", "RETURN output_table");
                 SqlRecConfigs.PARALLELISM_EXEC.setDefaultValue(parallel);
