@@ -15,6 +15,7 @@ import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.*;
+import java.util.stream.Collectors;
 
 public class K8sYamlUtils {
     private static final Logger log = LoggerFactory.getLogger(K8sYamlUtils.class);
@@ -120,6 +121,15 @@ public class K8sYamlUtils {
 
     public static List<Deployment> parseK8sYamlAndGetDeployments(String yamlContent) {
         return parseK8sYamlAndGetResources(yamlContent, Deployment.class);
+    }
+
+    public static Set<String> getResourceNamespaces(String yamlContent) {
+        return parseK8sYaml(yamlContent).stream()
+                .map(HasMetadata::getMetadata)
+                .filter(Objects::nonNull)
+                .map(ObjectMeta::getNamespace)
+                .filter(namespace -> namespace != null && !namespace.isBlank())
+                .collect(Collectors.toSet());
     }
 
     private static String mergeYamlResources(List<HasMetadata> resources) {

@@ -266,6 +266,43 @@ class ServiceManagerSafetyTest {
             assertNotEquals(before.getUrl(), after.getUrl());
             assertEquals(changedUrl, after.getUrl());
             assertEquals(before.getId(), after.getId());
+            f.k8s.verify(() -> K8sManager.deleteYaml(any()), never());
+        }
+    }
+
+    @Test
+    void replacingServiceInAnotherNamespaceDeletesOldResourcesBeforeDeploying() throws Exception {
+        try (Fixture f = new Fixture()) {
+            ServiceManager.createService(f.statement("rank-a"));
+            Service original = f.services.get("rank-a");
+            ServiceConf cached = ServiceManager.getServiceConfig("rank-a");
+            doReturn(f.yaml("rank-a").replace("  namespace: test\n", ""))
+                    .when(f.controller).getServiceK8sYaml(any(), any());
+            var update = (SqlCreateService) CompileManager.parseSql(
+                    "CREATE SERVICE `rank-a` ON MODEL `rank` WITH ('NAMESPACE'='other')");
+            clearInvocations(f.db);
+            f.k8s.clearInvocations();
+            RuntimeException deletionFailure = new RuntimeException("Kubernetes deletion failed");
+            f.k8s.when(() -> K8sManager.deleteYaml(original.getYaml())).thenThrow(deletionFailure)
+                    .thenAnswer(call -> {
+                        f.k8s.verify(() -> K8sManager.validateYaml(anyString()), times(2));
+                        return null;
+                    });
+
+            assertSame(deletionFailure, assertThrows(RuntimeException.class, () -> ServiceManager.createService(update)));
+            assertSame(original, f.services.get("rank-a"));
+            assertSame(cached, ServiceManager.getServiceConfig("rank-a"));
+            verify(f.db, never()).upsertService(any());
+            f.k8s.verify(() -> K8sManager.applyYaml(any()), never());
+            f.k8s.when(() -> K8sManager.applyYaml(anyString())).thenAnswer(call -> {
+                f.k8s.verify(() -> K8sManager.deleteYaml(original.getYaml()), times(2));
+                assertSame(original, f.services.get("rank-a"));
+                return null;
+            });
+            assertEquals("rank-a", ServiceManager.createService(update));
+            String newYaml = f.services.get("rank-a").getYaml();
+            assertEquals(Set.of("other"), K8sYamlUtils.getResourceNamespaces(newYaml));
+            f.k8s.verify(() -> K8sManager.applyYaml(newYaml));
         }
     }
 

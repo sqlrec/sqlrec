@@ -90,15 +90,16 @@ public class ServiceManager {
         }
 
         Service service = buildService(sqlCreateService, db, BuildMode.DEPLOYMENT);
-        if (StringUtils.isNotBlank(service.getYaml())) {
-            service.setYaml(K8sManager.validateYaml(service.getYaml()));
-            K8sManager.applyYaml(service.getYaml());
-        } else {
-            service.setYaml("");
-            if (existing != null && StringUtils.isNotBlank(existing.getYaml())) {
-                K8sManager.deleteYaml(existing.getYaml());
-            }
+        String newYaml = StringUtils.isBlank(service.getYaml()) ? "" : K8sManager.validateYaml(service.getYaml());
+        String oldYaml = existing == null ? null : existing.getYaml();
+        if (StringUtils.isNotBlank(oldYaml) && (newYaml.isEmpty()
+                || !K8sYamlUtils.getResourceNamespaces(oldYaml).equals(K8sYamlUtils.getResourceNamespaces(newYaml)))) {
+            K8sManager.deleteYaml(oldYaml);
         }
+        if (!newYaml.isEmpty()) {
+            K8sManager.applyYaml(newYaml);
+        }
+        service.setYaml(newYaml);
         db.upsertService(service);
         serviceConfigCache.invalidate(service.getName());
 
