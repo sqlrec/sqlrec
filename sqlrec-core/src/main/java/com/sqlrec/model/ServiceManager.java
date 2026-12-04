@@ -84,13 +84,21 @@ public class ServiceManager {
     public static String createService(SqlCreateService sqlCreateService) throws Exception {
         String serviceName = K8sYamlUtils.serviceResourceId(sqlCreateService.getServiceName().getSimple());
         MetadataAccess db = MetadataAccessFactory.getInstance();
-        if (sqlCreateService.isIfNotExists() && db.getService(serviceName) != null) {
+        Service existing = db.getService(serviceName);
+        if (sqlCreateService.isIfNotExists() && existing != null) {
             return serviceName;
         }
 
         Service service = buildService(sqlCreateService, db, BuildMode.DEPLOYMENT);
-        service.setYaml(K8sManager.validateYaml(service.getYaml()));
-        K8sManager.applyYaml(service.getYaml());
+        if (StringUtils.isNotBlank(service.getYaml())) {
+            service.setYaml(K8sManager.validateYaml(service.getYaml()));
+            K8sManager.applyYaml(service.getYaml());
+        } else {
+            service.setYaml("");
+            if (existing != null && StringUtils.isNotBlank(existing.getYaml())) {
+                K8sManager.deleteYaml(existing.getYaml());
+            }
+        }
         db.upsertService(service);
         serviceConfigCache.invalidate(service.getName());
 

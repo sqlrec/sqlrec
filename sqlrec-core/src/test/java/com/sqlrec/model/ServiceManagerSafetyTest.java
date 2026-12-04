@@ -269,6 +269,37 @@ class ServiceManagerSafetyTest {
         }
     }
 
+    @Test
+    void replacingManagedServiceWithExternalDeletesOldResourcesBeforeSaving() throws Exception {
+        try (Fixture f = new Fixture()) {
+            var statement = f.statement("rank-a");
+            ServiceManager.createService(statement);
+            Service managed = f.services.get("rank-a");
+            var cached = ServiceManager.getServiceConfig("rank-a");
+            String externalUrl = "http://external-rank/predict";
+            doReturn(externalUrl).when(f.controller).getServiceUrl(any(), any());
+            doReturn("").when(f.controller).getServiceK8sYaml(any(), any());
+            clearInvocations(f.db);
+            f.k8s.clearInvocations();
+            var failure = new RuntimeException("Kubernetes deletion failed");
+            f.k8s.when(() -> K8sManager.deleteYaml(managed.getYaml())).thenThrow(failure).thenAnswer(call -> {
+                assertSame(managed, f.services.get("rank-a"));
+                return null;
+            });
+
+            assertSame(failure, assertThrows(RuntimeException.class, () -> ServiceManager.createService(statement)));
+            assertSame(managed, f.services.get("rank-a"));
+            assertSame(cached, ServiceManager.getServiceConfig("rank-a"));
+            verify(f.db, never()).upsertService(any());
+
+            assertEquals("rank-a", ServiceManager.createService(statement));
+            assertEquals("", f.services.get("rank-a").getYaml());
+            assertEquals(externalUrl, ServiceManager.getServiceConfig("rank-a").getUrl());
+            f.k8s.verify(() -> K8sManager.deleteYaml(managed.getYaml()), times(2));
+            f.k8s.verifyNoMoreInteractions();
+        }
+    }
+
     private static final class Fixture implements AutoCloseable {
         final MetadataAccess db = mock(MetadataAccess.class);
         final ModelController controller = mock(ModelController.class);

@@ -80,7 +80,7 @@ class LocalMetadataLifecycleTest {
     }
 
     @Test
-    void ordinarySqlKeepsTheOriginalSingleFetchBehavior() throws Exception {
+    void ordinarySqlReturnsBoundedPages() throws Exception {
         CalciteSchema root = CalciteSchema.createRootSchema(false);
         root.add("default", new AbstractSchema());
         CalciteSchemaFactory.setGlobalSchema(root);
@@ -93,12 +93,18 @@ class LocalMetadataLifecycleTest {
             var handle = result.getOperationHandle();
             assertEquals(TOperationState.FINISHED_STATE,
                     service.GetOperationStatus(new TGetOperationStatusReq(handle)).getOperationState());
-            // Ordinary SQL retains the old full-result fetch, even when maxRows is smaller.
             var first = service.FetchResults(new TFetchResultsReq(handle, TFetchOrientation.FETCH_NEXT, 1));
-            assertEquals(List.of(1, 2), first.getResults().getColumns().get(0).getI32Val().getValues());
-            assertFalse(first.isHasMoreRows());
-            var second = service.FetchResults(new TFetchResultsReq(handle, TFetchOrientation.FETCH_FIRST, 1));
-            assertTrue(second.getResults().getColumns().get(0).getI32Val().getValues().isEmpty());
+            assertEquals(List.of(1), first.getResults().getColumns().get(0).getI32Val().getValues());
+            assertEquals(0, first.getResults().getStartRowOffset());
+            assertTrue(first.isHasMoreRows());
+            var second = service.FetchResults(new TFetchResultsReq(handle, TFetchOrientation.FETCH_NEXT, 1));
+            assertEquals(List.of(2), second.getResults().getColumns().get(0).getI32Val().getValues());
+            assertEquals(1, second.getResults().getStartRowOffset());
+            assertFalse(second.isHasMoreRows());
+            var exhausted = service.FetchResults(new TFetchResultsReq(handle, TFetchOrientation.FETCH_NEXT, 1));
+            assertTrue(exhausted.getResults().getColumns().get(0).getI32Val().getValues().isEmpty());
+            assertEquals(2, exhausted.getResults().getStartRowOffset());
+            assertFalse(exhausted.isHasMoreRows());
             service.CloseOperation(new TCloseOperationReq(handle));
             service.CloseSession(new TCloseSessionReq(session));
         } finally {

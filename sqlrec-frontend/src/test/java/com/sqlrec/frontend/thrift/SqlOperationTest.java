@@ -2,6 +2,8 @@ package com.sqlrec.frontend.thrift;
 
 import com.sqlrec.common.utils.DataTypeUtils;
 import com.sqlrec.executor.SqlProcessResult;
+import org.apache.calcite.linq4j.Enumerable;
+import org.apache.calcite.linq4j.Enumerator;
 import org.apache.calcite.linq4j.Linq4j;
 import org.apache.calcite.sql.type.SqlTypeName;
 import org.apache.hive.service.rpc.thrift.TFetchOrientation;
@@ -89,16 +91,40 @@ class SqlOperationTest {
     }
 
     @Test
-    void ordinaryFetchIgnoresMetadataPaginationArguments() throws Exception {
-        SqlOperation operation = new SqlOperation(SqlProcessResult.of(
+    @SuppressWarnings("unchecked")
+    void ordinaryFetchReadsOnlyOnePageAndClosesTheCursorEarly() throws Exception {
+        Enumerable<Object[]> rows = mock(Enumerable.class);
+        Enumerator<Object[]> cursor = mock(Enumerator.class);
+        when(rows.enumerator()).thenReturn(cursor);
+        when(cursor.moveNext()).thenReturn(true);
+        when(cursor.current()).thenReturn(new Object[]{"one"}, new Object[]{"two"}, new Object[]{"three"});
+
+        SqlOperation operation = new SqlOperation(SqlProcessResult.of(rows, DataTypeUtils.getStringTypeField("name")), "query");
+        try (operation) {
+            SqlOperation.ResultPage first = operation.fetch(TFetchOrientation.FETCH_NEXT, 1);
+            assertEquals(List.of("one"), first.rows().getColumns().get(0).getStringVal().getValues());
+            assertTrue(first.hasMoreRows());
+            verify(cursor, times(2)).moveNext();
+
+            SqlOperation.ResultPage second = operation.fetch(TFetchOrientation.FETCH_NEXT, 1);
+            assertEquals(List.of("two"), second.rows().getColumns().get(0).getStringVal().getValues());
+            assertTrue(second.hasMoreRows());
+            verify(cursor, times(3)).moveNext();
+            verify(cursor, never()).close();
+        }
+        verify(rows).enumerator();
+        verify(cursor).close();
+    }
+
+    @Test
+    void ordinaryFetchKeepsTheUnboundedFallback() throws Exception {
+        try (var operation = new SqlOperation(SqlProcessResult.of(
                 Linq4j.asEnumerable(List.of(new Object[]{"one"}, new Object[]{"two"})),
-                DataTypeUtils.getStringTypeField("name")), "query");
-
-        SqlOperation.ResultPage page = operation.fetch(TFetchOrientation.FETCH_PRIOR, 0);
-
-        assertEquals(List.of("one", "two"), page.rows().getColumns().get(0).getStringVal().getValues());
-        assertFalse(page.hasMoreRows());
-        assertTrue(operation.fetch(null, -1).rows().getColumns().get(0).getStringVal().getValues().isEmpty());
+                DataTypeUtils.getStringTypeField("name")), "query")) {
+            var page = operation.fetch(TFetchOrientation.FETCH_NEXT, 0);
+            assertEquals(List.of("one", "two"), page.rows().getColumns().get(0).getStringVal().getValues());
+            assertFalse(page.hasMoreRows());
+        }
     }
 
     @Test
