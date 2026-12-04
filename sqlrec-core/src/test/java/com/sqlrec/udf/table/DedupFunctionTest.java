@@ -59,6 +59,19 @@ public class DedupFunctionTest {
         assertArrayEquals(new Object[]{1, "B"}, rows.get(1));
     }
 
+    @Test
+    void crossTableExclusionMatchesIntegerAndBigintKeys() {
+        CacheTable input = new CacheTable("candidates", Linq4j.asEnumerable(List.of(
+                new Object[]{1L}, new Object[]{2L}, new Object[]{2L}, new Object[]{4_294_967_297L})),
+                List.of(DataTypeUtils.getRelDataTypeField("id", 0, SqlTypeName.BIGINT)));
+        CacheTable excluded = createTable(new Object[][]{{1, "already seen"}});
+
+        var output = new DedupFunction().evaluate(input, excluded, "id");
+
+        assertEquals(List.of(2L, 2L, 4_294_967_297L), collectRows(output).stream().map(row -> row[0]).toList());
+        assertEquals(input.getDataFields(), output.getDataFields());
+        assertTrue(collectRows(new DedupFunction().evaluate(excluded, input, "id")).isEmpty());
+    }
 
     @Test
     public void testNullAndNullStringAreDistinct() {

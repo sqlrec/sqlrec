@@ -21,6 +21,7 @@ import org.apache.calcite.sql.parser.SqlAbstractParserImpl;
 import org.apache.calcite.sql.type.BasicSqlType;
 import org.apache.calcite.sql.type.SqlTypeFactoryImpl;
 import org.apache.calcite.sql.type.SqlTypeName;
+import org.apache.calcite.sql.type.SqlTypeUtil;
 import org.apache.calcite.sql.validate.SqlValidator;
 import org.apache.calcite.sql.validate.SqlValidatorUtil;
 import org.apache.flink.sql.parser.impl.FlinkSqlParserImpl;
@@ -285,11 +286,14 @@ public class DataTypeUtils {
         return merged;
     }
 
-    public static void checkTableSchemaIdentical(
-            List<RelDataTypeField> referenceFields, List<RelDataTypeField> fields, int tableIndex) {
+    /** Requires matching column names and types, widening column nullability as needed. */
+    public static List<RelDataTypeField> mergeTableNullability(
+            List<RelDataTypeField> referenceFields, List<RelDataTypeField> fields) {
         if (referenceFields.size() != fields.size()) {
-            throw new IllegalArgumentException("Table " + tableIndex + " has different column count than table 0");
+            throw new IllegalArgumentException("Column count mismatch: " + referenceFields.size() + " vs " + fields.size());
         }
+        RelDataTypeFactory factory = new SqlTypeFactoryImpl(RelDataTypeSystem.DEFAULT);
+        List<RelDataTypeField> merged = new ArrayList<>(referenceFields);
         for (int i = 0; i < referenceFields.size(); i++) {
             RelDataTypeField expected = referenceFields.get(i);
             RelDataTypeField actual = fields.get(i);
@@ -297,11 +301,17 @@ public class DataTypeUtils {
                 throw new IllegalArgumentException("Column name mismatch at index " + i
                         + ": " + expected.getName() + " vs " + actual.getName());
             }
-            if (!expected.getType().equals(actual.getType())) {
+            RelDataType expectedType = expected.getType();
+            RelDataType actualType = actual.getType();
+            if (!SqlTypeUtil.equalSansNullability(factory, expectedType, actualType)) {
                 throw new IllegalArgumentException("Column type mismatch at index " + i
-                        + ": " + expected.getType() + " vs " + actual.getType());
+                        + ": " + expectedType.getFullTypeString() + " vs " + actualType.getFullTypeString());
+            }
+            if (!expectedType.isNullable() && actualType.isNullable()) {
+                merged.set(i, new RelDataTypeFieldImpl(expected.getName(), expected.getIndex(), actualType));
             }
         }
+        return merged;
     }
 
     public static int findFieldIndex(List<RelDataTypeField> fields, String fieldName) {

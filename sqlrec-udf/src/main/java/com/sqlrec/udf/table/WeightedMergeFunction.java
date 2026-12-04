@@ -15,7 +15,7 @@ public class WeightedMergeFunction implements UnionLikeTableFunction {
 
     public CacheTable evaluate(String primaryKey, String weights, Integer limit, CacheTable... tables) {
         checkArguments(weights, limit, tables);
-        List<RelDataTypeField> fields = checkSchemas(tables);
+        List<RelDataTypeField> fields = mergeSchemas(tables);
         boolean dedupEnabled = StringUtils.isNotEmpty(primaryKey);
         int primaryKeyIndex = resolvePrimaryKeyIndex(primaryKey, fields);
         if (limit <= 0) {
@@ -46,12 +46,18 @@ public class WeightedMergeFunction implements UnionLikeTableFunction {
         }
     }
 
-    private static List<RelDataTypeField> checkSchemas(CacheTable[] tables) {
-        List<RelDataTypeField> referenceFields = tables[0].getDataFields();
+    private static List<RelDataTypeField> mergeSchemas(CacheTable[] tables) {
+        List<RelDataTypeField> fields = tables[0].getDataFields();
         for (int i = 1; i < tables.length; i++) {
-            DataTypeUtils.checkTableSchemaIdentical(referenceFields, tables[i].getDataFields(), i);
+            CacheTable table = tables[i];
+            try {
+                fields = DataTypeUtils.mergeTableNullability(fields, table.getDataFields());
+            } catch (IllegalArgumentException e) {
+                throw new IllegalArgumentException("Input table " + (i + 1) + " (" + table.getTableName()
+                        + ") has an incompatible schema: " + e.getMessage(), e);
+            }
         }
-        return referenceFields;
+        return fields;
     }
 
     private static int resolvePrimaryKeyIndex(String primaryKey, List<RelDataTypeField> fields) {

@@ -17,7 +17,7 @@ Column-name arguments are case-insensitive. Numeric parameters use numeric liter
 
 ### dedup
 
-`dedup(input, column)` keeps the first row per key in input order. Null keys form one group. `dedup(input, dedupTable, col1 [, col2])` excludes keys found in another table and retains repeated input keys.
+`dedup(input, column)` keeps the first row per key in input order. Null keys form one group. `dedup(input, dedupTable, col1 [, col2])` excludes keys found in another table and retains repeated input keys. Cross-table exclusion compares `TINYINT`, `SMALLINT`, `INT`, and `BIGINT` keys by their integer values.
 
 **Parameters**:
 
@@ -410,7 +410,7 @@ Weighted merge function that merges multiple tables into one based on specified 
 | `primaryKey` | String | Primary key column name for deduplication |
 | `weights` | String | Weights for each table, comma-separated, e.g. `"2,1,1"` |
 | `limit` | INT | Maximum number of records to return |
-| `tables` | CacheTable... | One or more input tables; all must have the same schema |
+| `tables` | CacheTable... | One or more input tables with matching column names, order, and types |
 
 **Return Value**: Returns merged `CacheTable` with same structure as input tables.
 
@@ -427,7 +427,7 @@ CALL weighted_merge('item_id', '3,2', 50, recall_a, recall_b);
 ```
 
 **Notes**:
-- All input tables must have identical schema (column names and types)
+- Corresponding columns can differ in nullability. An output column allows `NULL` if any input column allows `NULL`.
 - An empty `primaryKey` disables deduplication; when specified, rows are deduplicated by that column's string value
 - Number of weights must match the number of tables
 - Weights and limit must be positive integers

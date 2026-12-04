@@ -17,7 +17,7 @@ SQLRec 表函数通过 `CALL` 调用，以一张或多张缓存表为输入，�
 
 ### dedup
 
-`dedup(input, column)` 按键保留首次出现的记录，并保持输入顺序；NULL 键视为同一组。`dedup(input, dedupTable, col1 [, col2])` 排除另一张表中已存在的键，保留输入表内重复的键。
+`dedup(input, column)` 按键保留首次出现的记录，并保持输入顺序；NULL 键视为同一组。`dedup(input, dedupTable, col1 [, col2])` 排除另一张表中已存在的键，保留输入表内重复的键。跨表排除时，`TINYINT`、`SMALLINT`、`INT` 和 `BIGINT` 的键按整数值比较。
 
 **参数**：
 
@@ -410,7 +410,7 @@ CALL tag_to_vec(item_info, 'categories', 'category_vector');
 | `primaryKey` | String | 主键列名，用于去重 |
 | `weights` | String | 各表权重，逗号分隔，如 `"2,1,1"` |
 | `limit` | INT | 最大返回记录数 |
-| `tables` | CacheTable... | 一个或多个输入表，所有表结构必须相同 |
+| `tables` | CacheTable... | 一个或多个输入表，列名、顺序和类型必须匹配 |
 
 **返回值**：返回合并后的 `CacheTable`，结构与输入表相同。
 
@@ -427,7 +427,7 @@ CALL weighted_merge('item_id', '3,2', 50, recall_a, recall_b);
 ```
 
 **注意事项**：
-- 所有输入表的结构（列名和类型）必须完全相同
+- 各表对应列的可空性可以不同，任一输入列允许 `NULL` 时，对应的输出列也允许 `NULL`
 - `primaryKey` 为空字符串时不去重；指定主键时按该列的值去重
 - 权重数量必须与表的数量一致
 - 权重和 limit 必须为正整数

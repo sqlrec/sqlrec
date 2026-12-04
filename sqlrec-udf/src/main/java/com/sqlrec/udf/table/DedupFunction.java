@@ -37,12 +37,19 @@ public class DedupFunction {
             Enumerable<Object[]> dedupEnumerable = dedupTable.scan(null);
             if (dedupEnumerable != null) {
                 for (Object[] row : dedupEnumerable) {
-                    existingKeys.add(row[dedupColIndex]);
+                    existingKeys.add(normalizeIntegerKey(row[dedupColIndex]));
                 }
             }
         }
 
-        return filterRows(input, inputColIndex, key -> !existingKeys.contains(key));
+        return filterRows(input, inputColIndex, key -> !existingKeys.contains(normalizeIntegerKey(key)));
+    }
+
+    private static Object normalizeIntegerKey(Object key) {
+        if (key instanceof Byte || key instanceof Short || key instanceof Integer) {
+            return ((Number) key).longValue();
+        }
+        return key;
     }
 
     private static CacheTable filterRows(CacheTable input, int keyIndex, Predicate<Object> keepKey) {

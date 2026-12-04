@@ -195,6 +195,26 @@ public class WeightedMergeFunctionTest {
     }
 
     @Test
+    void mergesColumnsThatDifferOnlyInNullability() {
+        CacheTable nonNull = new CacheTable("non_null", Linq4j.singletonEnumerable(new Object[]{7L}),
+                List.of(DataTypeUtils.getRelDataTypeField("id", 0, SqlTypeName.BIGINT)));
+        CacheTable nullable = new CacheTable("nullable", Linq4j.singletonEnumerable(new Object[]{null}),
+                List.of(DataTypeUtils.getRelDataTypeField("id", 0, "BIGINT")));
+        WeightedMergeFunction function = new WeightedMergeFunction();
+
+        var result = function.evaluate("id", "1,1", 10, nonNull, nullable);
+
+        assertTrue(result.getDataFields().get(0).getType().isNullable());
+        var rows = collectRows(result);
+        assertEquals(2, rows.size());
+        assertArrayEquals(new Object[]{7L}, rows.get(0));
+        assertArrayEquals(new Object[]{null}, rows.get(1));
+        assertTrue(function.evaluate("id", "1,1", 10, nullable, nonNull)
+                .getDataFields().get(0).getType().isNullable());
+        assertFalse(nonNull.getDataFields().get(0).getType().isNullable());
+    }
+
+    @Test
     public void testSchemaMismatchColumnCount() {
         List<RelDataTypeField> fields2 = new ArrayList<>(createTestDataFields());
         fields2.add(DataTypeUtils.getRelDataTypeField("extra", 2, SqlTypeName.VARCHAR));
@@ -205,9 +225,10 @@ public class WeightedMergeFunctionTest {
         CacheTable t2 = new CacheTable("t2", Linq4j.asEnumerable(rows2), fields2);
 
         WeightedMergeFunction function = new WeightedMergeFunction();
-        assertThrows(IllegalArgumentException.class, () -> {
-            function.evaluate("id", "1,1", 10, t1, t2);
-        });
+        var failure = assertThrows(IllegalArgumentException.class,
+                () -> function.evaluate("id", "1,1,1", 10, t1, t1, t2));
+        assertEquals("Input table 3 (t2) has an incompatible schema: Column count mismatch: 2 vs 3",
+                failure.getMessage());
     }
 
     @Test
@@ -222,9 +243,10 @@ public class WeightedMergeFunctionTest {
         CacheTable t2 = new CacheTable("t2", Linq4j.asEnumerable(rows2), fields2);
 
         WeightedMergeFunction function = new WeightedMergeFunction();
-        assertThrows(IllegalArgumentException.class, () -> {
-            function.evaluate("id", "1,1", 10, t1, t2);
-        });
+        var failure = assertThrows(IllegalArgumentException.class,
+                () -> function.evaluate("id", "1,1", 10, t1, t2));
+        assertTrue(failure.getMessage().contains("VARCHAR"));
+        assertTrue(failure.getMessage().contains("INTEGER NOT NULL"));
     }
 
     @Test
@@ -239,7 +261,9 @@ public class WeightedMergeFunctionTest {
 
         var failure = assertThrows(IllegalArgumentException.class,
                 () -> new WeightedMergeFunction().evaluate("id", "1,1", 2, first, second));
-        assertEquals("Column name mismatch at index 0: id vs score", failure.getMessage());
+        assertEquals("Input table 2 (second) has an incompatible schema: Column name mismatch at index 0: id vs score",
+                failure.getMessage());
+        assertEquals("Column name mismatch at index 0: id vs score", failure.getCause().getMessage());
     }
 
     @Test
