@@ -1,4 +1,4 @@
-package com.sqlrec.connectors;
+package com.sqlrec.udf;
 
 import com.sqlrec.common.config.Consts;
 import com.sqlrec.compiler.NormalSqlCompiler;

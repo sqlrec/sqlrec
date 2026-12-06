@@ -176,8 +176,8 @@ run_maven_tests() (
 )
 
 if [ "${RUN_ALL}" = true ]; then
-    run_stage maven run_maven_tests
     run_benchmarks
+    run_stage maven run_maven_tests
     printf '\n[test] Deployment, integration tests, and benchmarks completed.\n'
 else
     run_maven_tests

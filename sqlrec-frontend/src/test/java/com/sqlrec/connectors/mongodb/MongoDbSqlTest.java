@@ -1,16 +1,21 @@
-package com.sqlrec.connectors;
+package com.sqlrec.connectors.mongodb;
 
 import com.mongodb.MongoBulkWriteException;
 import com.mongodb.client.MongoClient;
 import com.mongodb.client.MongoClients;
+import com.mongodb.client.MongoCollection;
 import com.mongodb.client.model.IndexOptions;
 import com.sqlrec.common.config.Consts;
 import com.sqlrec.common.config.SqlRecConfigs;
 import com.sqlrec.common.schema.CacheTable;
 import com.sqlrec.common.schema.FieldSchema;
 import com.sqlrec.common.schema.SqlRecTable;
+import com.sqlrec.compiler.NormalSqlCompiler;
 import com.sqlrec.connectors.mongodb.calcite.MongoCalciteTable;
 import com.sqlrec.connectors.mongodb.config.MongoConfig;
+import com.sqlrec.connectors.mongodb.utils.MongoClientUtils;
+import com.sqlrec.runtime.BindableInterface;
+import com.sqlrec.runtime.ExecuteContextImpl;
 import com.sqlrec.utils.SqlTestCase;
 import org.apache.calcite.DataContext;
 import org.apache.calcite.jdbc.CalciteSchema;
@@ -24,11 +29,12 @@ import org.apache.calcite.schema.impl.AbstractSchema;
 import org.apache.calcite.sql.type.SqlTypeName;
 import org.bson.Document;
 import org.checkerframework.checker.nullness.qual.Nullable;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.BeforeEach;
-import org.junit.jupiter.api.AfterEach;
 
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
@@ -43,8 +49,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 @Tag("integration")
-public class TestMongoTable {
-
+class MongoDbSqlTest {
     private static final String MONGO_URI = "mongodb://sqlrec:abc123456@" + SqlRecConfigs.DEFAULT_TEST_IP.getValue() + ":30029";
     private static final String TEST_DATABASE = "sqlrec_test";
     private final String collectionName = "sqlrec_mongo_test_"
@@ -67,12 +72,16 @@ public class TestMongoTable {
         try {
             collectionClient.getDatabase(TEST_DATABASE).getCollection(collectionName).drop();
         } finally {
-            collectionClient.close();
+            try {
+                collectionClient.close();
+            } finally {
+                MongoClientUtils.closeAll();
+            }
         }
     }
 
     @Test
-    public void testMongoTable() throws Exception {
+    void insertsReadsUpsertsAndDeletesDocuments() throws Exception {
         var table = mongoTable(List.of(new FieldSchema("id", "INTEGER"), new FieldSchema("name", "VARCHAR"),
                 new FieldSchema("age", "INTEGER")));
         CalciteSchema schema = schema(table);
@@ -87,7 +96,7 @@ public class TestMongoTable {
                 Collections.singletonList(new Object[]{3, "Charlie", 35})).test(schema);
 
         // select with filter
-        new SqlTestCase("select * from t1 where age > 25",
+        new SqlTestCase("select * from t1 where age > 25 order by id",
                 Arrays.asList(new Object[]{1, "Alice", 30}, new Object[]{3, "Charlie", 35})).test(schema);
 
         // select with multiple filters
@@ -103,13 +112,21 @@ public class TestMongoTable {
         new SqlTestCase("delete from t1 where id = 3", null).test(schema);
         new SqlTestCase("select * from t1 where id = 3",
                 Collections.emptyList()).test(schema);
+    }
 
+    @Test
+    void joinsDocumentsOnPrimaryAndNonPrimaryKeys() throws Exception {
+        var table = mongoTable(List.of(new FieldSchema("id", "INTEGER"), new FieldSchema("name", "VARCHAR"),
+                new FieldSchema("age", "INTEGER")));
+        CalciteSchema schema = schema(table);
+        new SqlTestCase("insert into t1 values (1, 'Alice2', 31), (2, 'Bob', 25)",
+                List.<Object[]>of(new Object[]{2L})).test(schema);
         // join with local table
-        new SqlTestCase("select * from t2 join t1 on t2.id = t1.id",
+        new SqlTestCase("select * from t2 join t1 on t2.id = t1.id order by t2.id",
                 Arrays.asList(new Object[]{1, "Alice", 1, "Alice2", 31}, new Object[]{2, "Bob", 2, "Bob", 25})).test(schema);
 
         // left join
-        new SqlTestCase("select * from t2 left join t1 on t2.id = t1.id",
+        new SqlTestCase("select * from t2 left join t1 on t2.id = t1.id order by t2.id",
                 Arrays.asList(
                         new Object[]{1, "Alice", 1, "Alice2", 31},
                         new Object[]{2, "Bob", 2, "Bob", 25},
@@ -121,21 +138,29 @@ public class TestMongoTable {
                 Collections.singletonList(new Object[]{1, "Alice", 1, "Alice2", 31})).test(schema);
 
         // select with projection
-        new SqlTestCase("select t1.id, t1.name from t2 join t1 on t2.id = t1.id",
+        new SqlTestCase("select t1.id, t1.name from t2 join t1 on t2.id = t1.id order by t2.id",
                 Arrays.asList(new Object[]{1, "Alice2"}, new Object[]{2, "Bob"})).test(schema);
 
         // join on non-primary-key column
-        new SqlTestCase("select * from t2 join t1 on t2.name = t1.name",
+        new SqlTestCase("select * from t2 join t1 on t2.name = t1.name order by t2.id",
                 Collections.singletonList(new Object[]{2, "Bob", 2, "Bob", 25})).test(schema);
 
         // left join on non-primary-key column
-        new SqlTestCase("select * from t2 left join t1 on t2.name = t1.name",
+        new SqlTestCase("select * from t2 left join t1 on t2.name = t1.name order by t2.id",
                 Arrays.asList(
                         new Object[]{1, "Alice", null, null, null},
                         new Object[]{2, "Bob", 2, "Bob", 25},
                         new Object[]{3, "Charlie", null, null, null}
                 )).test(schema);
+    }
 
+    @Test
+    void updatesLookupKeysAndInvalidatesCacheAfterPartialBatchFailure() throws Exception {
+        var table = mongoTable(List.of(new FieldSchema("id", "INTEGER"), new FieldSchema("name", "VARCHAR"),
+                new FieldSchema("age", "INTEGER")));
+        CalciteSchema schema = schema(table);
+        new SqlTestCase("insert into t1 values (1, 'Alice2', 31), (2, 'Bob', 25)",
+                List.<Object[]>of(new Object[]{2L})).test(schema);
         var collection = collectionClient.getDatabase(TEST_DATABASE).getCollection(collectionName);
         var originalId = collection.find(new Document("id", 1)).first().get("_id");
         collection.updateOne(new Document("id", 1), new Document("$set", new Document("extra", "keep")));
@@ -211,15 +236,19 @@ public class TestMongoTable {
                         List.of("red", "blue"), Map.of("views", 7L), null})).test(schema);
     }
 
-    private CalciteSchema schema(MongoCalciteTable table) {
+    private static CalciteSchema schema(MongoCalciteTable table) {
         var schema = CalciteSchema.createRootSchema(false);
         var database = schema.add(Consts.DEFAULT_SCHEMA_NAME, new AbstractSchema());
         database.add("t1", table);
-        database.add("t2", new MyTable());
+        database.add("t2", new InputTable());
         return schema;
     }
 
     private MongoCalciteTable mongoTable(List<FieldSchema> fieldSchemas) {
+        return mongoTable(fieldSchemas, 100000);
+    }
+
+    private MongoCalciteTable mongoTable(List<FieldSchema> fieldSchemas, int maxCacheSize) {
         MongoConfig mongoConfig = new MongoConfig();
         mongoConfig.uri = MONGO_URI;
         mongoConfig.database = TEST_DATABASE;
@@ -227,13 +256,13 @@ public class TestMongoTable {
         mongoConfig.fieldSchemas = fieldSchemas;
         mongoConfig.primaryKey = "id";
         mongoConfig.primaryKeyIndex = 0;
-        mongoConfig.maxCacheSize = 100000;
+        mongoConfig.maxCacheSize = maxCacheSize;
         mongoConfig.cacheTtl = 30;
 
         return new MongoCalciteTable(mongoConfig);
     }
 
-    public static class MyTable extends SqlRecTable implements ScannableTable {
+    private static final class InputTable extends SqlRecTable implements ScannableTable {
         @Override
         public @Nullable Enumerable<Object[]> scan(DataContext root) {
             return Linq4j.asEnumerable(new Object[][]{
@@ -250,5 +279,83 @@ public class TestMongoTable {
                     .add("NAME", SqlTypeName.VARCHAR, 20)
                     .build();
         }
+    }
+
+    @Test
+    void columnComparisonAndResidualOrBothRestrictTheResult() throws Exception {
+        var schema = residualFilterSchema();
+        collection().insertMany(List.of(
+                new Document("id", 1).append("name", "Bob").append("age", 1),
+                new Document("id", 2).append("name", "Alice").append("age", 3),
+                new Document("id", 3).append("name", "Bob").append("age", 3),
+                new Document("id", 4).append("name", "Alice").append("age", 0)));
+        BindableInterface bindable = compileResidualQuery(schema, "SELECT id FROM users "
+                + "WHERE id <= age AND (id = 1 OR name SIMILAR TO 'A%') ORDER BY id");
+        assertTrue(bindable.getPhysicalPlan().contains("FilterableTableScan"), bindable::getPhysicalPlan);
+        assertTrue(bindable.getPhysicalPlan().contains("EnumerableCalc"), bindable::getPhysicalPlan);
+        // Row 3 matches only the column comparison. Row 4 matches only the residual OR.
+        assertEquals(List.of(1, 2), readIds(schema, bindable));
+    }
+
+    @Test
+    void disjointRangesKeepTheRightEndpointsAndIncludeNullAndMissingFields() throws Exception {
+        var schema = residualFilterSchema();
+        collection().insertMany(List.of(
+                new Document("id", 1).append("priority", 9),
+                new Document("id", 2).append("priority", 10),
+                new Document("id", 3).append("priority", 19),
+                new Document("id", 4).append("priority", 20),
+                new Document("id", 5).append("priority", 21),
+                new Document("id", 6).append("priority", 22),
+                new Document("id", 7).append("priority", 25),
+                new Document("id", 8).append("priority", 26),
+                new Document("id", 9).append("priority", null),
+                new Document("id", 10)));
+        BindableInterface bindable = compileResidualQuery(schema, "SELECT id FROM users WHERE (priority >= 10 AND priority < 20) "
+                + "OR (priority > 21 AND priority <= 25) OR priority IS NULL ORDER BY id");
+        String plan = bindable.getPhysicalPlan();
+        assertTrue(plan.contains("FilterableTableScan"), plan);
+        assertTrue(plan.contains("SEARCH"), plan);
+        assertEquals(List.of(2, 3, 6, 7, 9, 10), readIds(schema, bindable));
+    }
+
+    @Test
+    void escapedLikePreservesLiteralUnderscoresAndMatchesLineBreaks() throws Exception {
+        var schema = residualFilterSchema();
+        collection().insertMany(List.of(
+                new Document("id", 1).append("name", "A_"),
+                new Document("id", 2).append("name", "A_\nline"),
+                new Document("id", 3).append("name", "AX"),
+                new Document("id", 4).append("name", "B_"),
+                new Document("id", 5).append("name", null)));
+        BindableInterface bindable = compileResidualQuery(schema, "SELECT id FROM users WHERE name LIKE 'A!_%' ESCAPE '!' ORDER BY id");
+        assertTrue(bindable.getPhysicalPlan().contains("FilterableTableScan"), bindable::getPhysicalPlan);
+        assertEquals(List.of(1, 2), readIds(schema, bindable));
+    }
+
+    private MongoCollection<Document> collection() {
+        return collectionClient.getDatabase(TEST_DATABASE).getCollection(collectionName);
+    }
+
+    private static BindableInterface compileResidualQuery(CalciteSchema schema, String sql) throws Exception {
+        return NormalSqlCompiler.getNormalSqlBindable(sql, schema, Consts.DEFAULT_SCHEMA_NAME);
+    }
+
+    private static List<Integer> readIds(CalciteSchema schema, BindableInterface bindable) {
+        List<Integer> ids = new ArrayList<>();
+        Enumerable<Object[]> result = bindable.bind(schema, new ExecuteContextImpl(schema));
+        for (Object[] row : result) {
+            ids.add(((Number) row[0]).intValue());
+        }
+
+        return ids;
+    }
+
+    private CalciteSchema residualFilterSchema() {
+        var table = mongoTable(List.of(new FieldSchema("id", "INTEGER"), new FieldSchema("name", "VARCHAR"),
+                new FieldSchema("age", "INTEGER"), new FieldSchema("priority", "INTEGER")), 0);
+        var schema = CalciteSchema.createRootSchema(false);
+        schema.add(Consts.DEFAULT_SCHEMA_NAME, new AbstractSchema()).add("users", table);
+        return schema;
     }
 }

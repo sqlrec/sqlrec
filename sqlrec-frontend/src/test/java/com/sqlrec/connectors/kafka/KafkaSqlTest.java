@@ -1,4 +1,4 @@
-package com.sqlrec.connectors;
+package com.sqlrec.connectors.kafka;
 
 import com.google.protobuf.ByteString;
 import com.sqlrec.common.config.Consts;
@@ -24,7 +24,6 @@ import org.apache.kafka.common.TopicPartition;
 import org.apache.kafka.common.serialization.ByteArrayDeserializer;
 import org.apache.kafka.common.serialization.StringDeserializer;
 import org.junit.jupiter.api.AfterEach;
-import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -38,16 +37,14 @@ import java.util.concurrent.TimeUnit;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
-@Tag("integration")
-class TestKafkaTable {
+class KafkaSqlTest {
     private static final String BOOTSTRAP_SERVERS = SqlRecConfigs.DEFAULT_TEST_IP.getValue() + ":30021";
     private static final Duration READ_TIMEOUT = Duration.ofSeconds(15);
 
     private final String topic = "sqlrec_kafka_test_" + UUID.randomUUID();
     private AdminClient admin;
 
-    @BeforeEach
-    void createTopic() throws Exception {
+    private void createTopic() throws Exception {
         admin = AdminClient.create(Map.of(AdminClientConfig.BOOTSTRAP_SERVERS_CONFIG, BOOTSTRAP_SERVERS));
         admin.createTopics(List.of(new NewTopic(topic, 1, (short) 1))).all().get(30, TimeUnit.SECONDS);
     }
@@ -68,7 +65,9 @@ class TestKafkaTable {
     }
 
     @Test
+    @Tag("integration")
     void insertUsesKafkaTableModifyAndPublishesJson() throws Exception {
+        createTopic();
         CalciteSchema schema = schema("json", null, List.of(
                 new FieldSchema("ID", "INTEGER"), new FieldSchema("NAME", "VARCHAR"), new FieldSchema("CNT", "INTEGER")));
         new SqlTestCase("insert into t1 (ID, NAME, CNT) values (1, 'Alice1', 1)",
@@ -84,7 +83,9 @@ class TestKafkaTable {
     }
 
     @Test
+    @Tag("integration")
     void jsonBatchPreservesTypesAndOmitsNullFields() throws Exception {
+        createTopic();
         CalciteSchema schema = schema("json", null, List.of(
                 new FieldSchema("id", "BIGINT"), new FieldSchema("label", "VARCHAR"),
                 new FieldSchema("score", "DOUBLE"), new FieldSchema("active", "BOOLEAN"),
@@ -102,7 +103,9 @@ class TestKafkaTable {
     }
 
     @Test
+    @Tag("integration")
     void protobufPreservesWireTypesAndOptionalPresence() throws Exception {
+        createTopic();
         CalciteSchema schema = schema("protobuf", RedisAllTypes.class.getName(), List.of(
                 new FieldSchema("int64_value", "BIGINT"), new FieldSchema("bytes_value", "VARBINARY"),
                 new FieldSchema("status", "VARCHAR"), new FieldSchema("repeated_int32", "ARRAY<INTEGER>"),
@@ -121,6 +124,31 @@ class TestKafkaTable {
                 .setBytesValue(ByteString.fromHex("80")).setStatus(RedisAllTypes.Status.DISABLED)
                 .addRepeatedInt32(0).putAttributes("counter", 0).build(),
                 RedisAllTypes.parseFrom(messages.get(1)));
+    }
+
+    @Test
+    @Tag("integration")
+    void insertsTheResultOfAJoinIntoKafka() throws Exception {
+        createTopic();
+        CalciteSchema schema = schema("json", null,
+                List.of(new FieldSchema("id", "INTEGER"), new FieldSchema("label", "VARCHAR")),
+                new Object[]{1, "match"}, new Object[]{2, "ignored"});
+        new SqlTestCase("""
+                insert into t1
+                select r.id, r.label
+                from input_rows r join (values (1), (3)) as allowed(id) on r.id = allowed.id
+                """, List.<Object[]>of(new Object[]{1L})).test(schema);
+        assertEquals(List.of(Map.of("id", 1L, "label", "match")), readJson(1));
+    }
+
+    @Test
+    void rejectsReadsUpdatesAndDeletesWithoutConnectingToKafka() throws Exception {
+        CalciteSchema schema = schema("json", null, List.of(new FieldSchema("id", "INTEGER")));
+        for (String sql : List.of("select * from t1", "update t1 set id = 2 where id = 1",
+                "delete from t1 where id = 1",
+                "select seed.id from (values (1)) as seed(id) join t1 on seed.id = t1.id")) {
+            new SqlTestCase(sql).setExpectedRootCause(new UnsupportedOperationException()).test(schema);
+        }
     }
 
     private CalciteSchema schema(String format, String protobufClass, List<FieldSchema> fields, Object[]... rows) {

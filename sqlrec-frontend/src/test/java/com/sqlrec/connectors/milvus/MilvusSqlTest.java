@@ -1,0 +1,813 @@
+package com.sqlrec.connectors.milvus;
+
+import com.sqlrec.common.config.Consts;
+import com.sqlrec.common.config.SqlRecConfigs;
+import com.sqlrec.common.schema.FieldSchema;
+import com.sqlrec.common.schema.SqlRecTable;
+import com.sqlrec.compiler.CompileManager;
+import com.sqlrec.connectors.milvus.calcite.MilvusCalciteTable;
+import com.sqlrec.connectors.milvus.config.MilvusConfig;
+import com.sqlrec.runtime.ExecuteContextImpl;
+import com.sqlrec.udf.UdfManager;
+import com.sqlrec.utils.SqlTestCase;
+import io.milvus.v2.client.ConnectConfig;
+import io.milvus.v2.client.MilvusClientV2;
+import io.milvus.v2.common.ConsistencyLevel;
+import io.milvus.v2.common.DataType;
+import io.milvus.v2.common.IndexParam;
+import io.milvus.v2.service.collection.request.CreateCollectionReq;
+import io.milvus.v2.service.collection.request.DropCollectionReq;
+import io.milvus.v2.service.collection.request.HasCollectionReq;
+import org.apache.calcite.DataContext;
+import org.apache.calcite.jdbc.CalciteSchema;
+import org.apache.calcite.linq4j.Enumerable;
+import org.apache.calcite.linq4j.Linq4j;
+import org.apache.calcite.plan.RelOptPlanner;
+import org.apache.calcite.rel.type.RelDataType;
+import org.apache.calcite.rel.type.RelDataTypeFactory;
+import org.apache.calcite.schema.ScannableTable;
+import org.apache.calcite.schema.Table;
+import org.apache.calcite.schema.impl.AbstractSchema;
+import org.apache.calcite.sql.type.SqlTypeName;
+import org.checkerframework.checker.nullness.qual.Nullable;
+import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.Tag;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.Timeout;
+
+import java.util.*;
+import java.util.stream.Collectors;
+
+import static org.junit.jupiter.api.Assertions.*;
+
+@Tag("integration")
+@Timeout(60)
+class MilvusSqlTest {
+    private static final String MILVUS_URL =
+            "http://" + SqlRecConfigs.DEFAULT_TEST_IP.getValue() + ":30022";
+    private static final String MOVIE_COLLECTION = "sqlrec_calcite_test_"
+            + UUID.randomUUID().toString().replace("-", "");
+    private static final long TEST_ID_BASE = 9_000_000_000L;
+    private static final long VISIBILITY_TIMEOUT_MILLIS = 15_000L;
+    private static final long VISIBILITY_POLL_INTERVAL_MILLIS = 100L;
+    private static MilvusClientV2 movieClient;
+    private static CalciteSchema movieSchema;
+
+    private static final String VECTOR_COLLECTION = "sqlrec_vector_join_" + UUID.randomUUID().toString().replace("-", "");
+    private static final String CATEGORY_FILTER = "array_contains(c.genres, q.category)";
+    private static final String CATEGORY_REX_FILTER = "array_contains($5, $1)";
+    private static final List<Float> X = List.of(1f, 0f, 0f, 0f);
+    private static final List<Float> Y = List.of(0f, 1f, 0f, 0f);
+    private static final Map<Long, Candidate> CANDIDATES = Map.of(
+            101L, new Candidate("Alpha", "book", "archive", X),
+            102L, new Candidate("Beta", "book", "featured", List.of(.8f, .6f, 0f, 0f)),
+            201L, new Candidate("Gamma", "movie", "archive", Y),
+            202L, new Candidate("Delta", "movie", "featured", List.of(.6f, .8f, 0f, 0f)));
+    private static MilvusClientV2 vectorClient;
+    private static CalciteSchema vectorSchema;
+
+    @Test
+    void scansAndAppliesScalarAndArrayFilters() throws Exception {
+        CalciteSchema schema = movieSchema();
+        new SqlTestCase("select id, title from t1 where id = " + (TEST_ID_BASE + 1),
+                rows(row(TEST_ID_BASE + 1, "SqlRec Coverage Movie Beta"))).test(schema);
+        new SqlTestCase("select id, title from t1 where id = " + (TEST_ID_BASE + 1)
+                + " and title = 'SqlRec Coverage Movie Beta'",
+                rows(row(TEST_ID_BASE + 1, "SqlRec Coverage Movie Beta"))).test(schema);
+        new SqlTestCase("select id, title from t1 where id > " + TEST_ID_BASE
+                + " and id <= " + (TEST_ID_BASE + 2) + " order by id",
+                rows(
+                        row(TEST_ID_BASE + 1, "SqlRec Coverage Movie Beta"),
+                        row(TEST_ID_BASE + 2, "SqlRec Coverage Film Gamma"))).test(schema);
+        new SqlTestCase("select id from t1 where id >= " + (TEST_ID_BASE + 1)
+                + " and id < " + (TEST_ID_BASE + 3) + " order by id",
+                rows(row(TEST_ID_BASE + 1), row(TEST_ID_BASE + 2))).test(schema);
+        new SqlTestCase("select id from t1 where (id = " + TEST_ID_BASE
+                + " or id = " + (TEST_ID_BASE + 1) + ") and not (id = "
+                + (TEST_ID_BASE + 3) + ") order by id",
+                rows(row(TEST_ID_BASE), row(TEST_ID_BASE + 1))).test(schema);
+        new SqlTestCase("select id from t1 where id between " + TEST_ID_BASE + " and "
+                + (TEST_ID_BASE + 4) + " and id <> " + (TEST_ID_BASE + 1) + " order by id",
+                rows(row(TEST_ID_BASE), row(TEST_ID_BASE + 2),
+                        row(TEST_ID_BASE + 3), row(TEST_ID_BASE + 4))).test(schema);
+        new SqlTestCase("select id from t1 where id in (" + TEST_ID_BASE + ", "
+                + (TEST_ID_BASE + 2) + ") order by id",
+                rows(row(TEST_ID_BASE), row(TEST_ID_BASE + 2))).test(schema);
+        new SqlTestCase("select id from t1 where id between " + TEST_ID_BASE + " and "
+                + (TEST_ID_BASE + 4) + " and id not in (" + TEST_ID_BASE + ", "
+                + (TEST_ID_BASE + 2) + ") order by id",
+                rows(row(TEST_ID_BASE + 1), row(TEST_ID_BASE + 3),
+                        row(TEST_ID_BASE + 4))).test(schema);
+        new SqlTestCase("select id from t1 where id between " + (TEST_ID_BASE + 1)
+                + " and " + (TEST_ID_BASE + 2) + " order by id",
+                rows(row(TEST_ID_BASE + 1), row(TEST_ID_BASE + 2))).test(schema);
+        new SqlTestCase("select id from t1 where id + 1 > " + (TEST_ID_BASE + 1)
+                + " and id <= " + (TEST_ID_BASE + 2) + " order by id",
+                rows(row(TEST_ID_BASE + 1), row(TEST_ID_BASE + 2))).test(schema);
+        new SqlTestCase("select id from t1 where title like 'SqlRec Coverage Movie %' order by id",
+                rows(row(TEST_ID_BASE), row(TEST_ID_BASE + 1), row(TEST_ID_BASE + 3))).test(schema);
+        new SqlTestCase("select id from t1 where title is null and id between "
+                + TEST_ID_BASE + " and " + (TEST_ID_BASE + 4), Collections.emptyList()).test(schema);
+        new SqlTestCase("select id from t1 where title is not null and id between "
+                + TEST_ID_BASE + " and " + (TEST_ID_BASE + 4) + " order by id",
+                rows(row(TEST_ID_BASE), row(TEST_ID_BASE + 1), row(TEST_ID_BASE + 2),
+                        row(TEST_ID_BASE + 3), row(TEST_ID_BASE + 4))).test(schema);
+        new SqlTestCase("select id from t1 where title = 'SqlRec Coverage \"Quoted\"'",
+                rows(row(TEST_ID_BASE + 4))).test(schema);
+        // Exercises the non-empty match-all predicate used for scans without filters.
+        new SqlTestCase("select id from t1 order by id limit 1", rows(row(TEST_ID_BASE))).test(schema);
+
+        new SqlTestCase("select id from t1 where id between " + TEST_ID_BASE + " and "
+                + (TEST_ID_BASE + 4) + " and array_contains(genres, 'Action') order by id",
+                rows(row(TEST_ID_BASE), row(TEST_ID_BASE + 2))).test(schema);
+        new SqlTestCase("select id from t1 where id between " + TEST_ID_BASE + " and "
+                + (TEST_ID_BASE + 4) + " and array_contains(genres, 'Comedy') order by id",
+                rows(row(TEST_ID_BASE + 1))).test(schema);
+        new SqlTestCase("select id from t1 where id = " + (TEST_ID_BASE + 1)
+                + " and array_contains(genres, 'Comedy')",
+                rows(row(TEST_ID_BASE + 1))).test(schema);
+        new SqlTestCase("select id from t1 where id between " + TEST_ID_BASE + " and "
+                + (TEST_ID_BASE + 4)
+                + " and array_contains_all(genres, ARRAY['Action', 'Drama']) order by id",
+                rows(row(TEST_ID_BASE))).test(schema);
+        new SqlTestCase("select id from t1 where id between " + TEST_ID_BASE + " and "
+                + (TEST_ID_BASE + 4)
+                + " and array_contains_any(genres, ARRAY['Action', 'Comedy']) order by id",
+                rows(row(TEST_ID_BASE), row(TEST_ID_BASE + 1), row(TEST_ID_BASE + 2))).test(schema);
+        new SqlTestCase("select id from t1 where id between " + TEST_ID_BASE + " and "
+                + (TEST_ID_BASE + 4)
+                + " and array_contains_all(genres, ARRAY['Action']) order by id",
+                rows(row(TEST_ID_BASE), row(TEST_ID_BASE + 2))).test(schema);
+        new SqlTestCase("select id from t1 where id between " + TEST_ID_BASE + " and "
+                + (TEST_ID_BASE + 4)
+                + " and array_contains_any(genres, ARRAY['Sci-Fi', 'Thriller']) order by id",
+                rows(row(TEST_ID_BASE + 2), row(TEST_ID_BASE + 3))).test(schema);
+    }
+
+    @Test
+    void joinsRowsByScalarLookupKey() throws Exception {
+        CalciteSchema schema = movieSchema();
+        new SqlTestCase("select t2.ID, t1.id, t1.title from t2 join t1 on t2.ID = t1.id order by t2.ID",
+                rows(
+                        row(TEST_ID_BASE, TEST_ID_BASE, "SqlRec Coverage Movie Alpha"),
+                        row(TEST_ID_BASE + 1, TEST_ID_BASE + 1, "SqlRec Coverage Movie Beta"),
+                        row(TEST_ID_BASE + 2, TEST_ID_BASE + 2, "SqlRec Coverage Film Gamma"))).test(schema);
+    }
+
+    @Test
+    void plansVectorQueriesAndSupportsArrayPredicates() throws Exception {
+        CalciteSchema schema = movieSchema();
+        new SqlTestCase("select * from t2 join t1 on 1=1 order by ip(t2.embedding, t1.embedding)", null).test(schema);
+        new SqlTestCase("cache table tmp as select * from t2 join t1 on 1=1 order by ip(t2.embedding, t1.embedding)", null).test(schema);
+        new SqlTestCase("select count(*) from tmp", rows(row(15L))).test(schema);
+        new SqlTestCase("select * from t2 join t1 on 1=1 order by ip(t2.embedding, t1.embedding) limit 10", null,
+                """
+                        LogicalSort(sort0=[$8], dir0=[ASC], fetch=[10])
+                          LogicalProject(ID=[$0], title=[$1], genres=[$2], embedding=[$3], id0=[$4], title0=[$5], genres0=[$6], embedding0=[$7], EXPR$8=[ip($3, $7)])
+                            LogicalJoin(condition=[true], joinType=[inner])
+                              LogicalTableScan(table=[[default, t2]])
+                              LogicalTableScan(table=[[default, t1]])""",
+                """
+                        EnumerableCalc(expr#0..8=[{inputs}], proj#0..7=[{exprs}])
+                          EnumerableCalc(expr#0..8=[{inputs}], proj#0..8=[{exprs}])
+                            SqlrecEnumerableVectorLookupJoin(leftEmbeddingIndex=[3], rightEmbeddingField=[embedding], topKPerLeftRow=[10])
+                              EnumerableTableScan(table=[[default, t2]])
+                              EnumerableTableScan(table=[[default, t1]])""",
+                null).test(schema);
+        new SqlTestCase("select t1.* from t2 join t1 on 1=1 order by ip(t2.embedding, t1.embedding) limit 10", null,
+                """
+                        LogicalSort(sort0=[$4], dir0=[ASC], fetch=[10])
+                          LogicalProject(id=[$4], title=[$5], genres=[$6], embedding=[$7], EXPR$4=[ip($3, $7)])
+                            LogicalJoin(condition=[true], joinType=[inner])
+                              LogicalTableScan(table=[[default, t2]])
+                              LogicalTableScan(table=[[default, t1]])""",
+                """
+                        EnumerableCalc(expr#0..4=[{inputs}], proj#0..3=[{exprs}])
+                          EnumerableCalc(expr#0..8=[{inputs}], id=[$t4], title=[$t5], genres=[$t6], embedding=[$t7], EXPR$4=[$t8])
+                            SqlrecEnumerableVectorLookupJoin(leftEmbeddingIndex=[3], rightEmbeddingField=[embedding], topKPerLeftRow=[10])
+                              EnumerableTableScan(table=[[default, t2]])
+                              EnumerableTableScan(table=[[default, t1]])""",
+                null).test(schema);
+        new SqlTestCase("select t2.ID, t1.id, t1.title from t2 join t1 on 1=1 order by ip(t2.embedding, t1.embedding)", null,
+                """
+                        LogicalSort(sort0=[$3], dir0=[ASC])
+                          LogicalProject(ID=[$0], id0=[$4], title=[$5], EXPR$3=[ip($3, $7)])
+                            LogicalJoin(condition=[true], joinType=[inner])
+                              LogicalTableScan(table=[[default, t2]])
+                              LogicalTableScan(table=[[default, t1]])""",
+                """
+                        EnumerableCalc(expr#0..3=[{inputs}], proj#0..2=[{exprs}])
+                          EnumerableCalc(expr#0..8=[{inputs}], ID=[$t0], id0=[$t4], title=[$t5], EXPR$3=[$t8])
+                            SqlrecEnumerableVectorLookupJoin(leftEmbeddingIndex=[3], rightEmbeddingField=[embedding])
+                              EnumerableTableScan(table=[[default, t2]])
+                              EnumerableTableScan(table=[[default, t1]])""",
+                null).test(schema);
+        new SqlTestCase("select t2.ID, t1.id, t1.title from t2 join t1 on 1=1 order by ip(t2.embedding, t1.embedding) limit 10", null,
+                """
+                        LogicalSort(sort0=[$3], dir0=[ASC], fetch=[10])
+                          LogicalProject(ID=[$0], id0=[$4], title=[$5], EXPR$3=[ip($3, $7)])
+                            LogicalJoin(condition=[true], joinType=[inner])
+                              LogicalTableScan(table=[[default, t2]])
+                              LogicalTableScan(table=[[default, t1]])""",
+                """
+                        EnumerableCalc(expr#0..3=[{inputs}], proj#0..2=[{exprs}])
+                          EnumerableCalc(expr#0..8=[{inputs}], ID=[$t0], id0=[$t4], title=[$t5], EXPR$3=[$t8])
+                            SqlrecEnumerableVectorLookupJoin(leftEmbeddingIndex=[3], rightEmbeddingField=[embedding], topKPerLeftRow=[10])
+                              EnumerableTableScan(table=[[default, t2]])
+                              EnumerableTableScan(table=[[default, t1]])""",
+                null).test(schema);
+        new SqlTestCase("select * from t2 join t1 on 1=1 where t2.title = t1.title order by ip(t2.embedding, t1.embedding) limit 10", null,
+                """
+                        LogicalSort(sort0=[$8], dir0=[ASC], fetch=[10])
+                          LogicalProject(ID=[$0], title=[$1], genres=[$2], embedding=[$3], id0=[$4], title0=[$5], genres0=[$6], embedding0=[$7], EXPR$8=[ip($3, $7)])
+                            LogicalFilter(condition=[=($1, $5)])
+                              LogicalJoin(condition=[true], joinType=[inner])
+                                LogicalTableScan(table=[[default, t2]])
+                                LogicalTableScan(table=[[default, t1]])""",
+                """
+                        EnumerableCalc(expr#0..8=[{inputs}], proj#0..7=[{exprs}])
+                          EnumerableCalc(expr#0..8=[{inputs}], proj#0..8=[{exprs}])
+                            SqlrecEnumerableVectorLookupJoin(pushedFilter=[=($1, $5)], leftEmbeddingIndex=[3], rightEmbeddingField=[embedding], topKPerLeftRow=[10])
+                              EnumerableTableScan(table=[[default, t2]])
+                              EnumerableTableScan(table=[[default, t1]])""",
+                null).test(schema);
+        new SqlTestCase("select * from t2 join t1 on 1=1 where t1.id >= 1 order by ip(t2.embedding, t1.embedding) limit 10", null,
+                """
+                        LogicalSort(sort0=[$8], dir0=[ASC], fetch=[10])
+                          LogicalProject(ID=[$0], title=[$1], genres=[$2], embedding=[$3], id0=[$4], title0=[$5], genres0=[$6], embedding0=[$7], EXPR$8=[ip($3, $7)])
+                            LogicalFilter(condition=[>=($4, 1)])
+                              LogicalJoin(condition=[true], joinType=[inner])
+                                LogicalTableScan(table=[[default, t2]])
+                                LogicalTableScan(table=[[default, t1]])""",
+                """
+                        EnumerableCalc(expr#0..8=[{inputs}], proj#0..7=[{exprs}])
+                          EnumerableCalc(expr#0..8=[{inputs}], proj#0..8=[{exprs}])
+                            SqlrecEnumerableVectorLookupJoin(pushedFilter=[>=($4, 1)], leftEmbeddingIndex=[3], rightEmbeddingField=[embedding], topKPerLeftRow=[10])
+                              EnumerableTableScan(table=[[default, t2]])
+                              EnumerableTableScan(table=[[default, t1]])""",
+                null).test(schema);
+        // An unsupported right-side predicate must prevent the vector lookup rule
+        // from firing, so the original Calcite plan keeps the complete condition.
+        // The remaining cross join has no Enumerable conversion; Calcite reports
+        // that planning failure rather than a connector-specific filter error.
+        new SqlTestCase("select * from t2 join t1 on 1=1 " +
+                "where t2.title = t1.title and t1.id + 1 > 1 " +
+                "order by ip(t2.embedding, t1.embedding) limit 10", null,
+                new RelOptPlanner.CannotPlanException("Missing conversion is LogicalJoin")).test(schema);
+        new SqlTestCase("select * from t2 join t1 on 1=1 where array_contains(t1.genres, t2.title) order by ip(t2.embedding, t1.embedding) limit 1", null).test(schema);
+        new SqlTestCase("select * from t2 join t1 on 1=1 where array_contains_all(t1.genres, t2.genres) order by ip(t2.embedding, t1.embedding) limit 1", null).test(schema);
+        new SqlTestCase("select * from t2 join t1 on 1=1 where array_contains_any(t1.genres, t2.genres) order by ip(t2.embedding, t1.embedding) limit 1", null).test(schema);
+    }
+
+    @Test
+    void updatesAndDeletesRowsAndReadsBackTheChanges() throws Exception {
+        String collection = "sqlrec_movie_crud_" + UUID.randomUUID().toString().replace("-", "");
+        MilvusClientV2 client = connect();
+        try {
+            createMovieCollection(client, collection);
+            CalciteSchema schema = seedMovieSchema(collection);
+            new SqlTestCase("update t1 set title = 'SqlRec Coverage Movie Beta Updated' where id = "
+                    + (TEST_ID_BASE + 1), rows(row(1L))).test(schema);
+            new SqlTestCase("select id from t1 where id = " + (TEST_ID_BASE + 1),
+                    rows(row(TEST_ID_BASE + 1))).test(schema);
+            awaitRowsVisible(schema, "select title from t1 where id = " + (TEST_ID_BASE + 1),
+                    rows(row("SqlRec Coverage Movie Beta Updated")));
+            new SqlTestCase("select * from t2 join t1 on 1=1 " +
+                    "where t2.ID > " + TEST_ID_BASE
+                    + " and t1.title = 'SqlRec Coverage Movie Beta Updated' " +
+                    "order by ip(t2.embedding, t1.embedding) limit 10", null).test(schema);
+
+            new SqlTestCase("delete from t1 where id = " + (TEST_ID_BASE + 3), rows(row(1L))).test(schema);
+            awaitRowsVisible(schema, "select id from t1 where id = " + (TEST_ID_BASE + 3), List.of());
+        } finally {
+            dropCollection(client, collection);
+        }
+    }
+
+    @Test
+    void stringKeysAndTypedRowsSurviveInsertScanUpdateAndDelete() throws Exception {
+        MilvusConfig config = new MilvusConfig();
+        config.url = MILVUS_URL;
+        config.token = "root:Milvus";
+        config.database = "default";
+        config.collection = "sqlrec_typed_" + UUID.randomUUID().toString().replace("-", "");
+        config.primaryKey = "id";
+        config.primaryKeyIndex = 0;
+        config.fieldSchemas = List.of(new FieldSchema("id", "VARCHAR"), new FieldSchema("active", "BOOLEAN"),
+                new FieldSchema("rating", "DOUBLE"), new FieldSchema("counts", "ARRAY<BIGINT>"),
+                new FieldSchema("note", "VARCHAR"), new FieldSchema("embedding", "ARRAY<FLOAT>"));
+
+        MilvusClientV2 client = connect();
+        try {
+            createTypedCollection(client, config);
+            assertTypedRows(config);
+        } finally {
+            dropCollection(client, config.collection);
+        }
+    }
+
+    private static void createTypedCollection(MilvusClientV2 client, MilvusConfig config) {
+        var collectionSchema = CreateCollectionReq.CollectionSchema.builder().enableDynamicField(false)
+                .fieldSchemaList(List.of(
+                        CreateCollectionReq.FieldSchema.builder().name("id").dataType(DataType.VarChar)
+                                .isPrimaryKey(true).autoID(false).maxLength(64).build(),
+                        CreateCollectionReq.FieldSchema.builder().name("active").dataType(DataType.Bool).build(),
+                        CreateCollectionReq.FieldSchema.builder().name("rating").dataType(DataType.Double).build(),
+                        CreateCollectionReq.FieldSchema.builder().name("counts").dataType(DataType.Array)
+                                .elementType(DataType.Int64).maxCapacity(8).build(),
+                        CreateCollectionReq.FieldSchema.builder().name("note").dataType(DataType.VarChar)
+                                .maxLength(128).isNullable(true).build(),
+                        CreateCollectionReq.FieldSchema.builder().name("embedding").dataType(DataType.FloatVector)
+                                .dimension(4).build()))
+                .build();
+        client.createCollection(CreateCollectionReq.builder().databaseName(config.database)
+                .collectionName(config.collection).collectionSchema(collectionSchema).consistencyLevel(ConsistencyLevel.STRONG)
+                .indexParams(List.of(IndexParam.builder().fieldName("embedding").indexName("embedding")
+                        .indexType(IndexParam.IndexType.FLAT).metricType(IndexParam.MetricType.COSINE).build()))
+                .build());
+    }
+
+    private static void assertTypedRows(MilvusConfig config) throws Exception {
+        var schema = CalciteSchema.createRootSchema(false);
+        schema.add(Consts.DEFAULT_SCHEMA_NAME, new AbstractSchema()).add("items", new MilvusCalciteTable(config));
+
+        new SqlTestCase("""
+                insert into items values
+                    ('alpha', true, 3.125, array[9007199254740993, -3], null, array[1, 0, 0, 0]),
+                    ('movie', false, -0.5, array[0, 2], '电影', array[0, 1, 0, 0])
+                """, List.<Object[]>of(new Object[]{2L})).test(schema);
+        new SqlTestCase("select * from items where id = 'movie'",
+                List.<Object[]>of(new Object[]{"movie", false, -.5d, List.of(0L, 2L), "电影",
+                        List.of(0d, 1d, 0d, 0d)})).test(schema);
+        new SqlTestCase("select * from items where active = true and rating >= 3.125 and note is null",
+                List.<Object[]>of(new Object[]{"alpha", true, 3.125d, List.of(9007199254740993L, -3L), null,
+                        List.of(1d, 0d, 0d, 0d)})).test(schema);
+        new SqlTestCase("select count(*) from items", List.<Object[]>of(new Object[]{2L})).test(schema);
+
+        new SqlTestCase("update items set active = false, note = 'updated' where id = 'alpha'",
+                List.<Object[]>of(new Object[]{1L})).test(schema);
+        new SqlTestCase("select * from items where id = 'alpha'",
+                List.<Object[]>of(new Object[]{"alpha", false, 3.125d, List.of(9007199254740993L, -3L), "updated",
+                        List.of(1d, 0d, 0d, 0d)})).test(schema);
+        new SqlTestCase("delete from items where id in ('alpha', 'movie')",
+                List.<Object[]>of(new Object[]{2L})).test(schema);
+        new SqlTestCase("select * from items", List.of()).test(schema);
+    }
+
+    private static CalciteSchema vectorSchema() throws Exception {
+        if (vectorSchema != null) {
+            return vectorSchema;
+        }
+        vectorClient = connect();
+        var collectionSchema = CreateCollectionReq.CollectionSchema.builder()
+                .enableDynamicField(false)
+                .fieldSchemaList(List.of(
+                        CreateCollectionReq.FieldSchema.builder().name("id").dataType(DataType.Int64)
+                                .isPrimaryKey(true).autoID(false).build(),
+                        CreateCollectionReq.FieldSchema.builder().name("title").dataType(DataType.VarChar)
+                                .maxLength(64).build(),
+                        CreateCollectionReq.FieldSchema.builder().name("genres").dataType(DataType.Array)
+                                .elementType(DataType.VarChar).maxCapacity(4).maxLength(32).build(),
+                        CreateCollectionReq.FieldSchema.builder().name("embedding").dataType(DataType.FloatVector)
+                                .dimension(4).build()))
+                .build();
+        // Exact search and non-tied, unit-length vectors make ranking assertions deterministic.
+        vectorClient.createCollection(CreateCollectionReq.builder().databaseName("default").collectionName(VECTOR_COLLECTION)
+                .collectionSchema(collectionSchema).consistencyLevel(ConsistencyLevel.STRONG)
+                .indexParams(List.of(IndexParam.builder().fieldName("embedding").indexName("embedding")
+                        .indexType(IndexParam.IndexType.FLAT).metricType(IndexParam.MetricType.COSINE).build()))
+                .build());
+
+        MilvusConfig config = new MilvusConfig();
+        config.url = MILVUS_URL;
+        config.token = "root:Milvus";
+        config.database = "default";
+        config.collection = VECTOR_COLLECTION;
+        config.primaryKey = "id";
+        config.primaryKeyIndex = 0;
+        config.fieldSchemas = List.of(new FieldSchema("id", "BIGINT"), new FieldSchema("title", "VARCHAR"),
+                new FieldSchema("genres", "ARRAY<VARCHAR>"), new FieldSchema("embedding", "ARRAY<FLOAT>"));
+        Table candidates = new MilvusCalciteTable(config);
+        CalciteSchema schema = CalciteSchema.createRootSchema(false);
+        schema.add(Consts.DEFAULT_SCHEMA_NAME, new AbstractSchema() {
+            @Override protected Map<String, Table> getTableMap() {
+                return Map.of(
+                        "candidates", candidates,
+                        "queries", new QueryTable(new Object[]{1L, "book", X}, new Object[]{2L, "movie", Y}),
+                        // The global best match belongs to the wrong group for both inputs.
+                        "crossed_queries", new QueryTable(new Object[]{1L, "book", Y}, new Object[]{2L, "movie", X}),
+                        "mixed_queries", new QueryTable(new Object[]{1L, "book", X},
+                                new Object[]{3L, "missing", X}, new Object[]{2L, "movie", Y}),
+                        "unmatched_queries", new QueryTable(new Object[]{3L, "missing", X}),
+                        "empty_queries", new QueryTable());
+            }
+        });
+        registerVectorFunctions(schema);
+        for (var entry : CANDIDATES.entrySet()) {
+            Candidate candidate = entry.getValue();
+            String vector = candidate.embedding().stream().map(String::valueOf).collect(Collectors.joining(","));
+            execute(schema, "INSERT INTO candidates (id, title, genres, embedding) VALUES (" + entry.getKey()
+                    + ", '" + candidate.title() + "', ARRAY['" + candidate.genre() + "', '" + candidate.tag()
+                    + "'], ARRAY[" + vector + "])");
+        }
+        // A strong read also verifies that all four fixture rows were inserted.
+        assertEquals(List.of(101L, 102L, 201L, 202L), execute(schema, "SELECT id FROM candidates ORDER BY id")
+                .stream().map(row -> ((Number) row[0]).longValue()).toList());
+        vectorSchema = schema;
+        return schema;
+    }
+
+    @AfterAll
+    static void dropVectorCollection() {
+        dropCollection(vectorClient, VECTOR_COLLECTION);
+    }
+
+    @Test
+    void topKIsAppliedPerLeftRowAndKeepsTheirCandidatesSeparate() throws Exception {
+        List<Object[]> rows = lookup("queries", "", null, 2);
+        assertMatches(rows, Map.of(1L, List.of(101L, 102L), 2L, List.of(201L, 202L)));
+        assertScores(rows, Map.of(1L, List.of(1d, .8d), 2L, List.of(1d, .8d)));
+    }
+
+    @Test
+    void correlatedFilterIsAppliedBeforeTopK() throws Exception {
+        List<Object[]> rows = lookup("crossed_queries", CATEGORY_FILTER, CATEGORY_REX_FILTER, 1);
+        assertMatches(rows, Map.of(1L, List.of(102L), 2L, List.of(202L)));
+        assertScores(rows, Map.of(1L, List.of(.6d), 2L, List.of(.6d)));
+        for (Object[] row : rows) {
+            assertEquals(((Number) row[0]).longValue() == 1 ? "book" : "movie",
+                    CANDIDATES.get(((Number) row[1]).longValue()).genre());
+        }
+    }
+
+    @Test
+    void correlatedArrayContainsAllFiltersCandidatesBeforeTopK() throws Exception {
+        var rows = lookup("queries", "array_contains_all(c.genres, ARRAY[q.category, 'featured'])",
+                "array_contains_all($5, ARRAY($1, 'featured'))", 1);
+        assertMatches(rows, Map.of(1L, List.of(102L), 2L, List.of(202L)));
+        assertScores(rows, Map.of(1L, List.of(.8d), 2L, List.of(.8d)));
+    }
+
+    @Test
+    void arrayContainsAnyAllowsCandidatesMatchingEitherElementBeforeTopK() throws Exception {
+        var rows = lookup("queries", "array_contains_any(c.genres, ARRAY['featured', 'movie'])",
+                "array_contains_any($5, ARRAY('featured', 'movie'))", 1);
+        assertMatches(rows, Map.of(1L, List.of(102L), 2L, List.of(201L)));
+        assertScores(rows, Map.of(1L, List.of(.8d), 2L, List.of(1d)));
+    }
+
+    @Test
+    void scanKeepsBothSidesOfOrWhenOneCannotBePushedDown() throws Exception {
+        CalciteSchema schema = vectorSchema();
+        String sql = """
+                SELECT id FROM candidates
+                WHERE array_contains(genres, 'featured') OR (CHAR_LENGTH(title) = 5 AND id < 150)
+                ORDER BY id
+                """;
+        var plan = new CompileManager().compileSql(CompileManager.parseSql(sql), schema, Consts.DEFAULT_SCHEMA_NAME, sql);
+        String physical = plan.getPhysicalPlan();
+        assertTrue(physical.contains("FilterableTableScan(table=[[default, candidates]]"), physical);
+        assertTrue(physical.contains("$condition="), physical);
+        assertTrue(physical.contains("CHAR_LENGTH"), physical);
+        assertEquals(List.of(101L, 102L, 202L), plan.bind(schema, new ExecuteContextImpl(schema)).toList()
+                .stream().map(row -> row[0]).toList());
+    }
+
+    @Test
+    void vectorLookupRejectsMixedOrWhenItCannotPushTheCompletePredicate() throws Exception {
+        CalciteSchema schema = vectorSchema();
+        String sql = """
+                SELECT c.id FROM queries q JOIN candidates c ON 1=1
+                WHERE array_contains(c.genres, q.category) OR CHAR_LENGTH(c.title) = 5
+                ORDER BY ip(q.embedding, c.embedding) DESC LIMIT 1
+                """;
+        var error = assertThrows(RelOptPlanner.CannotPlanException.class,
+                () -> new CompileManager().compileSql(CompileManager.parseSql(sql), schema, Consts.DEFAULT_SCHEMA_NAME, sql));
+        assertTrue(error.getMessage().contains("Missing conversion is LogicalJoin"), error::getMessage);
+    }
+
+    @Test
+    void rightSideScalarFilterChangesTheSelectedCandidates() throws Exception {
+        List<Object[]> rows = lookup("queries", "c.id >= 102", ">=($3, 102)", 1);
+        assertMatches(rows, Map.of(1L, List.of(102L), 2L, List.of(201L)));
+        assertScores(rows, Map.of(1L, List.of(.8d), 2L, List.of(1d)));
+    }
+
+    @Test
+    void unmatchedMiddleInputDoesNotDropLaterMatches() throws Exception {
+        List<Object[]> rows = lookup("mixed_queries", CATEGORY_FILTER, CATEGORY_REX_FILTER, 1);
+        assertMatches(rows, Map.of(1L, List.of(101L), 2L, List.of(201L)));
+        assertScores(rows, Map.of(1L, List.of(1d), 2L, List.of(1d)));
+    }
+
+    @Test
+    void emptyInputAndNoMatchingCandidatesProduceNoRows() throws Exception {
+        assertTrue(lookup("empty_queries", "", null, 2).isEmpty());
+        assertTrue(lookup("unmatched_queries", CATEGORY_FILTER, CATEGORY_REX_FILTER, 2).isEmpty());
+    }
+
+    @Test
+    void reorderedProjectionKeepsVectorsTitlesIdsAndScoresTogether() throws Exception {
+        List<Object[]> rows = vectorQuery("SELECT q.id, c.embedding, c.id, c.title, "
+                + "ip(q.embedding, c.embedding) AS score, q.embedding "
+                + "FROM queries q JOIN candidates c ON 1=1 "
+                + "ORDER BY ip(q.embedding, c.embedding) DESC LIMIT 2", null, 2);
+        List<Object[]> canonicalRows = new ArrayList<>();
+        for (Object[] row : rows) {
+            assertEquals(6, row.length);
+            long queryId = ((Number) row[0]).longValue();
+            Candidate candidate = CANDIDATES.get(((Number) row[2]).longValue());
+            assertNotNull(candidate, "Unexpected candidate ID: " + row[2]);
+            assertEquals(candidate.title(), row[3]);
+            assertVectorEquals(candidate.embedding(), row[1]);
+            assertVectorEquals(queryId == 1 ? X : Y, row[5]);
+            canonicalRows.add(new Object[]{row[0], row[2], row[3], row[4]});
+        }
+        assertMatches(canonicalRows, Map.of(1L, List.of(101L, 102L), 2L, List.of(201L, 202L)));
+        assertScores(canonicalRows, Map.of(1L, List.of(1d, .8d), 2L, List.of(1d, .8d)));
+    }
+
+    private static List<Object[]> lookup(String input, String filter, String pushedFilter, int topK) throws Exception {
+        return vectorQuery("SELECT q.id, c.id, c.title, ip(q.embedding, c.embedding) AS score FROM "
+                + input + " q JOIN candidates c ON 1=1 " + (filter.isEmpty() ? "" : "WHERE " + filter + " ")
+                + "ORDER BY ip(q.embedding, c.embedding) DESC LIMIT " + topK, pushedFilter, topK);
+    }
+
+    private static List<Object[]> vectorQuery(String sql, String pushedFilter, int topK) throws Exception {
+        CalciteSchema schema = vectorSchema();
+        var plan = new CompileManager().compileSql(CompileManager.parseSql(sql), schema, Consts.DEFAULT_SCHEMA_NAME, sql);
+        List<String> lookups = plan.getPhysicalPlan().lines().map(String::strip)
+                .filter(line -> line.startsWith("SqlrecEnumerableVectorLookupJoin(")).toList();
+        String expected = "SqlrecEnumerableVectorLookupJoin("
+                + (pushedFilter == null ? "" : "pushedFilter=[" + pushedFilter + "], ")
+                + "leftEmbeddingIndex=[2], rightEmbeddingField=[embedding], topKPerLeftRow=[" + topK + "])";
+        assertEquals(List.of(expected), lookups, plan::getPhysicalPlan);
+        ExecuteContextImpl context = new ExecuteContextImpl(schema);
+        context.setVariable("IGNORE_JOIN_QUERY_EXCEPTION", "false");
+        return plan.bind(schema, context).toList();
+    }
+
+    private static List<Object[]> execute(CalciteSchema schema, String sql) throws Exception {
+        var plan = new CompileManager().compileSql(CompileManager.parseSql(sql), schema, Consts.DEFAULT_SCHEMA_NAME, sql);
+        var rows = plan.bind(schema, new ExecuteContextImpl(schema));
+        return rows == null ? List.of() : rows.toList();
+    }
+
+    private static void assertMatches(List<Object[]> rows, Map<Long, List<Long>> expected) {
+        Map<Long, List<Long>> actual = new LinkedHashMap<>();
+        for (Object[] row : rows) {
+            assertEquals(4, row.length);
+            long candidateId = ((Number) row[1]).longValue();
+            assertTrue(CANDIDATES.containsKey(candidateId), "Unexpected candidate ID: " + candidateId);
+            assertEquals(CANDIDATES.get(candidateId).title(), row[2]);
+            actual.computeIfAbsent(((Number) row[0]).longValue(), ignored -> new ArrayList<>()).add(candidateId);
+        }
+        // Map equality ignores input traversal order but preserves rank and duplicate counts per query.
+        assertEquals(expected, actual);
+    }
+
+    private static void assertScores(List<Object[]> rows, Map<Long, List<Double>> expected) {
+        Map<Long, List<Double>> actual = new LinkedHashMap<>();
+        for (Object[] row : rows) {
+            double score = ((Number) row[3]).doubleValue();
+            assertTrue(Double.isFinite(score), "Score must be finite");
+            actual.computeIfAbsent(((Number) row[0]).longValue(), ignored -> new ArrayList<>()).add(score);
+        }
+        assertEquals(expected.keySet(), actual.keySet());
+        for (var entry : expected.entrySet()) {
+            List<Double> scores = actual.get(entry.getKey());
+            assertEquals(entry.getValue().size(), scores.size());
+            for (int i = 0; i < scores.size(); i++) {
+                assertEquals(entry.getValue().get(i), scores.get(i), 1e-5,
+                        "Score mismatch for query " + entry.getKey() + " at rank " + i);
+            }
+        }
+    }
+
+    private static void assertVectorEquals(List<Float> expected, Object value) {
+        List<?> actual = assertInstanceOf(List.class, value);
+        assertEquals(expected.size(), actual.size());
+        for (int i = 0; i < expected.size(); i++) {
+            assertEquals(expected.get(i).doubleValue(), ((Number) actual.get(i)).doubleValue(), 1e-6);
+        }
+    }
+
+    private record Candidate(String title, String genre, String tag, List<Float> embedding) {}
+
+    private static final class QueryTable extends SqlRecTable implements ScannableTable {
+        private final Object[][] rows;
+
+        private QueryTable(Object[]... rows) { this.rows = rows; }
+
+        @Override public Enumerable<Object[]> scan(DataContext root) { return Linq4j.asEnumerable(rows); }
+
+        @Override public RelDataType getRowType(RelDataTypeFactory types) {
+            return types.builder().add("id", SqlTypeName.BIGINT).add("category", SqlTypeName.VARCHAR)
+                    .add("embedding", types.createArrayType(types.createSqlType(SqlTypeName.FLOAT), -1)).build();
+        }
+    }
+
+    private static CalciteSchema movieSchema() throws Exception {
+        if (movieSchema == null) {
+            movieClient = connect();
+            createMovieCollection(movieClient, MOVIE_COLLECTION);
+            movieSchema = seedMovieSchema(MOVIE_COLLECTION);
+        }
+        return movieSchema;
+    }
+
+    @AfterAll
+    static void dropMovieCollection() {
+        dropCollection(movieClient, MOVIE_COLLECTION);
+    }
+
+    private static CalciteSchema seedMovieSchema(String collection) throws Exception {
+        CalciteSchema schema = CalciteSchema.createRootSchema(false);
+        schema.add(Consts.DEFAULT_SCHEMA_NAME, new AbstractSchema() {
+            @Override
+            protected Map<String, Table> getTableMap() {
+                Map<String, Table> tableMap = new HashMap<>();
+                tableMap.put("t1", movieTable(collection));
+                tableMap.put("t2", new MovieInputTable());
+                return tableMap;
+            }
+        });
+
+        registerVectorFunctions(schema);
+        new SqlTestCase(insertSql(TEST_ID_BASE, "SqlRec Coverage Movie Alpha", "Action", "Drama"), null).test(schema);
+        new SqlTestCase(insertSql(TEST_ID_BASE + 1, "SqlRec Coverage Movie Beta", "Comedy"), null).test(schema);
+        new SqlTestCase(insertSql(TEST_ID_BASE + 2, "SqlRec Coverage Film Gamma", "Thriller", "Action"), null).test(schema);
+        new SqlTestCase(insertSql(TEST_ID_BASE + 3, "SqlRec Coverage Movie Deleted", "Sci-Fi"), null).test(schema);
+        new SqlTestCase(insertSql(TEST_ID_BASE + 4, "SqlRec Coverage \"Quoted\"", "Drama"), null).test(schema);
+
+        awaitRowsVisible(
+                schema,
+                "select id, title from t1 where id between " + TEST_ID_BASE + " and "
+                        + (TEST_ID_BASE + 4) + " order by id",
+                rows(
+                        row(TEST_ID_BASE, "SqlRec Coverage Movie Alpha"),
+                        row(TEST_ID_BASE + 1, "SqlRec Coverage Movie Beta"),
+                        row(TEST_ID_BASE + 2, "SqlRec Coverage Film Gamma"),
+                        row(TEST_ID_BASE + 3, "SqlRec Coverage Movie Deleted"),
+                        row(TEST_ID_BASE + 4, "SqlRec Coverage \"Quoted\"")));
+        return schema;
+    }
+
+    private static void createMovieCollection(MilvusClientV2 client, String collection) {
+        CreateCollectionReq.CollectionSchema collectionSchema = CreateCollectionReq.CollectionSchema.builder()
+                .enableDynamicField(false)
+                .fieldSchemaList(Arrays.asList(
+                        CreateCollectionReq.FieldSchema.builder()
+                                .name("id").dataType(DataType.Int64)
+                                .isPrimaryKey(true).autoID(false).build(),
+                        CreateCollectionReq.FieldSchema.builder()
+                                .name("title").dataType(DataType.VarChar).maxLength(512).build(),
+                        CreateCollectionReq.FieldSchema.builder()
+                                .name("genres").dataType(DataType.Array).elementType(DataType.VarChar)
+                                .maxCapacity(64).maxLength(256).build(),
+                        CreateCollectionReq.FieldSchema.builder()
+                                .name("embedding").dataType(DataType.FloatVector).dimension(64).build()))
+                .build();
+        IndexParam embeddingIndex = IndexParam.builder()
+                .fieldName("embedding")
+                .indexName("embedding")
+                .indexType(IndexParam.IndexType.AUTOINDEX)
+                .metricType(IndexParam.MetricType.COSINE)
+                .build();
+        client.createCollection(CreateCollectionReq.builder()
+                .databaseName("default")
+                .collectionName(collection)
+                .collectionSchema(collectionSchema)
+                .indexParams(Collections.singletonList(embeddingIndex))
+                .build());
+    }
+
+    private static void dropCollection(MilvusClientV2 client, String collection) {
+        if (client == null) {
+            return;
+        }
+        try {
+            if (client.hasCollection(HasCollectionReq.builder().collectionName(collection).build())) {
+                client.dropCollection(DropCollectionReq.builder()
+                        .databaseName("default").collectionName(collection).build());
+            }
+        } finally {
+            client.close();
+        }
+    }
+
+    private static MilvusClientV2 connect() {
+        return new MilvusClientV2(ConnectConfig.builder().uri(MILVUS_URL)
+                .token("root:Milvus").dbName("default").build());
+    }
+
+    private static void registerVectorFunctions(CalciteSchema schema) throws Exception {
+        UdfManager.addFunction(schema.getSubSchema(Consts.DEFAULT_SCHEMA_NAME, false), "ip",
+                "com.sqlrec.udf.scalar.IpFunction");
+        UdfManager.addFunction(schema.getSubSchema(Consts.DEFAULT_SCHEMA_NAME, false), "array_contains",
+                "com.sqlrec.udf.scalar.ArrayContainsFunction");
+        UdfManager.addFunction(schema.getSubSchema(Consts.DEFAULT_SCHEMA_NAME, false), "array_contains_all",
+                "com.sqlrec.udf.scalar.ArrayContainsAllFunction");
+        UdfManager.addFunction(schema.getSubSchema(Consts.DEFAULT_SCHEMA_NAME, false), "array_contains_any",
+                "com.sqlrec.udf.scalar.ArrayContainsAnyFunction");
+    }
+
+    private static Object[] row(Object... values) {
+        return values;
+    }
+
+    private static List<Object[]> rows(Object[]... values) {
+        return Arrays.asList(values);
+    }
+
+    private static String insertSql(long id, String title, String... genres) {
+        StringJoiner genreValues = new StringJoiner(", ");
+        for (String genre : genres) {
+            genreValues.add(sqlString(genre));
+        }
+        return "insert into t1 (id, embedding, title, genres) values ("
+                + id + ", " + embeddingSql() + ", " + sqlString(title)
+                + ", ARRAY[" + genreValues + "])";
+    }
+
+    private static String embeddingSql() {
+        StringJoiner values = new StringJoiner(", ", "ARRAY[", "]");
+        for (int i = 1; i <= 64; i++) {
+            values.add(i + ".0");
+        }
+        return values.toString();
+    }
+
+    private static String sqlString(String value) {
+        return "'" + value.replace("'", "''") + "'";
+    }
+
+    private static void awaitRowsVisible(
+            CalciteSchema schema, String sql, List<Object[]> expectedRows) throws Exception {
+        long deadline = System.nanoTime() + VISIBILITY_TIMEOUT_MILLIS * 1_000_000L;
+        AssertionError lastFailure = null;
+        do {
+            try {
+                new SqlTestCase(sql, expectedRows)
+                        .setDebugOutput(false)
+                        .test(schema);
+                return;
+            } catch (AssertionError failure) {
+                lastFailure = failure;
+            }
+            Thread.sleep(VISIBILITY_POLL_INTERVAL_MILLIS);
+        } while (System.nanoTime() < deadline);
+
+        throw new AssertionError(
+                "Milvus test rows were not visible within " + VISIBILITY_TIMEOUT_MILLIS + " ms",
+                lastFailure);
+    }
+
+    private static final class MovieInputTable extends SqlRecTable implements ScannableTable {
+        @Override
+        public @Nullable Enumerable<Object[]> scan(DataContext root) {
+            List<Float> embedding1 = new ArrayList<>();
+            List<Float> embedding2 = new ArrayList<>();
+            List<Float> embedding3 = new ArrayList<>();
+            for (int i = 1; i <= 64; i++) {
+                embedding1.add((float) i);
+                embedding2.add((float) i);
+                embedding3.add((float) i);
+            }
+            return Linq4j.asEnumerable(new Object[][]{
+                    {TEST_ID_BASE, "Action", Arrays.asList("Action", "Drama"), embedding1},
+                    {TEST_ID_BASE + 1, "Comedy", Arrays.asList("Comedy"), embedding2},
+                    {TEST_ID_BASE + 2, "Sci-Fi", Arrays.asList("Sci-Fi", "Thriller"), embedding3}
+            });
+        }
+
+        @Override
+        public RelDataType getRowType(RelDataTypeFactory typeFactory) {
+            return typeFactory.builder()
+                    .add("ID", SqlTypeName.BIGINT)
+                    .add("title", SqlTypeName.VARCHAR)
+                    .add("genres", typeFactory.createArrayType(typeFactory.createSqlType(SqlTypeName.VARCHAR), -1))
+                    .add("embedding", typeFactory.createArrayType(typeFactory.createSqlType(SqlTypeName.FLOAT), -1))
+                    .build();
+        }
+    }
+
+    private static Table movieTable(String collection) {
+        List<FieldSchema> fieldSchemas = new ArrayList<>();
+        fieldSchemas.add(new FieldSchema("id", "BIGINT"));
+        fieldSchemas.add(new FieldSchema("title", "VARCHAR"));
+        fieldSchemas.add(new FieldSchema("genres", "ARRAY<VARCHAR>"));
+        fieldSchemas.add(new FieldSchema("embedding", "ARRAY<FLOAT>"));
+
+        MilvusConfig milvusConfig = new MilvusConfig();
+        milvusConfig.url = MILVUS_URL;
+        milvusConfig.token = "root:Milvus";
+        milvusConfig.database = "default";
+        milvusConfig.collection = collection;
+        milvusConfig.fieldSchemas = fieldSchemas;
+        milvusConfig.primaryKey = "id";
+        milvusConfig.primaryKeyIndex = 0;
+
+        return new MilvusCalciteTable(milvusConfig);
+    }
+}

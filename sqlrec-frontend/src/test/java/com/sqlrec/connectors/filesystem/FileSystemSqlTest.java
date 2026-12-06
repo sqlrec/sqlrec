@@ -1,11 +1,12 @@
-package com.sqlrec.connectors;
+package com.sqlrec.connectors.filesystem;
 
 import com.sqlrec.common.config.Consts;
 import com.sqlrec.common.schema.FieldSchema;
 import com.sqlrec.common.schema.SqlRecTable;
+import com.sqlrec.compiler.NormalSqlCompiler;
 import com.sqlrec.connectors.filesystem.calcite.FileSystemCalciteTable;
 import com.sqlrec.connectors.filesystem.config.FileSystemConfig;
-import com.sqlrec.schema.CalciteSchemaFactory;
+import com.sqlrec.runtime.ExecuteContextImpl;
 import com.sqlrec.utils.SqlTestCase;
 import org.apache.calcite.DataContext;
 import org.apache.calcite.jdbc.CalciteSchema;
@@ -27,8 +28,10 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.*;
 
-public class TestFileSystemTable {
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
+import static org.junit.jupiter.api.Assertions.assertEquals;
 
+class FileSystemSqlTest {
     @TempDir
     static Path tempDir;
 
@@ -36,7 +39,7 @@ public class TestFileSystemTable {
     private static Path jsonFile;
 
     @BeforeAll
-    public static void initFiles() throws IOException {
+    static void initFiles() throws IOException {
         csvFile = tempDir.resolve("users.csv");
         Files.writeString(csvFile, "id,name,age\n1,Alice,30\n2,Bob,25\n3,Charlie,35");
 
@@ -45,20 +48,19 @@ public class TestFileSystemTable {
     }
 
     @Test
-    public void testCsvTable() throws Exception {
-        Map<String, Table> tableMap = new HashMap<>();
-        tableMap.put("t1", getCsvUsersTable());
-        tableMap.put("t2", new MyTable());
+    void groupsRowsFromAFilteredSubquery() throws Exception {
+        CalciteSchema schema = csvSchema();
+        new SqlTestCase("insert into t1 values (4, 'Dave', 30)", List.<Object[]>of(new Object[]{1L})).test(schema);
+        new SqlTestCase("""
+                select age, count(*) as hits
+                from (select age from t1 where age >= 30 and name <> 'Charlie') recent
+                group by age having count(*) > 1
+                """, List.<Object[]>of(new Object[]{30, 2L})).test(schema);
+    }
 
-        CalciteSchema schema = CalciteSchema.createRootSchema(false);
-        schema.add(Consts.DEFAULT_SCHEMA_NAME, new AbstractSchema() {
-            @Override
-            protected Map<String, Table> getTableMap() {
-                return tableMap;
-            }
-        });
-        CalciteSchemaFactory.setGlobalSchema(schema);
-
+    @Test
+    void scansCsvAndFiltersByKeyAndNonKeyColumns() throws Exception {
+        CalciteSchema schema = csvSchema();
         // scan from CSV
         new SqlTestCase("select * from t1",
                 Arrays.asList(new Object[]{1, "Alice", 30}, new Object[]{2, "Bob", 25}, new Object[]{3, "Charlie", 35})).test(schema);
@@ -70,7 +72,11 @@ public class TestFileSystemTable {
         // select with multiple filters
         new SqlTestCase("select * from t1 where id = 2 and name = 'Bob'",
                 Collections.singletonList(new Object[]{2, "Bob", 25})).test(schema);
+    }
 
+    @Test
+    void changesCsvRowsInMemoryAndPreservesTheSourceFile() throws Exception {
+        CalciteSchema schema = csvSchema();
         // The primary key is a lookup key, so another row with the same key is retained.
         new SqlTestCase("insert into t1 (id, name, age) values (1, 'Alice2', 31)",
                 Collections.singletonList(new Object[]{1L})).test(schema);
@@ -87,6 +93,29 @@ public class TestFileSystemTable {
         new SqlTestCase("select * from t1 where id = 3",
                 Collections.emptyList()).test(schema);
 
+        // DELETE must remove only the selected row when another row shares its lookup key.
+        new SqlTestCase("delete from t1 where id = 1 and name = 'Alice2'",
+                Collections.singletonList(new Object[]{1L})).test(schema);
+        new SqlTestCase("select * from t1 where id = 1",
+                Collections.singletonList(new Object[]{1, "Alice", 30})).test(schema);
+
+        // The updated value of one row can equal the old value of another row.
+        new SqlTestCase("insert into t1 (id, name, age) values (1, 'Alice', 31)", null).test(schema);
+        new SqlTestCase("update t1 set age = age + 1 where id = 1 and name = 'Alice'",
+                Collections.singletonList(new Object[]{2L})).test(schema);
+        new SqlTestCase("select * from t1 where id = 1 order by age",
+                Arrays.asList(new Object[]{1, "Alice", 31}, new Object[]{1, "Alice", 32})).test(schema);
+        assertEquals("id,name,age\n1,Alice,30\n2,Bob,25\n3,Charlie,35", Files.readString(csvFile));
+    }
+
+    @Test
+    void joinsOnLookupKeyAndPreservesDuplicatesAndMissingMatches() throws Exception {
+        CalciteSchema schema = csvSchema();
+
+        new SqlTestCase("insert into t1 values (1, 'Alice2', 31)",
+                List.<Object[]>of(new Object[]{1L})).test(schema);
+        new SqlTestCase("delete from t1 where id = 3",
+                List.<Object[]>of(new Object[]{1L})).test(schema);
         // join with local table
         new SqlTestCase("select * from t2 join t1 on t2.id = t1.id order by t2.id, t1.name desc",
                 Arrays.asList(
@@ -111,23 +140,10 @@ public class TestFileSystemTable {
         // select with projection
         new SqlTestCase("select t1.id, t1.name from t2 join t1 on t2.id = t1.id order by t1.id, t1.name desc",
                 Arrays.asList(new Object[]{1, "Alice2"}, new Object[]{1, "Alice"}, new Object[]{2, "Bob"})).test(schema);
-
-        // DELETE must remove only the selected row when another row shares its lookup key.
-        new SqlTestCase("delete from t1 where id = 1 and name = 'Alice2'",
-                Collections.singletonList(new Object[]{1L})).test(schema);
-        new SqlTestCase("select * from t1 where id = 1",
-                Collections.singletonList(new Object[]{1, "Alice", 30})).test(schema);
-
-        // The updated value of one row can equal the old value of another row.
-        new SqlTestCase("insert into t1 (id, name, age) values (1, 'Alice', 31)", null).test(schema);
-        new SqlTestCase("update t1 set age = age + 1 where id = 1 and name = 'Alice'",
-                Collections.singletonList(new Object[]{2L})).test(schema);
-        new SqlTestCase("select * from t1 where id = 1 order by age",
-                Arrays.asList(new Object[]{1, "Alice", 31}, new Object[]{1, "Alice", 32})).test(schema);
     }
 
     @Test
-    public void testCsvNonPrimaryKeyJoins() throws Exception {
+    void joinsOnNonKeyColumnsAndPreservesNullInputs() throws Exception {
         CalciteSchema schema = CalciteSchema.createRootSchema(false);
         schema.add(Consts.DEFAULT_SCHEMA_NAME, new AbstractSchema()).add("users", getCsvUsersTable());
         new SqlTestCase("insert into users values (4, 'Dave', 30), (5, 'Eve', null)",
@@ -143,7 +159,7 @@ public class TestFileSystemTable {
     }
 
     @Test
-    public void testJsonTable() throws Exception {
+    void scansFiltersAndModifiesJsonRows() throws Exception {
         Map<String, Table> tableMap = new HashMap<>();
         tableMap.put("t1", getJsonProductsTable());
 
@@ -154,7 +170,6 @@ public class TestFileSystemTable {
                 return tableMap;
             }
         });
-        CalciteSchemaFactory.setGlobalSchema(schema);
 
         // scan from JSON
         new SqlTestCase("select * from t1",
@@ -186,7 +201,7 @@ public class TestFileSystemTable {
     }
 
     @Test
-    public void testEmptyPathTable() throws Exception {
+    void treatsEmptyPathAsAnEmptyWritableTable() throws Exception {
         Map<String, Table> tableMap = new HashMap<>();
         tableMap.put("t1", getEmptyPathTable());
 
@@ -197,7 +212,6 @@ public class TestFileSystemTable {
                 return tableMap;
             }
         });
-        CalciteSchemaFactory.setGlobalSchema(schema);
 
         // scan empty table
         new SqlTestCase("select * from t1",
@@ -218,7 +232,7 @@ public class TestFileSystemTable {
     }
 
     @Test
-    public void testUpdateOnlyMatchingRowUnderSharedLookupKey() throws Exception {
+    void updatesOnlyMatchingRowsUnderSharedLookupKey() throws Exception {
         Map<String, Table> tableMap = new HashMap<>();
         tableMap.put("t1", getCsvUsersTable());
         CalciteSchema schema = CalciteSchema.createRootSchema(false);
@@ -228,7 +242,6 @@ public class TestFileSystemTable {
                 return tableMap;
             }
         });
-        CalciteSchemaFactory.setGlobalSchema(schema);
 
         new SqlTestCase("insert into t1 (id, name, age) values (1, 'Alice2', 31)", null).test(schema);
         new SqlTestCase("update t1 set name = 'Updated' where id = 1 and name = 'Alice'",
@@ -308,7 +321,7 @@ public class TestFileSystemTable {
         return new FileSystemCalciteTable(config);
     }
 
-    public static class MyTable extends SqlRecTable implements ScannableTable {
+    private static final class InputTable extends SqlRecTable implements ScannableTable {
         @Override
         public @Nullable Enumerable<Object[]> scan(DataContext root) {
             return Linq4j.asEnumerable(new Object[][]{
@@ -325,5 +338,58 @@ public class TestFileSystemTable {
                     .add("NAME", SqlTypeName.VARCHAR, 20)
                     .build();
         }
+    }
+
+    @Test
+    void readsTypedJsonArraysThroughSqlScanAndPrimaryKeyLookup(@TempDir Path directory) throws Exception {
+        Path file = directory.resolve("arrays.json");
+        Files.writeString(file, """
+                [
+                  {"id":1.0,"xs":[1.0,"2",null],"scores":[0.25,null],"matrix":[[0.5,null],null,[]],
+                   "flags":[true,null],"tags":["red",7,{"x":1}]},
+                  {"id":2e0,"xs":[3e0],"scores":[0.875],"matrix":[[0.75]],"flags":[false],"tags":[]},
+                  {"id":3,"xs":[],"scores":[],"matrix":[],"flags":null,"tags":null},
+                  {"id":4,"xs":null}
+                ]
+                """);
+        FileSystemConfig config = new FileSystemConfig();
+        config.path = file.toString();
+        config.format = "json";
+        config.primaryKey = "id";
+        config.primaryKeyIndex = 0;
+        config.fieldSchemas = List.of(new FieldSchema("id", "BIGINT NOT NULL"),
+                new FieldSchema("xs", "ARRAY<INTEGER>"), new FieldSchema("scores", "ARRAY<FLOAT>"),
+                new FieldSchema("matrix", "ARRAY<ARRAY<DOUBLE>>"), new FieldSchema("flags", "ARRAY<BOOLEAN>"),
+                new FieldSchema("tags", "ARRAY<VARCHAR>"));
+        CalciteSchema schema = CalciteSchema.createRootSchema(false);
+        schema.add(Consts.DEFAULT_SCHEMA_NAME, new AbstractSchema()).add("items", new FileSystemCalciteTable(config));
+
+        List<Object[]> sorted = query(schema,
+                "select id, xs[1], cardinality(xs), scores[1], matrix[1][1], flags[1], tags[1] "
+                        + "from items order by scores[1] desc nulls last, id");
+        assertEquals(4, sorted.size());
+        assertArrayEquals(new Object[]{2L, 3, 1, 0.875d, 0.75d, false, null}, sorted.get(0));
+        assertArrayEquals(new Object[]{1L, 1, 3, 0.25d, 0.5d, true, "red"}, sorted.get(1));
+        assertArrayEquals(new Object[]{3L, null, 0, null, null, null, null}, sorted.get(2));
+        assertArrayEquals(new Object[]{4L, null, null, null, null, null, null}, sorted.get(3));
+
+        List<Object[]> lookup = query(schema,
+                "select xs[2], xs[3], scores[2], matrix[1][2], matrix[2], cardinality(matrix[3]), tags[3] "
+                        + "from items where id = 1");
+        assertEquals(1, lookup.size());
+        assertArrayEquals(new Object[]{2, null, null, null, null, 0, "{\"x\":1}"}, lookup.get(0));
+    }
+
+    private static List<Object[]> query(CalciteSchema schema, String sql) throws Exception {
+        var bindable = NormalSqlCompiler.getNormalSqlBindable(sql, schema, Consts.DEFAULT_SCHEMA_NAME);
+        return bindable.bind(schema, new ExecuteContextImpl(schema)).toList();
+    }
+
+    private static CalciteSchema csvSchema() {
+        CalciteSchema schema = CalciteSchema.createRootSchema(false);
+        var database = schema.add(Consts.DEFAULT_SCHEMA_NAME, new AbstractSchema());
+        database.add("t1", getCsvUsersTable());
+        database.add("t2", new InputTable());
+        return schema;
     }
 }
