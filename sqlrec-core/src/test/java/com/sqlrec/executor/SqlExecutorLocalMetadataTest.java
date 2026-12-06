@@ -233,6 +233,7 @@ class SqlExecutorLocalMetadataTest {
     @Test
     void routesPersistentDdlToMetadataWithTheSessionDatabase() throws Exception {
         MetadataAccess metadata = mock(MetadataAccess.class);
+        when(metadata.getDatabases()).thenReturn(List.of("default", "review"));
         try (var factory = mockStatic(MetadataAccessFactory.class);
              var caches = mockStatic(CacheManager.class)) {
             factory.when(MetadataAccessFactory::getInstance).thenReturn(metadata);
@@ -336,14 +337,23 @@ class SqlExecutorLocalMetadataTest {
     }
 
     @Test
-    void useDoesNotRequireDatabaseInSessionSchema() throws Exception {
-        SqlExecutor executor = new SqlExecutor();
-        assertNotNull(executor.executeSqlAsync("USE REVIEW"));
-        assertEquals("REVIEW", executor.getDefaultSchema());
-        assertNotNull(executor.executeSqlAsync("USE hive.review"));
-        assertEquals("review", executor.getDefaultSchema());
-        assertThrows(IllegalArgumentException.class, () -> executor.executeSqlAsync("USE other.review"));
-        assertEquals("review", executor.getDefaultSchema());
+    void useValidatesDatabaseAgainstMetadataWithoutRequiringItInSessionSchema() throws Exception {
+        MetadataAccess metadata = mock(MetadataAccess.class);
+        when(metadata.getDatabases()).thenReturn(List.of("default", "review"));
+        try (var factory = mockStatic(MetadataAccessFactory.class)) {
+            factory.when(MetadataAccessFactory::getInstance).thenReturn(metadata);
+            SqlExecutor executor = new SqlExecutor();
+            assertNotNull(executor.executeSqlAsync("USE REVIEW"));
+            assertEquals("REVIEW", executor.getDefaultSchema());
+            assertNotNull(executor.executeSqlAsync("USE hive.review"));
+            assertEquals("review", executor.getDefaultSchema());
+            var failure = assertThrows(IllegalArgumentException.class,
+                    () -> executor.executeSqlAsync("USE missing_db"));
+            assertEquals("database not exists: missing_db", failure.getMessage());
+            assertEquals("review", executor.getDefaultSchema());
+            assertThrows(IllegalArgumentException.class, () -> executor.executeSqlAsync("USE other.review"));
+            assertEquals("review", executor.getDefaultSchema());
+        }
     }
 
     @Test
@@ -380,10 +390,15 @@ class SqlExecutorLocalMetadataTest {
         assertEquals("default", executor.getExecuteContext().getVariable("table.sql-dialect"));
         executor.executeSqlAsync("SET key='it''s a;b=c' -- comment");
         assertEquals("it's a;b=c", executor.getSessionSettings().get("key"));
-        executor.executeSqlAsync("USE review");
-        assertEquals("review", executor.getDefaultSchema());
-        executor.executeSqlAsync("/* before */ USE DEFAULT;");
-        assertEquals("default", executor.getDefaultSchema());
+        MetadataAccess metadata = mock(MetadataAccess.class);
+        when(metadata.getDatabases()).thenReturn(List.of("default", "review"));
+        try (var factory = mockStatic(MetadataAccessFactory.class)) {
+            factory.when(MetadataAccessFactory::getInstance).thenReturn(metadata);
+            executor.executeSqlAsync("USE review");
+            assertEquals("review", executor.getDefaultSchema());
+            executor.executeSqlAsync("/* before */ USE DEFAULT;");
+            assertEquals("default", executor.getDefaultSchema());
+        }
     }
 
     @Test

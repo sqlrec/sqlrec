@@ -196,13 +196,17 @@ public class SqlExecutor {
         }
     }
 
-    private SqlProcessResult useDatabase(SqlUseDatabase command) {
+    private SqlProcessResult useDatabase(SqlUseDatabase command) throws Exception {
         java.util.List<String> names = command.getDatabaseName().names;
         if (names.size() > 2 || names.size() == 2 &&
                 !Consts.HIVE_CATALOG_NAME.equals(names.get(0))) {
             throw new IllegalArgumentException("database catalog is not configured: " + command.getDatabaseName());
         }
-        defaultSchema = names.get(names.size() - 1);
+        String database = names.get(names.size() - 1);
+        if (MetadataAccessFactory.getInstance().getDatabases().stream().noneMatch(database::equalsIgnoreCase)) {
+            throw new IllegalArgumentException("database not exists: " + database);
+        }
+        defaultSchema = database;
         return message("database changed to " + defaultSchema);
     }
 

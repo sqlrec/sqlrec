@@ -94,6 +94,7 @@ class SqlExecutorFileDdlTest {
             first.executeSql("CREATE DATABASE runtime_db");
             first.executeSql("USE runtime_db");
             first.executeSql("CREATE TABLE items (id INT) WITH ('connector'='test')");
+            assertThrows(IllegalArgumentException.class, () -> first.executeSql("USE missing_db"));
             assertEquals(7, first.executeSql("SELECT id FROM items").scan(null).single()[0]);
             assertThrows(Exception.class, () -> second.executeSql("SELECT id FROM runtime_db.items"));
             second.executeSql("FLUSH");
