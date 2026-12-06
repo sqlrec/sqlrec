@@ -63,6 +63,18 @@ class SqlExecutorFileDdlTest {
     }
 
     @Test
+    void executesTopLevelIntersectExceptAndValuesLocally() throws Exception {
+        var executor = new SqlExecutor();
+        executor.executeSql("CACHE TABLE candidates AS SELECT 1 AS id UNION ALL SELECT 2 AS id");
+
+        assertEquals(List.of(2), names(executor.executeSqlAsync(
+                "SELECT id FROM candidates INTERSECT SELECT 2 AS id")));
+        assertEquals(List.of(1), names(executor.executeSqlAsync(
+                "SELECT id FROM candidates EXCEPT SELECT 2 AS id")));
+        assertEquals(List.of(1, 1), names(executor.executeSqlAsync("VALUES (1), (1)")));
+    }
+
+    @Test
     @SilenceLoggers(SqlTypeChecker.class)
     void fileDatabaseDdlUpdatesOnlyTheExecutingSession() throws Exception {
         databaseDdlUpdatesOnlyTheExecutingSession();

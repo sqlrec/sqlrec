@@ -96,7 +96,11 @@ public class SqlTypeChecker {
                 || flinkSqlNode instanceof SqlUpdate
                 || flinkSqlNode instanceof SqlDelete
                 || flinkSqlNode instanceof SqlOrderBy
-                || isUnionSql(flinkSqlNode);
+                || isUnionSql(flinkSqlNode)
+                || (flinkSqlNode instanceof SqlBasicCall call && switch (call.getKind()) {
+                    case INTERSECT, EXCEPT, VALUES -> true;
+                    default -> false;
+                });
     }
 
     public static boolean isUnionSql(SqlNode flinkSqlNode) {
