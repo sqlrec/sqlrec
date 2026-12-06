@@ -2,6 +2,7 @@ package com.sqlrec.udf.inference;
 
 import com.google.gson.Gson;
 import com.google.gson.JsonArray;
+import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.sqlrec.common.schema.FieldSchema;
 import com.sqlrec.common.utils.DataTypeUtils;
@@ -34,6 +35,7 @@ public final class PredictionRequestEncoder {
                 request.add(field.getName(), values);
             }
         }
+        boolean hasItemColumn = false;
         for (FieldSchema field : itemFields) {
             int index = DataTypeUtils.findFieldIndex(itemDataFields, field.getName());
             if (index >= 0) {
@@ -42,6 +44,15 @@ public final class PredictionRequestEncoder {
                     values.add(gson.toJsonTree(row[index]));
                 }
                 request.add(field.getName(), values);
+                hasItemColumn = true;
+            }
+        }
+        if (!hasItemColumn && itemRows.size() > 1 && request.size() > 0) {
+            // The service infers the batch size from the longest column.
+            JsonArray column = request.entrySet().iterator().next().getValue().getAsJsonArray();
+            JsonElement value = column.get(0);
+            for (int i = 1; i < itemRows.size(); i++) {
+                column.add(value);
             }
         }
         return gson.toJson(request);

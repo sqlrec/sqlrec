@@ -46,6 +46,20 @@ class PredictionRequestEncoderTest {
     }
 
     @Test
+    void userOnlyRequestsExpandOneColumnToTheItemCount() {
+        List<FieldSchema> modelFields = List.of(
+                new FieldSchema("user_tags", "ARRAY<STRING>"), new FieldSchema("region", "STRING"));
+
+        assertEquals("{\"user_tags\":[[\"tag1\",\"tag2\"],[\"tag1\",\"tag2\"],[\"tag1\",\"tag2\"]],"
+                        + "\"region\":[null]}",
+                PredictionRequestEncoder.encodeUserItems(
+                        Collections.singletonList(new Object[]{List.of("tag1", "tag2"), null}),
+                        List.of(new Object[]{1}, new Object[]{2}, new Object[]{3}),
+                        modelFields, List.of(field("user_tags", 0), field("region", 1)),
+                        List.of(field("item_id", 0))));
+    }
+
+    @Test
     void userItemRequestsHandleEmptyUserAndItemBatches() {
         List<FieldSchema> modelFields = Arrays.asList(
                 new FieldSchema("user", "STRING"), new FieldSchema("item", "STRING"));

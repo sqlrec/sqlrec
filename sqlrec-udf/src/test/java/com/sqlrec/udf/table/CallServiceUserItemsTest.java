@@ -58,6 +58,31 @@ class CallServiceUserItemsTest {
     }
 
     @Test
+    void sendsEveryItemWhenTheModelUsesOnlyUserFeatures() {
+        OkHttpClient client = new OkHttpClient.Builder().addInterceptor(chain -> {
+            Buffer body = new Buffer();
+            chain.request().body().writeTo(body);
+            assertEquals("{\"region\":[\"west\",\"west\",\"west\"]}", body.readUtf8());
+            return new Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1)
+                    .code(200).message("OK")
+                    .body(ResponseBody.create("{\"score\":[0.8,0.8,0.8]}", MediaType.parse("application/json")))
+                    .build();
+        }).build();
+        CacheTable user = table("user", List.of("region"),
+                Collections.singletonList(new Object[]{"west"}));
+        CacheTable items = table("items", List.of("item_id"),
+                List.of(new Object[]{101}, new Object[]{102}, new Object[]{103}));
+
+        ReadonlyContext context = context(List.of(new FieldSchema("region", "STRING")));
+        List<Object[]> rows = new CallServiceFunction(client).evaluate(context, "rank", user, items).scan(null).toList();
+
+        assertEquals(3, rows.size());
+        assertArrayEquals(new Object[]{101, 0.8}, rows.get(0));
+        assertArrayEquals(new Object[]{102, 0.8}, rows.get(1));
+        assertArrayEquals(new Object[]{103, 0.8}, rows.get(2));
+    }
+
+    @Test
     void skipsHttpForEmptyItemsAndRejectsInvalidUserRowCounts() {
         OkHttpClient client = new OkHttpClient.Builder().addInterceptor(chain -> {
             throw new AssertionError("empty items or invalid users must not send a request");
@@ -79,10 +104,14 @@ class CallServiceUserItemsTest {
     }
 
     private static ReadonlyContext context() {
-        ModelConf model = new ModelConf();
-        model.setInputFields(List.of(new FieldSchema("item_id", "INT"),
+        return context(List.of(new FieldSchema("item_id", "INT"),
                 new FieldSchema("SHARED", "STRING"), new FieldSchema("user", "STRING"),
                 new FieldSchema("price", "DOUBLE"), new FieldSchema("missing", "STRING")));
+    }
+
+    private static ReadonlyContext context(List<FieldSchema> inputFields) {
+        ModelConf model = new ModelConf();
+        model.setInputFields(inputFields);
         ServiceConf service = new ServiceConf();
         service.setModelConfig(model);
         service.setUrl("http://prediction");
