@@ -5,7 +5,7 @@ import org.apache.commons.lang3.StringUtils;
 public class SqlRecConfigs {
     public static final ConfigOption<String> SQLREC_VERSION = new ConfigOption<>(
             "SQLREC_VERSION",
-            "0.1.22",
+            "0.1.23",
             "sqlrec version",
             null,
             String.class
