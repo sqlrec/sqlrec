@@ -36,6 +36,8 @@ CREATE [OR REPLACE] SQL FUNCTION function_name
 
 This statement starts a function definition block, followed by SQL statements for the function body until function compilation is complete.
 
+SQL function bodies do not support `USE` to switch databases. Unqualified table names in a function resolve to input or cached tables first, then to the `default` database. A session's `USE` only changes the current database for that session. To access a table in another database from a function, use `database.table`.
+
 **Parameters:**
 
 | Parameter | Description |

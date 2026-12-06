@@ -25,6 +25,7 @@ import org.apache.calcite.sql.SqlNode;
 import org.apache.calcite.sql.SqlTypeNameSpec;
 import org.apache.calcite.sql.validate.SqlValidator;
 import org.apache.commons.lang3.StringUtils;
+import org.apache.flink.sql.parser.ddl.SqlUseDatabase;
 
 import java.util.ArrayList;
 import java.util.HashSet;
@@ -149,6 +150,7 @@ public class FunctionCompiler {
     }
 
     private void compileFunctionBody(SqlNode flinkSqlNode, String sql) throws Exception {
+        rejectUseDatabase(flinkSqlNode);
         if (flinkSqlNode instanceof SqlReturn sqlReturn) {
             compileTopLevelReturn(sqlReturn, sql);
         } else {
@@ -160,6 +162,17 @@ public class FunctionCompiler {
             if (isExhaustiveReturnIf(flinkSqlNode)) {
                 stage = FunctionCompileStage.EXPECT_EMPTY_RETURN;
             }
+        }
+    }
+
+    private static void rejectUseDatabase(SqlNode node) {
+        if (node instanceof SqlUseDatabase) {
+            throw new UnsupportedOperationException(
+                    "USE is not supported inside SQL functions. Qualify tables in other databases as database.table.");
+        }
+        if (node instanceof SqlIfCache conditional) {
+            rejectUseDatabase(conditional.getThenClause());
+            rejectUseDatabase(conditional.getElseClause());
         }
     }
 

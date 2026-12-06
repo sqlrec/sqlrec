@@ -36,6 +36,8 @@ CREATE [OR REPLACE] SQL FUNCTION function_name
 
 此语句开始一个函数定义块，后续需要输入函数体的 SQL 语句，直到函数编译完成。
 
+SQL 函数体不支持用 `USE` 切换数据库。函数内未限定数据库的表名优先匹配输入表和缓存表，其余从 `default` 库解析。会话执行 `USE` 只改变会话的当前库。函数访问其他库的表时，请写成 `database.table`。
+
 **参数：**
 
 | 参数 | 描述 |
