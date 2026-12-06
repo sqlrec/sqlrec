@@ -239,11 +239,7 @@ public class K8sManager {
         }
     }
 
-    /**
-     * Delete resources before retrying a checkpoint.
-     * Unlike best-effort cleanup, a retry must not apply new YAML while the old Job
-     * or ConfigMap is still terminating.
-     */
+    /** Delete resources and wait until their names can be used again. */
     public static void deleteYamlAndWait(String yamlContent) {
         if (yamlContent == null || yamlContent.isEmpty()) {
             return;
@@ -259,11 +255,18 @@ public class K8sManager {
             for (HasMetadata resource : resources) {
                 String name = requireResourceName(resource);
                 Resource<HasMetadata> handle = client.resource(resource);
-                if ("Job".equals(resource.getKind())) {
-                    // Keep the Job until its Pods are gone, so retries cannot share a writer.
-                    handle.withPropagationPolicy(DeletionPropagation.FOREGROUND).delete();
-                } else {
-                    handle.delete();
+                try {
+                    if ("Job".equals(resource.getKind())) {
+                        // Keep the Job until its Pods are gone, so retries cannot share a writer.
+                        handle.withPropagationPolicy(DeletionPropagation.FOREGROUND).delete();
+                    } else {
+                        handle.delete();
+                    }
+                } catch (KubernetesClientException e) {
+                    if (alreadyDeleted(handle, e)) {
+                        continue;
+                    }
+                    throw e;
                 }
                 var deletion = handle.informOnCondition(List::isEmpty);
                 try {
@@ -274,19 +277,19 @@ public class K8sManager {
                 } finally {
                     deletion.cancel(false);
                 }
-                log.info("Deleted {} before checkpoint retry: {}/{}", resource.getKind(),
+                log.info("Deleted {}: {}/{}", resource.getKind(),
                         resource.getMetadata().getNamespace(), name);
             }
         } catch (Exception e) {
             if (e instanceof InterruptedException || Thread.currentThread().isInterrupted()) {
                 Thread.currentThread().interrupt();
-                throw new RuntimeException("Interrupted while deleting old checkpoint resources", e);
+                throw new RuntimeException("Interrupted while deleting old Kubernetes resources", e);
             }
-            log.error("Failed to delete old checkpoint resources: {}", e.getMessage(), e);
+            log.error("Failed to delete old Kubernetes resources: {}", e.getMessage(), e);
             if (isK8sClientFailure(e)) {
                 resetClient(client);
             }
-            throw new RuntimeException("Failed to delete old checkpoint resources: " + e.getMessage(), e);
+            throw new RuntimeException("Failed to delete old Kubernetes resources: " + e.getMessage(), e);
         }
     }
 

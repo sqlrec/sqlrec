@@ -92,9 +92,12 @@ public class ServiceManager {
         Service service = buildService(sqlCreateService, db, BuildMode.DEPLOYMENT);
         String newYaml = StringUtils.isBlank(service.getYaml()) ? "" : K8sManager.validateYaml(service.getYaml());
         String oldYaml = existing == null ? null : existing.getYaml();
-        if (StringUtils.isNotBlank(oldYaml) && (newYaml.isEmpty()
-                || !K8sYamlUtils.getResourceNamespaces(oldYaml).equals(K8sYamlUtils.getResourceNamespaces(newYaml)))) {
-            K8sManager.deleteYaml(oldYaml);
+        if (StringUtils.isNotBlank(oldYaml)) {
+            if (newYaml.isEmpty()) {
+                K8sManager.deleteYaml(oldYaml);
+            } else if (!K8sYamlUtils.hasSameResources(oldYaml, newYaml)) {
+                K8sManager.deleteYamlAndWait(oldYaml);
+            }
         }
         if (!newYaml.isEmpty()) {
             K8sManager.applyYaml(newYaml);

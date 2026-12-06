@@ -102,6 +102,21 @@ spec:
     }
 
     @Test
+    void comparesResourceIdentitiesIndependentlyOfOrderAndSpec() {
+        String config = "apiVersion: v1\nkind: ConfigMap\nmetadata: {name: config, namespace: test}\n";
+        String workload = "apiVersion: review.example/v1\nkind: WorkItem\nmetadata: {name: work, namespace: test}\n";
+        String yaml = config + "---\n" + workload;
+
+        assertTrue(K8sYamlUtils.hasSameResources(yaml,
+                workload.replace("/v1", "/v2") + "---\n" + config + "data: {setting: changed}\n"));
+        assertFalse(K8sYamlUtils.hasSameResources(yaml, config));
+        assertFalse(K8sYamlUtils.hasSameResources(yaml, yaml.replace("review.example", "other.example")));
+        assertFalse(K8sYamlUtils.hasSameResources(yaml, yaml.replace("kind: ConfigMap", "kind: Secret")));
+        assertFalse(K8sYamlUtils.hasSameResources(yaml, yaml.replace("namespace: test", "namespace: other")));
+        assertFalse(K8sYamlUtils.hasSameResources(yaml, yaml.replace("name: config", "name: replacement")));
+    }
+
+    @Test
     void bindingPreservesExplicitNamespacesAndClusterScopedResources() {
         String yaml = """
                 apiVersion: v1

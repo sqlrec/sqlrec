@@ -123,12 +123,22 @@ public class K8sYamlUtils {
         return parseK8sYamlAndGetResources(yamlContent, Deployment.class);
     }
 
-    public static Set<String> getResourceNamespaces(String yamlContent) {
+    public static boolean hasSameResources(String oldYaml, String newYaml) {
+        return resourceIdentities(oldYaml).equals(resourceIdentities(newYaml));
+    }
+
+    private record ResourceIdentity(String apiGroup, String kind, String namespace, String name) {}
+
+    private static Set<ResourceIdentity> resourceIdentities(String yamlContent) {
         return parseK8sYaml(yamlContent).stream()
-                .map(HasMetadata::getMetadata)
-                .filter(Objects::nonNull)
-                .map(ObjectMeta::getNamespace)
-                .filter(namespace -> namespace != null && !namespace.isBlank())
+                .map(resource -> {
+                    String name = K8sManager.requireResourceName(resource);
+                    String apiVersion = resource.getApiVersion();
+                    int separator = apiVersion.indexOf('/');
+                    String group = separator < 0 ? "" : apiVersion.substring(0, separator);
+                    String namespace = Objects.toString(resource.getMetadata().getNamespace(), "");
+                    return new ResourceIdentity(group, resource.getKind(), namespace, name);
+                })
                 .collect(Collectors.toSet());
     }
 

@@ -98,6 +98,7 @@ class ServiceManagerSafetyTest {
                 verify(f.db, never()).upsertService(any());
                 f.k8s.verify(() -> K8sManager.applyYaml(any()), never());
                 f.k8s.verify(() -> K8sManager.deleteYaml(any()), never());
+                f.k8s.verify(() -> K8sManager.deleteYamlAndWait(any()), never());
             }
         }
     }
@@ -261,12 +262,15 @@ class ServiceManagerSafetyTest {
             ServiceConf before = ServiceManager.getServiceConfig("RANK-A");
             String changedUrl = "http://changed-endpoint/predict";
             doReturn(changedUrl).when(f.controller).getServiceUrl(any(), any());
+            doReturn(f.yaml("rank-a").replace("image: busybox", "image: busybox:1.36"))
+                    .when(f.controller).getServiceK8sYaml(any(), any());
             ServiceManager.createService(f.statement("rank-a"));
             ServiceConf after = ServiceManager.getServiceConfig("RANK-A");
             assertNotEquals(before.getUrl(), after.getUrl());
             assertEquals(changedUrl, after.getUrl());
             assertEquals(before.getId(), after.getId());
             f.k8s.verify(() -> K8sManager.deleteYaml(any()), never());
+            f.k8s.verify(() -> K8sManager.deleteYamlAndWait(any()), never());
         }
     }
 
@@ -283,7 +287,7 @@ class ServiceManagerSafetyTest {
             clearInvocations(f.db);
             f.k8s.clearInvocations();
             RuntimeException deletionFailure = new RuntimeException("Kubernetes deletion failed");
-            f.k8s.when(() -> K8sManager.deleteYaml(original.getYaml())).thenThrow(deletionFailure)
+            f.k8s.when(() -> K8sManager.deleteYamlAndWait(original.getYaml())).thenThrow(deletionFailure)
                     .thenAnswer(call -> {
                         f.k8s.verify(() -> K8sManager.validateYaml(anyString()), times(2));
                         return null;
@@ -295,14 +299,42 @@ class ServiceManagerSafetyTest {
             verify(f.db, never()).upsertService(any());
             f.k8s.verify(() -> K8sManager.applyYaml(any()), never());
             f.k8s.when(() -> K8sManager.applyYaml(anyString())).thenAnswer(call -> {
-                f.k8s.verify(() -> K8sManager.deleteYaml(original.getYaml()), times(2));
+                f.k8s.verify(() -> K8sManager.deleteYamlAndWait(original.getYaml()), times(2));
                 assertSame(original, f.services.get("rank-a"));
                 return null;
             });
             assertEquals("rank-a", ServiceManager.createService(update));
             String newYaml = f.services.get("rank-a").getYaml();
-            assertEquals(Set.of("other"), K8sYamlUtils.getResourceNamespaces(newYaml));
+            assertEquals("other", K8sYamlUtils.parseK8sYamlAndGetDeployments(newYaml)
+                    .getFirst().getMetadata().getNamespace());
             f.k8s.verify(() -> K8sManager.applyYaml(newYaml));
+        }
+    }
+
+    @Test
+    void removingAResourceInTheSameNamespaceReplacesTheDeployment() throws Exception {
+        try (Fixture f = new Fixture()) {
+            var statement = f.statement("rank-a");
+            String newYaml = f.yaml("rank-a");
+            String oldYaml = newYaml + """
+                    ---
+                    apiVersion: v1
+                    kind: ConfigMap
+                    metadata: {name: rank-config, namespace: test}
+                    """;
+            doReturn(oldYaml, newYaml).when(f.controller).getServiceK8sYaml(any(), any());
+            ServiceManager.createService(statement);
+            String existing = f.services.get("rank-a").getYaml();
+            f.k8s.clearInvocations();
+
+            ServiceManager.createService(statement);
+            String updated = f.services.get("rank-a").getYaml();
+
+            var order = inOrder(K8sManager.class);
+            order.verify(f.k8s, () -> K8sManager.validateYaml(updated));
+            order.verify(f.k8s, () -> K8sManager.deleteYamlAndWait(existing));
+            order.verify(f.k8s, () -> K8sManager.applyYaml(updated));
+            assertFalse(updated.contains("rank-config"));
         }
     }
 

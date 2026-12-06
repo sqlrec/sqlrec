@@ -202,6 +202,21 @@ public class K8sManagerUnitTest {
 
     @Test
     @SuppressWarnings("unchecked")
+    void deleteAndWaitAcceptsAnAlreadyAbsentResource() {
+        NamespaceableResource<HasMetadata> resource = mock(NamespaceableResource.class);
+        when(mockClient.resource(any(HasMetadata.class))).thenReturn(resource);
+        when(resource.delete()).thenThrow(new KubernetesClientException("not found", 404, null),
+                new KubernetesClientException("deletion forbidden", 403, null));
+        when(resource.get()).thenReturn(null);
+        String yaml = "apiVersion: v1\nkind: ConfigMap\nmetadata: {name: cfg, namespace: test}\n";
+
+        assertDoesNotThrow(() -> K8sManager.deleteYamlAndWait(yaml));
+        assertDoesNotThrow(() -> K8sManager.deleteYamlAndWait(yaml));
+        verify(resource, never()).informOnCondition(any());
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
     public void testDeletionWaitPreservesInterruption() {
         NamespaceableResource<HasMetadata> resource = mock(NamespaceableResource.class);
         var deletion = new CompletableFuture<List<HasMetadata>>();
