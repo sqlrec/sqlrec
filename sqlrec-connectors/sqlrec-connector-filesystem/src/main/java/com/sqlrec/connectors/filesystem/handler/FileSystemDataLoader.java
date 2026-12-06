@@ -14,6 +14,7 @@ import org.slf4j.LoggerFactory;
 
 import java.io.IOException;
 import java.io.Reader;
+import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -64,9 +65,14 @@ final class FileSystemDataLoader {
         try {
             String pathStr = fileSystemConfig.path;
             if (pathStr.startsWith("file://")) {
-                pathStr = pathStr.substring("file://".length());
-                if (pathStr.startsWith("/") && pathStr.length() > 2 && pathStr.charAt(2) == ':') {
-                    pathStr = pathStr.substring(1);
+                try {
+                    return Paths.get(URI.create(pathStr));
+                } catch (IllegalArgumentException invalidUri) {
+                    // Older configurations may use file:// as a prefix on an unescaped path.
+                    pathStr = pathStr.substring("file://".length());
+                    if (pathStr.startsWith("/") && pathStr.length() > 2 && pathStr.charAt(2) == ':') {
+                        pathStr = pathStr.substring(1);
+                    }
                 }
             }
             return Paths.get(pathStr);

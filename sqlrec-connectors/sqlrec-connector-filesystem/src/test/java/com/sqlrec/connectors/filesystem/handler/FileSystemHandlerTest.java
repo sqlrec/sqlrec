@@ -645,18 +645,19 @@ class FileSystemHandlerTest {
     // ===== file:// URI Tests =====
 
     @Test
-    void testFileUriPrefix() throws IOException {
-        Path csvFile = tempDir.resolve("uri.csv");
+    void readsFileUrisWithSpaces() throws IOException {
+        Path csvFile = tempDir.resolve("item list.csv");
         Files.write(csvFile, Arrays.asList(
                 "id,name,age",
                 "1,alice,20"
         ));
 
-        FileSystemConfig config = createConfig("file:///" + csvFile.toString().replace('\\', '/'), "csv");
-        FileSystemHandler handler = new FileSystemHandler(config);
-
-        List<Object[]> rows = handler.scan();
-        assertEquals(1, rows.size());
+        String uri = csvFile.toUri().toString();
+        for (String path : List.of(uri, uri.replace("%20", " "))) {
+            List<Object[]> rows = new FileSystemHandler(createConfig(path, "csv")).scan();
+            assertEquals(1, rows.size(), path);
+            assertArrayEquals(new Object[]{1, "alice", 20}, rows.get(0));
+        }
     }
 
     // ===== Lazy Loading Test =====

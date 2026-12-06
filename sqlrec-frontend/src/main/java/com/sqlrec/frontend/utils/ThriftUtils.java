@@ -11,6 +11,7 @@ import org.apache.hive.service.rpc.thrift.*;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import java.math.BigDecimal;
 import java.nio.ByteBuffer;
 import java.sql.Date;
 import java.sql.Timestamp;
@@ -52,6 +53,8 @@ public class ThriftUtils {
                     (values, nulls) -> TColumn.i32Val(new TI32Column(values, nulls))))),
             Map.entry(SqlTypeName.BIGINT, new ColumnType(TTypeId.BIGINT_TYPE, valueColumn(Long.class, 0L,
                     (values, nulls) -> TColumn.i64Val(new TI64Column(values, nulls))))),
+            Map.entry(SqlTypeName.DECIMAL, new ColumnType(TTypeId.DECIMAL_TYPE,
+                    stringColumn(value -> value instanceof BigDecimal decimal ? decimal.toPlainString() : value.toString()))),
             Map.entry(SqlTypeName.REAL, FLOAT_COLUMN_TYPE),
             Map.entry(SqlTypeName.FLOAT, FLOAT_COLUMN_TYPE),
             Map.entry(SqlTypeName.DOUBLE, new ColumnType(TTypeId.DOUBLE_TYPE, DOUBLE_COLUMN)),
@@ -197,7 +200,12 @@ public class ThriftUtils {
 
         for (RelDataTypeField field : fields) {
             TPrimitiveTypeEntry typeEntry = new TPrimitiveTypeEntry(columnType(field).typeId());
-            typeEntry.setTypeQualifiers(new TTypeQualifiers(new HashMap<>()));
+            Map<String, TTypeQualifierValue> qualifiers = new HashMap<>();
+            if (typeEntry.getType() == TTypeId.DECIMAL_TYPE) {
+                qualifiers.put(TCLIServiceConstants.PRECISION, TTypeQualifierValue.i32Value(field.getType().getPrecision()));
+                qualifiers.put(TCLIServiceConstants.SCALE, TTypeQualifierValue.i32Value(field.getType().getScale()));
+            }
+            typeEntry.setTypeQualifiers(new TTypeQualifiers(qualifiers));
             TTypeDesc tTypeDesc = new TTypeDesc(
                     Collections.singletonList(TTypeEntry.primitiveEntry(typeEntry))
             );

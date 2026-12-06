@@ -6,9 +6,11 @@ import org.apache.calcite.linq4j.AbstractEnumerable;
 import org.apache.calcite.linq4j.Enumerator;
 import org.apache.calcite.linq4j.Linq4j;
 import org.apache.calcite.sql.type.SqlTypeName;
+import org.apache.hive.service.rpc.thrift.TCLIServiceConstants;
 import org.apache.hive.service.rpc.thrift.TTypeId;
 import org.junit.jupiter.api.Test;
 
+import java.math.BigDecimal;
 import java.util.Arrays;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -103,5 +105,23 @@ class ThriftRowConversionTest {
                 schema.getColumns().getFirst().getTypeDesc().getTypes().getFirst().getPrimitiveEntry().getType());
         assertEquals(List.of(1.5d, 0.0d), column.getValues());
         assertArrayEquals(new byte[]{2}, column.getNulls());
+    }
+
+    @Test
+    void decimalColumnsPreserveTypePrecisionScaleAndValues() {
+        var factory = new JavaTypeFactoryImpl();
+        var fields = factory.builder().add("price", SqlTypeName.DECIMAL, 18, 9).build().getFieldList();
+        var schema = ThriftUtils.convertFieldsToTTableSchema(fields);
+        var type = schema.getColumns().getFirst().getTypeDesc().getTypes().getFirst().getPrimitiveEntry();
+        var qualifiers = type.getTypeQualifiers().getQualifiers();
+        var rows = Linq4j.asEnumerable(List.of(new Object[]{new BigDecimal("123456789.123456789")},
+                new Object[]{new BigDecimal("1E-9")}, new Object[]{null}));
+        var column = ThriftUtils.convertObjectArrayToTRowSet(rows, fields).getColumns().getFirst().getStringVal();
+
+        assertEquals(TTypeId.DECIMAL_TYPE, type.getType());
+        assertEquals(18, qualifiers.get(TCLIServiceConstants.PRECISION).getI32Value());
+        assertEquals(9, qualifiers.get(TCLIServiceConstants.SCALE).getI32Value());
+        assertEquals(List.of("123456789.123456789", "0.000000001", ""), column.getValues());
+        assertArrayEquals(new byte[]{4}, column.getNulls());
     }
 }
