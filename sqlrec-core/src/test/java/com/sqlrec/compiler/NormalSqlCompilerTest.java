@@ -93,6 +93,31 @@ public class NormalSqlCompilerTest {
     }
 
     @Test
+    void windowSortDefaultsToNullsLastAndHonorsExplicitOrdering() throws Exception {
+        var schema = CalciteSchema.createRootSchema(false);
+        String query = """
+                SELECT RANK() OVER %s AS r
+                FROM (VALUES (1, CAST(NULL AS DOUBLE)), (2, CAST(0.9 AS DOUBLE)),
+                    (3, CAST(0.4 AS DOUBLE))) AS candidates(id, score)
+                %s
+                ORDER BY id
+                """;
+        var expected = Map.of(
+                "ASC", List.of(3L, 2L, 1L),
+                "DESC", List.of(3L, 1L, 2L),
+                "DESC NULLS LAST", List.of(3L, 1L, 2L),
+                "DESC NULLS FIRST", List.of(1L, 2L, 3L));
+        for (var entry : expected.entrySet()) {
+            String window = "(ORDER BY score " + entry.getKey() + ")";
+            for (String sql : List.of(query.formatted(window, ""), query.formatted("w", "WINDOW w AS " + window))) {
+                var bindable = NormalSqlCompiler.getNormalSqlBindable(sql, schema, Consts.DEFAULT_SCHEMA_NAME);
+                var ranks = bindable.bind(schema, new ExecuteContextImpl(schema)).select(row -> row[0]).toList();
+                assertEquals(entry.getValue(), ranks, sql);
+            }
+        }
+    }
+
+    @Test
     void sortedJoinKeepsUniqueColumnNamesWhenCached() throws Exception {
         CalciteSchema schema = CalciteSchema.createRootSchema(false);
         schema.add(Consts.DEFAULT_SCHEMA_NAME, new AbstractSchema()).add("myTable", new MyTable());

@@ -32,12 +32,16 @@ import org.apache.calcite.rex.RexBuilder;
 import org.apache.calcite.rex.RexNode;
 import org.apache.calcite.rex.RexProgram;
 import org.apache.calcite.runtime.Bindable;
+import org.apache.calcite.sql.SqlCall;
 import org.apache.calcite.sql.SqlKind;
 import org.apache.calcite.sql.SqlNode;
+import org.apache.calcite.sql.SqlNodeList;
 import org.apache.calcite.sql.SqlOperatorTable;
+import org.apache.calcite.sql.SqlWindow;
 import org.apache.calcite.sql.fun.SqlStdOperatorTable;
 import org.apache.calcite.sql.parser.SqlParser;
 import org.apache.calcite.sql.type.SqlTypeFactoryImpl;
+import org.apache.calcite.sql.util.SqlBasicVisitor;
 import org.apache.calcite.sql.util.SqlOperatorTables;
 import org.apache.calcite.sql.validate.SqlConformanceEnum;
 import org.apache.calcite.sql.validate.SqlValidator;
@@ -72,6 +76,7 @@ public class NormalSqlCompiler {
         // Parse the SQL query
         SqlParser parser = SqlParser.create(sql, parserConfig);
         SqlNode sqlNode = parser.parseQuery();
+        applyWindowNullOrdering(sqlNode);
 
         // Validate the SQL query
         CalciteCatalogReader catalogReader = getCatalogReader(schema, defaultSchema);
@@ -123,6 +128,25 @@ public class NormalSqlCompiler {
 
         return new CalciteBindable(parameters, bindable, bestExp, outputType.getFieldList(),
                 sqlNode, logicalPlan, physicalPlan, javaExpression);
+    }
+
+    private static void applyWindowNullOrdering(SqlNode sqlNode) {
+        sqlNode.accept(new SqlBasicVisitor<Void>() {
+            @Override
+            public Void visit(SqlCall call) {
+                if (call instanceof SqlWindow window) {
+                    // Calcite does not apply the validator's default null collation to window sorts.
+                    SqlNodeList orderBy = window.getOrderList();
+                    for (int i = 0; i < orderBy.size(); i++) {
+                        SqlNode sortKey = orderBy.get(i);
+                        if (sortKey.getKind() != SqlKind.NULLS_FIRST && sortKey.getKind() != SqlKind.NULLS_LAST) {
+                            orderBy.set(i, SqlStdOperatorTable.NULLS_LAST.createCall(sortKey.getParserPosition(), sortKey));
+                        }
+                    }
+                }
+                return super.visit(call);
+            }
+        });
     }
 
     private static SqlToRelConverter createSqlToRelConverter(
