@@ -3,11 +3,13 @@ package com.sqlrec.utils;
 import com.sqlrec.compiler.CompileManager;
 import com.sqlrec.compiler.FunctionCompiler;
 import com.sqlrec.runtime.BindableInterface;
+import com.sqlrec.runtime.SetBindable;
 import com.sqlrec.runtime.SqlFunctionBindable;
 import com.sqlrec.schema.ConcurrentCalciteSchema;
 import org.junit.jupiter.api.Test;
 
 import java.util.*;
+import java.util.stream.IntStream;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.mock;
@@ -358,20 +360,102 @@ public class TopologicalSortUtilsTest {
     }
 
     @Test
-    public void testBuildBindableDependencyWithNonParallelizable() throws Exception {
+    public void testNonParallelizableNodesConnectAdjacentStages() throws Exception {
         SqlFunctionBindable function = compileFunction(List.of(
-                "CREATE SQL FUNCTION set_barrier",
-                "CACHE TABLE t1 AS SELECT 1 AS id",
+                "CREATE SQL FUNCTION adjacent_stages",
+                "CACHE TABLE shared_table AS SELECT 1 AS id",
+                "CACHE TABLE other_table AS SELECT 2 AS id",
                 "SET barrier_key=barrier_value",
-                "CACHE TABLE t2 AS SELECT 2 AS id",
-                "RETURN"
+                "ASSERT SELECT id = 1 FROM shared_table",
+                "CACHE TABLE shared_table AS SELECT * FROM shared_table",
+                "SELECT * FROM shared_table",
+                "CACHE TABLE other_table AS SELECT 3 AS id",
+                "RETURN shared_table"
         ));
         Map<Integer, Set<Integer>> dependency =
                 TopologicalSortUtils.buildBindableDependency(function.getBindableList());
 
-        assertTrue(dependency.get(0).isEmpty());
-        assertEquals(Set.of(0), dependency.get(1));
-        assertEquals(Set.of(1), dependency.get(2));
+        assertEquals(Map.of(
+                0, Set.of(), 1, Set.of(),
+                2, Set.of(0, 1), 3, Set.of(2),
+                4, Set.of(3), 5, Set.of(3, 4), 6, Set.of(3),
+                7, Set.of(4, 5, 6)), dependency);
+        assertEquals(Set.of(4), function.getBindableDependency().get(5));
+        assertEquals(Set.of(5, 6), function.getBindableDependency().get(7));
+    }
+
+    @Test
+    void leadingAndConsecutiveBarriersLeaveTheNextStageParallel() throws Exception {
+        var function = compileFunction(List.of(
+                "CREATE SQL FUNCTION leading_barriers",
+                "SET stage_key=stage_value",
+                "ASSERT SELECT TRUE",
+                "CACHE TABLE first_table AS SELECT 1 AS id",
+                "CACHE TABLE second_table AS SELECT 2 AS id",
+                "RETURN first_table"
+        ));
+
+        assertEquals(Map.of(0, Set.of(), 1, Set.of(0), 2, Set.of(1), 3, Set.of(1), 4, Set.of(2, 3)),
+                TopologicalSortUtils.buildBindableDependency(function.getBindableList()));
+    }
+
+    @Test
+    void longSequenceOfBarriersBuildsOnlyAdjacentEdges() {
+        List<BindableInterface> nodes = Collections.nCopies(300, new SetBindable("key", "value"));
+        Map<Integer, Set<Integer>> dependency = TopologicalSortUtils.buildBindableDependency(nodes);
+
+        assertEquals(nodes.size(), dependency.size());
+        assertEquals(Set.of(), dependency.get(0));
+        for (int i = 1; i < nodes.size(); i++) {
+            assertEquals(Set.of(i - 1), dependency.get(i), "node " + i);
+        }
+        var plan = TopologicalSortUtils.topologicalSort(nodes);
+        assertEquals(dependency, plan.dependencies());
+        assertEquals(IntStream.range(0, nodes.size()).boxed().toList(), plan.executionOrder());
+    }
+
+    @Test
+    void tableAccessesUseDirectDependenciesWithinEachStage() {
+        List<BindableInterface> nodes = List.of(
+                tableNode(Set.of("shared"), Set.of("other")),
+                tableNode(Set.of("other"), Set.of("shared")),
+                new SetBindable("key", "value"),
+                tableNode(Set.of("other"), Set.of("shared")),
+                tableNode(Set.of("shared"), Set.of("other")));
+
+        assertEquals(Map.of(0, Set.of(), 1, Set.of(0), 2, Set.of(0, 1), 3, Set.of(2), 4, Set.of(2, 3)),
+                TopologicalSortUtils.buildBindableDependency(nodes));
+    }
+
+    @Test
+    void conditionalWithoutReturnCanShareItsStageWithIndependentNodes() throws Exception {
+        var function = compileFunction(List.of(
+                "CREATE SQL FUNCTION parallel_conditional",
+                "CACHE TABLE flags AS SELECT TRUE AS enabled",
+                "CACHE TABLE unrelated AS SELECT 2 AS id",
+                "IF (SELECT enabled FROM flags) THEN (CACHE TABLE chosen AS SELECT 7 AS id) "
+                        + "ELSE (CACHE TABLE chosen AS SELECT 8 AS id)",
+                "CACHE TABLE result_table AS SELECT * FROM chosen",
+                "RETURN result_table"
+        ));
+
+        assertEquals(Map.of(0, Set.of(), 1, Set.of(), 2, Set.of(0), 3, Set.of(2), 4, Set.of(1, 3)),
+                function.getBindableDependency());
+    }
+
+    @Test
+    void synchronousDynamicCallSeparatesStages() throws Exception {
+        var function = compileFunction(List.of(
+                "CREATE SQL FUNCTION dynamic_call_barrier",
+                "CACHE TABLE source_table AS SELECT 1 AS id",
+                "CACHE TABLE unrelated AS SELECT 2 AS id",
+                "CALL GET('function_name')(source_table) LIKE source_table",
+                "CACHE TABLE result_table AS SELECT * FROM source_table",
+                "RETURN result_table"
+        ));
+
+        assertEquals(Map.of(0, Set.of(), 1, Set.of(), 2, Set.of(0, 1), 3, Set.of(2), 4, Set.of(3)),
+                TopologicalSortUtils.buildBindableDependency(function.getBindableList()));
     }
 
     @Test
@@ -403,8 +487,7 @@ public class TopologicalSortUtilsTest {
         Map<Integer, Set<Integer>> dependency =
                 TopologicalSortUtils.buildBindableDependency(function.getBindableList());
 
-        assertEquals(Set.of(0), dependency.get(1));
-        assertTrue(dependency.get(2).contains(1));
+        assertEquals(Map.of(0, Set.of(), 1, Set.of(0), 2, Set.of(1), 3, Set.of(2)), dependency);
     }
 
     @Test

@@ -35,6 +35,9 @@ public class TopologicalSortUtils {
         }
 
         for (Set<Integer> directDeps : optimized.values()) {
+            if (directDeps.size() < 2) {
+                continue;
+            }
             Set<Integer> toRemove = new HashSet<>();
 
             for (Integer dep : directDeps) {
@@ -120,28 +123,33 @@ public class TopologicalSortUtils {
         Map<String, Set<Integer>> readTableToBindableIndex = new HashMap<>();
         Map<String, Set<Integer>> writeTableToBindableIndex = new HashMap<>();
         Map<Integer, Set<Integer>> bindableDependency = new HashMap<>();
-
-        for (int i = 0; i < bindableList.size(); i++) {
-            bindableDependency.putIfAbsent(i, new HashSet<>());
-        }
+        int lastBarrier = -1;
 
         for (int i = 0; i < bindableList.size(); i++) {
             BindableInterface bindable = bindableList.get(i);
+            Set<Integer> dependencies = new HashSet<>();
+            bindableDependency.put(i, dependencies);
 
             boolean executionBarrier = !bindable.isParallelizable() || bindable.containsReturn();
             if (executionBarrier) {
-                for (int j = 0; j < i; j++) {
-                    bindableDependency.get(i).add(j);
+                // The barrier waits for the preceding stage, which already waits for older stages.
+                for (int j = lastBarrier + 1; j < i; j++) {
+                    dependencies.add(j);
                 }
-                for (int j = i + 1; j < bindableList.size(); j++) {
-                    bindableDependency.get(j).add(i);
+                if (dependencies.isEmpty() && lastBarrier >= 0) {
+                    dependencies.add(lastBarrier);
                 }
+                lastBarrier = i;
+                readTableToBindableIndex.clear();
+                writeTableToBindableIndex.clear();
                 continue;
             }
 
+            if (lastBarrier >= 0) {
+                dependencies.add(lastBarrier);
+            }
             Set<String> readTables = normalizeTableNames(bindable.getReadTables());
             Set<String> writeTables = normalizeTableNames(bindable.getWriteTables());
-            Set<Integer> dependencies = bindableDependency.get(i);
             for (String readTable : readTables) {
                 dependencies.addAll(writeTableToBindableIndex.getOrDefault(readTable, Collections.emptySet()));
             }

@@ -14,6 +14,7 @@ import org.apache.calcite.rel.type.RelDataType;
 import org.apache.calcite.rel.type.RelDataTypeFactory;
 import org.apache.calcite.schema.impl.AbstractTable;
 import org.apache.calcite.sql.type.SqlTypeName;
+import org.apache.commons.lang3.exception.ExceptionUtils;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -184,14 +185,59 @@ class SqlFunctionReturnTest {
             String name = parallel ? "early_parallel" : "early_serial";
             SqlFunctionBindable function = compile(
                     name,
-                    "IF (SELECT TRUE) THEN (RETURN SELECT 1 AS id)",
+                    "SET 'return_stage' = 'before'",
+                    "CACHE TABLE early_result AS SELECT 1 AS id",
+                    "IF (SELECT TRUE) THEN (RETURN SELECT id FROM early_result)",
+                    "SET 'return_stage' = 'after'",
                     "CACHE TABLE should_not_exist AS SELECT 99 AS id",
                     "RETURN SELECT 2 AS id"
             );
 
-            assertEquals(1, function.bind(schema, new ExecuteContextImpl(schema)).toList().get(0)[0]);
+            var context = new ExecuteContextImpl(schema);
+            assertEquals(1, function.bind(schema, context).toList().get(0)[0]);
+            assertEquals("before", context.getVariable("return_stage"));
             assertNull(schema.getTable("should_not_exist", false));
         }
+    }
+
+    @Test
+    void parallelStagesPreserveCacheSnapshotsAroundSetAndAssert() throws Exception {
+        SqlRecConfigs.PARALLELISM_EXEC.setDefaultValue(true);
+        var function = compile(
+                "sequential_stage_values",
+                "SET 'stage_value' = 'before'",
+                "CACHE TABLE source_table AS SELECT 1 AS id",
+                "ASSERT SELECT id = 1 FROM source_table",
+                "CACHE TABLE before_update AS SELECT * FROM source_table",
+                "SET 'stage_value' = 'after'",
+                "CACHE TABLE source_table AS SELECT 2 AS id",
+                "RETURN SELECT before_update.id AS before_id, source_table.id AS after_id "
+                        + "FROM before_update CROSS JOIN source_table"
+        );
+        var context = new ExecuteContextImpl(schema);
+
+        assertArrayEquals(new Object[]{1, 2}, function.bind(schema, context).single());
+        assertEquals("after", context.getVariable("stage_value"));
+    }
+
+    @Test
+    void failedAssertPreventsVariableAndTableWritesInLaterStages() throws Exception {
+        SqlRecConfigs.PARALLELISM_EXEC.setDefaultValue(true);
+        var function = compile(
+                "failed_stage_barrier",
+                "SET 'stage_value' = 'before'",
+                "CACHE TABLE checked_stage AS SELECT 0 AS id",
+                "ASSERT SELECT id = 1 FROM checked_stage",
+                "CACHE TABLE skipped_stage AS SELECT 1 AS id",
+                "SET 'stage_value' = 'after'",
+                "RETURN skipped_stage"
+        );
+        var context = new ExecuteContextImpl(schema);
+
+        var failure = assertThrows(RuntimeException.class, () -> function.bind(schema, context));
+        assertTrue(ExceptionUtils.getRootCauseMessage(failure).contains("assert failed"));
+        assertEquals("before", context.getVariable("stage_value"));
+        assertNull(schema.getTable("skipped_stage", false));
     }
 
     @Test
