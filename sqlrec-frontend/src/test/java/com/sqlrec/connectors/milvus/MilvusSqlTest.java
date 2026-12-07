@@ -2,6 +2,7 @@ package com.sqlrec.connectors.milvus;
 
 import com.sqlrec.common.config.Consts;
 import com.sqlrec.common.config.SqlRecConfigs;
+import com.sqlrec.common.schema.CacheTable;
 import com.sqlrec.common.schema.FieldSchema;
 import com.sqlrec.common.schema.SqlRecTable;
 import com.sqlrec.compiler.CompileManager;
@@ -20,6 +21,7 @@ import io.milvus.v2.service.collection.request.DropCollectionReq;
 import io.milvus.v2.service.collection.request.HasCollectionReq;
 import org.apache.calcite.DataContext;
 import org.apache.calcite.jdbc.CalciteSchema;
+import org.apache.calcite.jdbc.JavaTypeFactoryImpl;
 import org.apache.calcite.linq4j.Enumerable;
 import org.apache.calcite.linq4j.Linq4j;
 import org.apache.calcite.plan.RelOptPlanner;
@@ -283,6 +285,85 @@ class MilvusSqlTest {
             dropCollection(client, collection);
         }
     }
+
+    @Test
+    void adaptsScalarArrayAndVectorColumns() throws Exception {
+        List<MilvusScalar> types = List.of(
+                new MilvusScalar("tiny", "TINYINT", DataType.Int8, (byte) -128, (byte) 127),
+                new MilvusScalar("small", "SMALLINT", DataType.Int16, Short.MIN_VALUE, Short.MAX_VALUE),
+                new MilvusScalar("integer", "INT", DataType.Int32, Integer.MIN_VALUE, Integer.MAX_VALUE),
+                new MilvusScalar("large", "BIGINT", DataType.Int64, 9_007_199_254_740_993L, -7L),
+                new MilvusScalar("single", "FLOAT", DataType.Float, 1.25d, -0.5d),
+                new MilvusScalar("double", "DOUBLE", DataType.Double, 3.125d, -2.5d),
+                new MilvusScalar("flag", "BOOLEAN", DataType.Bool, true, false),
+                new MilvusScalar("code", "CHAR(2)", DataType.VarChar, "AB", "CD"),
+                new MilvusScalar("label", "VARCHAR", DataType.VarChar, "电影", ""));
+
+        String collection = "sqlrec_column_types_" + UUID.randomUUID().toString().replace("-", "");
+        var milvusFields = new ArrayList<CreateCollectionReq.FieldSchema>();
+        milvusFields.add(CreateCollectionReq.FieldSchema.builder().name("id").dataType(DataType.Int64)
+                .isPrimaryKey(true).autoID(false).build());
+        milvusFields.add(CreateCollectionReq.FieldSchema.builder().name("embedding")
+                .dataType(DataType.FloatVector).dimension(4).build());
+        var sqlFields = new ArrayList<>(List.of(new FieldSchema("id", "BIGINT"),
+                new FieldSchema("embedding", "ARRAY<FLOAT>")));
+        List<Object> populated = new ArrayList<>(List.of(1L, List.of(1d, 0d, 0d, 0d)));
+        List<Object> empty = new ArrayList<>(List.of(2L, List.of(0d, 1d, 0d, 0d)));
+
+        for (MilvusScalar type : types) {
+            String column = type.name() + "_value";
+            String array = type.name() + "_values";
+            var valueSchema = CreateCollectionReq.FieldSchema.builder().name(column).dataType(type.nativeType())
+                    .isNullable(true);
+            var arraySchema = CreateCollectionReq.FieldSchema.builder().name(array).dataType(DataType.Array)
+                    .elementType(type.nativeType()).maxCapacity(4);
+            if (type.nativeType() == DataType.VarChar) {
+                valueSchema.maxLength(32);
+                arraySchema.maxLength(32);
+            }
+            milvusFields.add(valueSchema.build());
+            milvusFields.add(arraySchema.build());
+            sqlFields.add(new FieldSchema(column, type.sqlType()));
+            sqlFields.add(new FieldSchema(array, "ARRAY<" + type.sqlType() + ">"));
+            populated.add(type.value());
+            populated.add(List.of(type.value(), type.otherValue()));
+            empty.add(null);
+            empty.add(List.of());
+        }
+
+        MilvusConfig config = new MilvusConfig();
+        config.url = MILVUS_URL;
+        config.token = "root:Milvus";
+        config.database = "default";
+        config.collection = collection;
+        config.primaryKey = "id";
+        config.primaryKeyIndex = 0;
+        config.fieldSchemas = sqlFields;
+        MilvusClientV2 client = connect();
+        try {
+            client.createCollection(CreateCollectionReq.builder().databaseName("default").collectionName(collection)
+                    .collectionSchema(CreateCollectionReq.CollectionSchema.builder().fieldSchemaList(milvusFields).build())
+                    .consistencyLevel(ConsistencyLevel.STRONG)
+                    .indexParams(List.of(IndexParam.builder().fieldName("embedding").indexName("embedding")
+                            .indexType(IndexParam.IndexType.FLAT).metricType(IndexParam.MetricType.COSINE).build()))
+                    .build());
+            var table = new MilvusCalciteTable(config);
+            var schema = CalciteSchema.createRootSchema(false);
+            schema.add(Consts.DEFAULT_SCHEMA_NAME, new AbstractSchema()).add("items", table);
+            List<Object[]> expected = List.of(populated.toArray(), empty.toArray());
+            schema.add("typed_input", new CacheTable("typed_input", Linq4j.asEnumerable(expected),
+                    table.getRowType(new JavaTypeFactoryImpl()).getFieldList()));
+
+            new SqlTestCase("insert into items select * from typed_input",
+                    List.<Object[]>of(new Object[]{2L})).test(schema);
+            new SqlTestCase("select * from items order by id", expected).test(schema);
+            new SqlTestCase("select * from items where id = 1", expected.subList(0, 1)).test(schema);
+        } finally {
+            dropCollection(client, collection);
+        }
+    }
+
+    private record MilvusScalar(String name, String sqlType, DataType nativeType, Object value, Object otherValue) {}
 
     @Test
     void stringKeysAndTypedRowsSurviveInsertScanUpdateAndDelete() throws Exception {

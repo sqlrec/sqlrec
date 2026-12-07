@@ -1,6 +1,7 @@
 package com.sqlrec.connectors.jdbc.sql;
 
 import com.sqlrec.common.schema.FieldSchema;
+import com.sqlrec.common.utils.CalciteValueUtils;
 import org.apache.calcite.jdbc.JavaTypeFactoryImpl;
 import org.apache.calcite.rex.RexBuilder;
 import org.apache.calcite.rex.RexCall;
@@ -127,7 +128,8 @@ public final class JdbcFilterBuilder {
                 return JdbcSqlBuilder.quoteIdentifier(name, url);
             }
             if (node instanceof RexLiteral) {
-                parameters.add(((RexLiteral) node).getValue3());
+                RexLiteral literal = (RexLiteral) node;
+                parameters.add(CalciteValueUtils.toJava(literal.getValue3(), literal.getType().getSqlTypeName()));
                 return "?";
             }
             if (node.isA(SqlKind.ARRAY_VALUE_CONSTRUCTOR)) {

@@ -706,6 +706,34 @@ SqlTypeNameSpec SqlRecCollectionTypeName() :
     }
 }
 
+/** MAP<K, V> used in SQLRec field declarations. */
+SqlTypeNameSpec SqlRecMapTypeName() :
+{
+    SqlDataTypeSpec key;
+    SqlDataTypeSpec value;
+    Span span;
+}
+{
+    <MAP> { span = span(); } <LT>
+    key = SqlRecMapEntryType() <COMMA> value = SqlRecMapEntryType() <GT>
+    { return new SqlMapTypeNameSpec(key, value, span.end(this)); }
+}
+
+SqlDataTypeSpec SqlRecMapEntryType() :
+{
+    SqlDataTypeSpec type;
+    boolean nullable = true;
+}
+{
+    type = DataType()
+    [
+        <NOT> <NULL> { nullable = false; }
+    |
+        <NULL>
+    ]
+    { return type.withNullable(nullable); }
+}
+
 /** STRING and BYTES aliases used by SQLRec schemas. */
 SqlTypeNameSpec SqlRecAliasTypeName() :
 {

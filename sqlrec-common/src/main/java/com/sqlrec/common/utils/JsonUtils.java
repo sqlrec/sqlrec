@@ -2,6 +2,7 @@ package com.sqlrec.common.utils;
 
 import com.google.gson.*;
 import com.google.gson.reflect.TypeToken;
+import org.apache.calcite.avatica.util.ByteString;
 
 import java.util.List;
 import java.util.Map;
@@ -13,6 +14,8 @@ public final class JsonUtils {
 
     private static final Gson gson = new GsonBuilder()
             .setObjectToNumberStrategy(ToNumberPolicy.LONG_OR_DOUBLE)
+            .registerTypeAdapter(ByteString.class, (JsonSerializer<ByteString>)
+                    (bytes, type, context) -> context.serialize(bytes.getBytes()))
             .create();
 
     public static Gson getGson() {

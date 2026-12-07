@@ -4,6 +4,7 @@ import com.sqlrec.common.config.SqlRecConfigs;
 import com.sqlrec.connectors.redis.client.BaseRedisWrapper;
 import com.sqlrec.connectors.redis.client.RedisClusterWrapper;
 import com.sqlrec.connectors.redis.client.RedisWrapper;
+import org.apache.flink.api.common.typeinfo.Types;
 import org.apache.flink.streaming.api.environment.StreamExecutionEnvironment;
 import org.apache.flink.table.api.TableResult;
 import org.apache.flink.table.api.bridge.java.StreamTableEnvironment;
@@ -67,6 +68,33 @@ class RedisFlinkSqlTest {
                 Row.of(2L, "Bob", -0.5d, false, new String[]{"green"}, null, new BigDecimal("0.00"), -0.25f),
                 Row.of(999L, null, null, null, null, null, null, null),
                 Row.of(null, null, null, null, null, null, null, null));
+    }
+
+    @ParameterizedTest
+    @EnumSource(Mode.class)
+    void sinkAndLookupRoundTripNumericArraysAndNullShapes(Mode mode) throws Exception {
+        var stream = StreamExecutionEnvironment.getExecutionEnvironment();
+        stream.setParallelism(1);
+        var env = StreamTableEnvironment.create(stream);
+        String table = createRedisTable(env, mode,
+                "id BIGINT, ints ARRAY<INT>, longs ARRAY<BIGINT>, weights ARRAY<FLOAT>, scores ARRAY<DOUBLE>",
+                "id", "'data-structure' = 'json'", "1", "2", "3");
+        var source = stream.fromCollection(List.of(
+                Row.of(1L, new Integer[]{7, null}, new Long[]{9007199254740993L, null},
+                        new Float[]{1.25f, null}, new Double[]{-2.5d, null}),
+                Row.of(2L, new Integer[0], new Long[0], new Float[0], new Double[0]),
+                Row.of(3L, null, null, null, null)),
+                Types.ROW_NAMED(new String[]{"id", "ints", "longs", "weights", "scores"},
+                        Types.LONG, Types.OBJECT_ARRAY(Types.INT), Types.OBJECT_ARRAY(Types.LONG),
+                        Types.OBJECT_ARRAY(Types.FLOAT), Types.OBJECT_ARRAY(Types.DOUBLE)));
+        env.createTemporaryView("numeric_input", env.fromDataStream(source));
+        env.executeSql("INSERT INTO " + table + " SELECT * FROM numeric_input").await();
+        probe(env, "BIGINT", "(1), (2), (3)");
+        assertRows(lookup(env, table, "JOIN", "id", "p.id, r.ints, r.longs, r.weights, r.scores"),
+                Row.of(1L, new Integer[]{7, null}, new Long[]{9007199254740993L, null},
+                        new Float[]{1.25f, null}, new Double[]{-2.5d, null}),
+                Row.of(2L, new Integer[0], new Long[0], new Float[0], new Double[0]),
+                Row.of(3L, null, null, null, null));
     }
 
     @ParameterizedTest

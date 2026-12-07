@@ -11,6 +11,7 @@ import com.sqlrec.common.schema.CacheTable;
 import com.sqlrec.common.schema.FieldSchema;
 import com.sqlrec.common.schema.SqlRecTable;
 import com.sqlrec.compiler.NormalSqlCompiler;
+import com.sqlrec.connectors.JsonColumnTypes;
 import com.sqlrec.connectors.mongodb.calcite.MongoCalciteTable;
 import com.sqlrec.connectors.mongodb.config.MongoConfig;
 import com.sqlrec.connectors.mongodb.utils.MongoClientUtils;
@@ -28,15 +29,18 @@ import org.apache.calcite.schema.ScannableTable;
 import org.apache.calcite.schema.impl.AbstractSchema;
 import org.apache.calcite.sql.type.SqlTypeName;
 import org.bson.Document;
+import org.bson.types.Binary;
 import org.checkerframework.checker.nullness.qual.Nullable;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
+import java.util.Date;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -200,6 +204,89 @@ class MongoDbSqlTest {
         // cleanup
         new SqlTestCase("delete from t1 where id = 12", null).test(schema);
         new SqlTestCase("delete from t1 where id = 13", null).test(schema);
+    }
+
+    @Test
+    void adaptsBsonTemporalAndBinaryValuesInExpressionsAndFilters() throws Exception {
+        var schema = schema(mongoTable(List.of(new FieldSchema("id", "INTEGER"),
+                new FieldSchema("day_value", "DATE"), new FieldSchema("time_value", "TIME(3)"),
+                new FieldSchema("ts", "TIMESTAMP(3)"), new FieldSchema("payload", "VARBINARY"),
+                new FieldSchema("timestamps", "ARRAY<TIMESTAMP(3)>"),
+                new FieldSchema("payloads", "ARRAY<VARBINARY>"))));
+        Date day = Date.from(Instant.parse("1969-12-31T00:00:00Z"));
+        Date time = Date.from(Instant.parse("1970-01-01T12:34:56.123Z"));
+        Date timestamp = Date.from(Instant.parse("2024-02-29T12:34:56.123Z"));
+        Binary binary = new Binary(new byte[]{0, (byte) 255});
+        var collection = collectionClient.getDatabase(TEST_DATABASE).getCollection(collectionName);
+        collection.insertOne(new Document("id", 1).append("day_value", day).append("time_value", time)
+                .append("ts", timestamp).append("payload", binary)
+                .append("timestamps", Arrays.asList(timestamp, null)).append("payloads", Arrays.asList(binary, null)));
+
+        new SqlTestCase("""
+                select cast(day_value as varchar), time_value, cast(ts as varchar),
+                       octet_length(payload), cast(timestamps[1] as varchar),
+                       octet_length(payloads[1]), timestamps[2] is null, payloads[2] is null
+                from t1 where id = 1
+                """, List.<Object[]>of(new Object[]{"1969-12-31", 45_296_123, "2024-02-29 12:34:56", 2,
+                "2024-02-29 12:34:56", 2, true, true})).test(schema);
+        new SqlTestCase("""
+                select id from t1 where ts = timestamp '2024-02-29 12:34:56.123' and payload = X'00FF'
+                """, List.<Object[]>of(new Object[]{1})).test(schema);
+        new SqlTestCase("""
+                insert into t1 values
+                    (2, date '1969-12-31', time '12:34:56.123', timestamp '2024-02-29 12:34:56.123', X'00FF',
+                     ARRAY[timestamp '2024-02-29 12:34:56.123', cast(null as timestamp(3))],
+                     ARRAY[X'00FF', cast(null as varbinary)])
+                """, List.<Object[]>of(new Object[]{1L})).test(schema);
+        Document written = collection.find(new Document("id", 2)).first();
+        assertNotNull(written);
+        assertEquals(day, written.getDate("day_value"));
+        assertEquals(time, written.getDate("time_value"));
+        assertEquals(timestamp, written.getDate("ts"));
+        assertEquals(binary, written.get("payload", Binary.class));
+        assertEquals(Arrays.asList(timestamp, null), written.getList("timestamps", Date.class));
+        assertEquals(Arrays.asList(binary, null), written.getList("payloads", Binary.class));
+        new SqlTestCase("""
+                select id from t1 where day_value = date '1969-12-31' and time_value = time '12:34:56.123'
+                    and ts = timestamp '2024-02-29 12:34:56.123' and payload = X'00FF' order by id
+                """, List.of(new Object[]{1}, new Object[]{2})).test(schema);
+    }
+
+    @Test
+    void upsertsLooksUpUpdatesAndDeletesBsonTimestampKeys() throws Exception {
+        var table = mongoTable(List.of(new FieldSchema("id", "TIMESTAMP(3)"),
+                new FieldSchema("label", "VARCHAR")));
+        var schema = schema(table);
+        var collection = collectionClient.getDatabase(TEST_DATABASE).getCollection(collectionName);
+        var key = Date.from(Instant.parse("2024-02-29T12:34:56.123Z"));
+        collection.insertOne(new Document("id", key).append("label", "native"));
+
+        new SqlTestCase("insert into t1 values (timestamp '2024-02-29 12:34:56.123', 'upserted')",
+                List.<Object[]>of(new Object[]{1L})).test(schema);
+        assertEquals(1L, collection.countDocuments());
+        new SqlTestCase("select label from t1 where id = timestamp '2024-02-29 12:34:56.123'",
+                List.<Object[]>of(new Object[]{"upserted"})).test(schema);
+        new SqlTestCase("update t1 set label = 'updated' where id = timestamp '2024-02-29 12:34:56.123'",
+                List.<Object[]>of(new Object[]{1L})).test(schema);
+        Document updated = collection.find(new Document("id", key)).first();
+        assertNotNull(updated);
+        assertEquals("updated", updated.getString("label"));
+        new SqlTestCase("delete from t1 where id = timestamp '2024-02-29 12:34:56.123'",
+                List.<Object[]>of(new Object[]{1L})).test(schema);
+        assertEquals(0L, collection.countDocuments());
+    }
+
+    @Test
+    void adaptsBsonScalarArrayAndMapColumns() throws Exception {
+        var schema = schema(mongoTable(JsonColumnTypes.FIELDS));
+        schema.add("typed_input", JsonColumnTypes.inputTable());
+        new SqlTestCase("insert into t1 select * from typed_input",
+                List.<Object[]>of(new Object[]{2L})).test(schema);
+
+        List<Object[]> expected = JsonColumnTypes.rows();
+        new SqlTestCase("select * from t1 order by id", expected.reversed()).test(schema);
+        new SqlTestCase("select * from t1 where id = " + JsonColumnTypes.LARGE_KEY, expected.subList(0, 1))
+                .test(schema);
     }
 
     @Test

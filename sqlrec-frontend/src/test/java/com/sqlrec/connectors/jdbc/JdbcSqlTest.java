@@ -1,6 +1,7 @@
 package com.sqlrec.connectors.jdbc;
 
 import com.sqlrec.common.config.Consts;
+import com.sqlrec.common.config.SqlRecConfigs;
 import com.sqlrec.common.schema.FieldSchema;
 import com.sqlrec.common.schema.SqlRecTable;
 import com.sqlrec.compiler.CompileManager;
@@ -13,6 +14,7 @@ import com.sqlrec.runtime.ExecuteContextImpl;
 import com.sqlrec.utils.SqlTestCase;
 import com.sqlrec.utils.TableFactoryUtils;
 import org.apache.calcite.DataContext;
+import org.apache.calcite.avatica.util.ByteString;
 import org.apache.calcite.jdbc.CalciteSchema;
 import org.apache.calcite.linq4j.Enumerable;
 import org.apache.calcite.linq4j.Linq4j;
@@ -23,12 +25,16 @@ import org.apache.calcite.schema.impl.AbstractSchema;
 import org.apache.calcite.sql.type.SqlTypeName;
 import org.checkerframework.checker.nullness.qual.Nullable;
 import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
 import java.math.BigDecimal;
 import java.sql.Connection;
 import java.sql.DriverManager;
 import java.sql.Statement;
+import java.time.Instant;
+import java.time.LocalDate;
+import java.time.LocalDateTime;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
@@ -36,12 +42,146 @@ import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 class JdbcSqlTest {
+    @Test
+    void adaptsScalarBinaryAndTemporalColumns() throws Exception {
+        JdbcConfig config = itemsConfig("column_types");
+        config.fieldSchemas = List.of(
+                new FieldSchema("id", "BIGINT"), new FieldSchema("tiny_value", "TINYINT"),
+                new FieldSchema("small_value", "SMALLINT"), new FieldSchema("int_value", "INTEGER"),
+                new FieldSchema("float_value", "FLOAT"), new FieldSchema("double_value", "DOUBLE"),
+                new FieldSchema("amount", "DECIMAL(18, 4)"), new FieldSchema("active", "BOOLEAN"),
+                new FieldSchema("code", "CHAR(2)"), new FieldSchema("label", "VARCHAR(30)"),
+                new FieldSchema("fixed_bytes", "BINARY(2)"), new FieldSchema("payload", "VARBINARY(3)"),
+                new FieldSchema("day_value", "DATE"), new FieldSchema("time_value", "TIME(3)"),
+                new FieldSchema("event_time", "TIMESTAMP(3)"),
+                new FieldSchema("zoned_time", "TIMESTAMP_LTZ(3)"));
+
+        try (var connection = DriverManager.getConnection(config.url);
+             var statement = connection.createStatement()) {
+            statement.execute("""
+                    CREATE TABLE items (
+                        id BIGINT PRIMARY KEY, tiny_value TINYINT, small_value SMALLINT, int_value INTEGER,
+                        float_value REAL, double_value DOUBLE, amount DECIMAL(18, 4), active BOOLEAN,
+                        code CHAR(2), label VARCHAR(30), fixed_bytes BINARY(2), payload VARBINARY(3),
+                        day_value DATE, time_value TIME(3), event_time TIMESTAMP(3),
+                        zoned_time TIMESTAMP(3) WITH TIME ZONE
+                    )
+                    """);
+            statement.execute("""
+                    INSERT INTO items VALUES (
+                        9007199254740993, -128, 32767, -2147483648, 1.25, -2.5,
+                        12345678901234.1250, TRUE, 'AB', '电影', X'00FF', X'80',
+                        DATE '2024-02-29', TIME '12:34:56.123', TIMESTAMP '2024-02-29 12:34:56.123',
+                        TIMESTAMP WITH TIME ZONE '2024-02-29 12:34:56.123+08:00'
+                    )
+                    """);
+            var schema = itemsSchema(config);
+            new SqlTestCase("""
+                    insert into items (id, active, label) values (2, false, '')
+                    """, List.<Object[]>of(new Object[]{1L})).test(schema);
+            new SqlTestCase("""
+                    select id, tiny_value, small_value, int_value, float_value, double_value, amount, active, code, label
+                    from items order by id
+                    """, List.of(
+                    new Object[]{2L, null, null, null, null, null, null, false, null, ""},
+                    new Object[]{9007199254740993L, (byte) -128, (short) 32767, Integer.MIN_VALUE,
+                            1.25d, -2.5d, new BigDecimal("12345678901234.1250"), true, "AB", "电影"})).test(schema);
+            new SqlTestCase("""
+                    select fixed_bytes, payload, day_value, time_value, event_time, zoned_time from items order by id
+                    """, List.of(
+                    new Object[]{null, null, null, null, null, null},
+                    new Object[]{new ByteString(new byte[]{0, (byte) 255}), new ByteString(new byte[]{(byte) 128}),
+                            Math.toIntExact(LocalDate.parse("2024-02-29").toEpochDay()), 45_296_123,
+                            Instant.parse("2024-02-29T12:34:56.123Z").toEpochMilli(),
+                            Instant.parse("2024-02-29T04:34:56.123Z").toEpochMilli()})).test(schema);
+            new SqlTestCase("""
+                    select cast(day_value as varchar), cast(event_time as varchar), octet_length(fixed_bytes)
+                    from items where id = 9007199254740993
+                    """, List.<Object[]>of(new Object[]{"2024-02-29", "2024-02-29 12:34:56", 2})).test(schema);
+            new SqlTestCase("""
+                    select id from items where day_value = date '2024-02-29'
+                        and event_time >= timestamp '2024-02-29 12:34:56.123' and payload = X'80'
+                    """, List.<Object[]>of(new Object[]{9007199254740993L})).test(schema);
+        }
+    }
+
+    @Test
+    @Tag("integration")
+    void postgresDriverBindsAndReadsTypedColumns() throws Exception {
+        String host = SqlRecConfigs.DEFAULT_TEST_IP.getValue();
+        checkExternalDriver(
+                System.getenv().getOrDefault("META_DB_URL", "jdbc:postgresql://" + host + ":30005/sqlrec"),
+                System.getenv().getOrDefault("META_DB_USER", "sqlrec"),
+                System.getenv().getOrDefault("META_DB_PASSWORD", "abc123456"), "bytea", "timestamp(3)");
+    }
+
+    @Test
+    @Tag("integration")
+    void mysqlDriverBindsAndReadsTypedColumns() throws Exception {
+        String url = System.getenv("SQLREC_TEST_MYSQL_URL");
+        assumeTrue(url != null && !url.isBlank(), "Set SQLREC_TEST_MYSQL_URL to run the MySQL driver contract");
+        checkExternalDriver(url, System.getenv().getOrDefault("SQLREC_TEST_MYSQL_USER", "sqlrec"),
+                System.getenv().getOrDefault("SQLREC_TEST_MYSQL_PASSWORD", "abc123456"), "varbinary(8)", "datetime(3)");
+    }
+
+    private static void checkExternalDriver(String url, String user, String password, String binary, String timestamp)
+            throws Exception {
+        JdbcConfig config = itemsConfig("driver_types");
+        config.url = url;
+        config.username = user;
+        config.password = password;
+        config.tableName = "sqlrec_test_types_" + UUID.randomUUID().toString().replace("-", "");
+        config.fieldSchemas = List.of(new FieldSchema("id", "BIGINT"), new FieldSchema("amount", "DECIMAL(18, 4)"),
+                new FieldSchema("payload", "VARBINARY(8)"), new FieldSchema("day_value", "DATE"),
+                new FieldSchema("time_value", "TIME(3)"), new FieldSchema("event_time", "TIMESTAMP(3)"));
+        try (var connection = DriverManager.getConnection(url, user, password);
+             var statement = connection.createStatement()) {
+            try {
+                statement.execute("create table " + config.tableName
+                        + " (id bigint primary key, amount decimal(18, 4), payload " + binary
+                        + ", day_value date, time_value time(3), event_time " + timestamp + ")");
+                var schema = itemsSchema(config);
+                new SqlTestCase("""
+                        insert into items values
+                            (9007199254740993, 12345678901234.1250, X'00FF', date '2024-02-29',
+                             time '12:34:56.123', timestamp '2024-02-29 12:34:56.123'),
+                            (2, null, null, null, null, null)
+                        """, List.<Object[]>of(new Object[]{2L})).test(schema);
+                new SqlTestCase("""
+                        select amount, octet_length(payload), cast(day_value as varchar), time_value,
+                               cast(event_time as varchar)
+                        from items where id = 9007199254740993
+                        """, List.<Object[]>of(new Object[]{new BigDecimal("12345678901234.1250"), 2,
+                        "2024-02-29", 45_296_123, "2024-02-29 12:34:56"})).test(schema);
+                new SqlTestCase("""
+                        select id from items where day_value = date '2024-02-29' and payload = X'00FF'
+                        and time_value = time '12:34:56.123'
+                        """,
+                        List.<Object[]>of(new Object[]{9007199254740993L})).test(schema);
+                new SqlTestCase("select amount, payload, day_value, event_time from items where id = 2",
+                        List.<Object[]>of(new Object[]{null, null, null, null})).test(schema);
+                new SqlTestCase("update items set event_time = timestamp '2024-03-01 00:00:00' "
+                        + "where id = 9007199254740993", List.<Object[]>of(new Object[]{1L})).test(schema);
+                try (var rows = statement.executeQuery("select payload, event_time from " + config.tableName
+                        + " where id = 9007199254740993")) {
+                    assertTrue(rows.next());
+                    assertArrayEquals(new byte[]{0, (byte) 255}, rows.getBytes(1));
+                    assertEquals(LocalDateTime.parse("2024-03-01T00:00:00"), rows.getObject(2, LocalDateTime.class));
+                }
+            } finally {
+                statement.execute("drop table if exists " + config.tableName);
+            }
+        }
+    }
+
     @Test
     void registersJdbcTableFromDdlAndReadsPreciseTypes() throws Exception {
         try (Connection connection = openDatabase(); Statement statement = connection.createStatement()) {

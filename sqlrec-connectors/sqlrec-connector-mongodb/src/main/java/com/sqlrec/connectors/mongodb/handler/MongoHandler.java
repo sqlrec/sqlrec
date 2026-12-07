@@ -8,22 +8,31 @@ import com.mongodb.client.model.ReplaceOneModel;
 import com.mongodb.client.model.ReplaceOptions;
 import com.mongodb.client.model.UpdateOneModel;
 import com.mongodb.client.model.WriteModel;
-import com.sqlrec.common.schema.FieldSchema;
+import com.sqlrec.common.utils.CalciteValueUtils;
+import com.sqlrec.common.utils.DataTypeUtils;
 import com.sqlrec.common.utils.RowTransformUtils;
 import com.sqlrec.connectors.mongodb.config.MongoConfig;
 import com.sqlrec.connectors.mongodb.utils.MongoClientUtils;
+import org.apache.calcite.rel.type.RelDataType;
 import org.apache.calcite.rex.RexNode;
+import org.apache.calcite.sql.type.SqlTypeName;
 import org.bson.Document;
 import org.bson.conversions.Bson;
+import org.bson.types.Binary;
 
 import java.io.Serializable;
 import java.util.*;
+import java.util.function.BiFunction;
+import java.util.stream.Collectors;
+
+import static org.apache.calcite.avatica.util.DateTimeUtils.MILLIS_PER_DAY;
 
 public class MongoHandler implements Serializable {
     private static final long serialVersionUID = 1L;
 
     private final MongoConfig mongoConfig;
     private final MongoFilterTranslator filterTranslator;
+    private transient volatile List<RelDataType> columnTypes;
 
     public MongoHandler(MongoConfig mongoConfig) {
         this.mongoConfig = mongoConfig;
@@ -49,7 +58,7 @@ public class MongoHandler implements Serializable {
 
         MongoCollection<Document> collection = getCollection();
         String primaryKey = mongoConfig.primaryKey;
-        List<Object> keyList = new ArrayList<>(keySet);
+        List<Object> keyList = keySet.stream().map(this::storageKey).collect(Collectors.toList());
 
         Map<Object, List<Object[]>> result = new HashMap<>();
         try (MongoCursor<Document> cursor = collection.find(Filters.in(primaryKey, keyList)).iterator()) {
@@ -64,9 +73,8 @@ public class MongoHandler implements Serializable {
     public boolean upsert(Object[] data) {
         MongoCollection<Document> collection = getCollection();
         Document doc = rowToDocument(data);
-        Object primaryKeyValue = data[mongoConfig.primaryKeyIndex];
         collection.replaceOne(
-                Filters.eq(mongoConfig.primaryKey, primaryKeyValue),
+                primaryKeyFilter(data[mongoConfig.primaryKeyIndex]),
                 doc,
                 new ReplaceOptions().upsert(true)
         );
@@ -75,8 +83,7 @@ public class MongoHandler implements Serializable {
 
     public boolean delete(Object[] data) {
         MongoCollection<Document> collection = getCollection();
-        Object primaryKeyValue = data[mongoConfig.primaryKeyIndex];
-        collection.deleteOne(Filters.eq(mongoConfig.primaryKey, primaryKeyValue));
+        collection.deleteOne(primaryKeyFilter(data[mongoConfig.primaryKeyIndex]));
         return true;
     }
 
@@ -93,7 +100,7 @@ public class MongoHandler implements Serializable {
         List<WriteModel<Document>> writes = new ArrayList<>(records.size());
         for (Object[] data : records) {
             writes.add(new ReplaceOneModel<>(
-                    Filters.eq(mongoConfig.primaryKey, data[mongoConfig.primaryKeyIndex]),
+                    primaryKeyFilter(data[mongoConfig.primaryKeyIndex]),
                     rowToDocument(data),
                     new ReplaceOptions().upsert(true)));
         }
@@ -105,7 +112,6 @@ public class MongoHandler implements Serializable {
         if (oldRows.isEmpty()) {
             return 0;
         }
-        String key = mongoConfig.primaryKey;
         int keyIndex = mongoConfig.primaryKeyIndex;
         int idIndex = documentIdIndex();
         List<WriteModel<Document>> writes = new ArrayList<>(oldRows.size());
@@ -117,7 +123,7 @@ public class MongoHandler implements Serializable {
             }
             Document values = rowToDocument(newRow);
             values.remove("_id");
-            writes.add(new UpdateOneModel<>(Filters.eq(key, oldRow[keyIndex]), new Document("$set", values)));
+            writes.add(new UpdateOneModel<>(primaryKeyFilter(oldRow[keyIndex]), new Document("$set", values)));
         }
         BulkWriteResult result = getCollection().bulkWrite(writes);
         return result.wasAcknowledged() ? result.getMatchedCount() : writes.size();
@@ -139,8 +145,7 @@ public class MongoHandler implements Serializable {
         MongoCollection<Document> collection = getCollection();
         List<WriteModel<Document>> writes = new ArrayList<>(records.size());
         for (Object[] data : records) {
-            writes.add(new DeleteOneModel<>(
-                    Filters.eq(mongoConfig.primaryKey, data[mongoConfig.primaryKeyIndex])));
+            writes.add(new DeleteOneModel<>(primaryKeyFilter(data[mongoConfig.primaryKeyIndex])));
         }
         collection.bulkWrite(writes);
         return true;
@@ -148,16 +153,86 @@ public class MongoHandler implements Serializable {
 
 
     private Object[] documentToRow(Document doc) {
-        return RowTransformUtils.projectRow(mongoConfig.fieldSchemas, field -> doc.get(field.getName()));
+        List<RelDataType> types = columnTypes();
+        Object[] row = new Object[types.size()];
+        for (int i = 0; i < types.size(); i++) {
+            row[i] = adaptColumn(doc.get(mongoConfig.fieldSchemas.get(i).getName()), types.get(i), MongoHandler::fromBson);
+        }
+        return row;
     }
 
     private Document rowToDocument(Object[] row) {
-        List<FieldSchema> schemas = mongoConfig.fieldSchemas;
+        List<RelDataType> types = columnTypes();
         Document doc = new Document();
-        for (int i = 0; i < schemas.size(); i++) {
-            doc.put(schemas.get(i).getName(), row[i]);
+        for (int i = 0; i < types.size(); i++) {
+            doc.put(mongoConfig.fieldSchemas.get(i).getName(), adaptColumn(row[i], types.get(i), MongoHandler::toBson));
         }
         return doc;
+    }
+
+    private List<RelDataType> columnTypes() {
+        if (columnTypes == null) {
+            columnTypes = mongoConfig.fieldSchemas.stream()
+                    .map(field -> DataTypeUtils.getRelDataType(field.getType())).collect(Collectors.toList());
+        }
+        return columnTypes;
+    }
+
+    private Object storageKey(Object value) {
+        if (mongoConfig.fieldSchemas == null || mongoConfig.fieldSchemas.isEmpty()) {
+            return value;
+        }
+        return toBson(value, columnTypes().get(mongoConfig.primaryKeyIndex).getSqlTypeName());
+    }
+
+    private Bson primaryKeyFilter(Object value) {
+        return Filters.eq(mongoConfig.primaryKey, storageKey(value));
+    }
+
+    private static Object adaptColumn(Object value, RelDataType type, BiFunction<Object, SqlTypeName, Object> adapter) {
+        if (type.getSqlTypeName() == SqlTypeName.ARRAY && value instanceof List) {
+            return ((List<?>) value).stream().map(element -> adaptColumn(element, type.getComponentType(), adapter))
+                    .collect(Collectors.toList());
+        }
+        if (type.getSqlTypeName() == SqlTypeName.MAP && value instanceof Map) {
+            Map<Object, Object> converted = new LinkedHashMap<>();
+            ((Map<?, ?>) value).forEach((key, element) ->
+                    converted.put(key, adaptColumn(element, type.getValueType(), adapter)));
+            return converted;
+        }
+        return adapter.apply(value, type.getSqlTypeName());
+    }
+
+    private static Object fromBson(Object value, SqlTypeName type) {
+        if (value == null) {
+            return null;
+        }
+        switch (type) {
+            case DATE: return Math.toIntExact(Math.floorDiv(((Date) value).getTime(), MILLIS_PER_DAY));
+            case TIME: return (int) Math.floorMod(((Date) value).getTime(), MILLIS_PER_DAY);
+            case TIMESTAMP:
+            case TIMESTAMP_WITH_LOCAL_TIME_ZONE: return ((Date) value).getTime();
+            case BINARY:
+            case VARBINARY:
+                return CalciteValueUtils.toCalcite(value instanceof Binary ? ((Binary) value).getData() : value, type);
+            default: return value;
+        }
+    }
+
+    private static Object toBson(Object value, SqlTypeName type) {
+        if (value == null) {
+            return null;
+        }
+        switch (type) {
+            // DATE is epoch days, TIME is milliseconds since midnight, and BSON stores epoch milliseconds.
+            case DATE: return new Date(((Number) value).longValue() * MILLIS_PER_DAY);
+            case TIME:
+            case TIMESTAMP:
+            case TIMESTAMP_WITH_LOCAL_TIME_ZONE: return new Date(((Number) value).longValue());
+            case BINARY:
+            case VARBINARY: return CalciteValueUtils.toJava(value, type);
+            default: return value;
+        }
     }
 
     private MongoCollection<Document> getCollection() {

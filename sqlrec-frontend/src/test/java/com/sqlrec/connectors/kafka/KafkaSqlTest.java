@@ -1,11 +1,13 @@
 package com.sqlrec.connectors.kafka;
 
+import com.google.gson.JsonParser;
 import com.google.protobuf.ByteString;
 import com.sqlrec.common.config.Consts;
 import com.sqlrec.common.config.SqlRecConfigs;
 import com.sqlrec.common.schema.CacheTable;
 import com.sqlrec.common.schema.FieldSchema;
 import com.sqlrec.common.utils.JsonUtils;
+import com.sqlrec.connectors.JsonColumnTypes;
 import com.sqlrec.connectors.kafka.calcite.KafkaCalciteTable;
 import com.sqlrec.connectors.kafka.config.KafkaConfig;
 import com.sqlrec.connectors.kafka.utils.KafkaProducerUtils;
@@ -84,6 +86,30 @@ class KafkaSqlTest {
 
     @Test
     @Tag("integration")
+    void adaptsScalarArrayAndMapColumnsInJsonMessages() throws Exception {
+        createTopic();
+        CalciteSchema schema = schema("json", null, JsonColumnTypes.FIELDS);
+        schema.add("typed_input", JsonColumnTypes.inputTable());
+        new SqlTestCase("insert into t1 select * from typed_input order by id desc",
+                List.<Object[]>of(new Object[]{2L})).test(schema);
+
+        var expected = JsonParser.parseString(JsonColumnTypes.JSON).getAsJsonArray();
+        var messages = readMessages(2).stream()
+                .map(bytes -> JsonParser.parseString(new String(bytes, StandardCharsets.UTF_8)).getAsJsonObject())
+                .toList();
+        for (int i = 0; i < messages.size(); i++) {
+            assertEquals(expected.get(i), messages.get(i));
+        }
+        // Gson's numeric equality can go through double. Verify the exact literals on the wire as well.
+        var first = messages.getFirst();
+        assertEquals("9007199254740993", first.get("id").getAsString());
+        assertEquals("9007199254740993", first.getAsJsonArray("long_values").get(0).getAsString());
+        assertEquals("12345678901234.1250", first.get("amount").getAsString());
+        assertEquals("12345678901234.1250", first.getAsJsonArray("amounts").get(0).getAsString());
+    }
+
+    @Test
+    @Tag("integration")
     void jsonBatchPreservesTypesAndOmitsNullFields() throws Exception {
         createTopic();
         CalciteSchema schema = schema("json", null, List.of(
@@ -109,15 +135,18 @@ class KafkaSqlTest {
         CalciteSchema schema = schema("protobuf", RedisAllTypes.class.getName(), List.of(
                 new FieldSchema("int64_value", "BIGINT"), new FieldSchema("bytes_value", "VARBINARY"),
                 new FieldSchema("status", "VARCHAR"), new FieldSchema("repeated_int32", "ARRAY<INTEGER>"),
+                new FieldSchema("repeated_bytes", "ARRAY<VARBINARY>"),
                 new FieldSchema("attributes", "MAP<VARCHAR, BIGINT>"), new FieldSchema("optional_string", "VARCHAR")),
                 new Object[]{9007199254740993L, new byte[]{0, 10, (byte) 255}, "ACTIVE", List.of(1, -2),
-                        Map.of("counter", 8L), ""},
-                new Object[]{9007199254740994L, new byte[]{(byte) 128}, "DISABLED", List.of(0), Map.of("counter", 0L), null});
+                        List.of(new byte[]{0, (byte) 255}, new byte[0]), Map.of("counter", 8L), ""},
+                new Object[]{9007199254740994L, new byte[]{(byte) 128}, "DISABLED", List.of(0),
+                        List.of(), Map.of("counter", 0L), null});
         new SqlTestCase("insert into t1 select * from input_rows", List.<Object[]>of(new Object[]{2L})).test(schema);
 
         List<byte[]> messages = readMessages(2);
         assertEquals(RedisAllTypes.newBuilder().setInt64Value(9007199254740993L)
                 .setBytesValue(ByteString.fromHex("000aff")).setStatus(RedisAllTypes.Status.ACTIVE)
+                .addRepeatedBytes(ByteString.fromHex("00ff")).addRepeatedBytes(ByteString.EMPTY)
                 .addAllRepeatedInt32(List.of(1, -2)).putAttributes("counter", 8).setOptionalString("").build(),
                 RedisAllTypes.parseFrom(messages.get(0)));
         assertEquals(RedisAllTypes.newBuilder().setInt64Value(9007199254740994L)

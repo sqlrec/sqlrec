@@ -1,16 +1,26 @@
 package com.sqlrec.runtime;
 
+import com.sqlrec.common.config.Consts;
 import com.sqlrec.common.config.SqlRecConfigs;
+import com.sqlrec.common.schema.CacheTable;
+import com.sqlrec.common.utils.DataTypeUtils;
 import com.sqlrec.compiler.CompileManager;
 import com.sqlrec.compiler.SqlFunctionCache;
 import com.sqlrec.schema.CalciteSchemaFactory;
 import com.sqlrec.schema.ConcurrentCalciteSchema;
 import com.sqlrec.schema.JavaFunctionUtils;
 import org.apache.calcite.jdbc.CalciteSchema;
+import org.apache.calcite.linq4j.Linq4j;
+import org.apache.calcite.schema.Table;
+import org.apache.calcite.schema.impl.AbstractSchema;
+import org.apache.calcite.sql.type.SqlTypeName;
 import org.junit.jupiter.api.*;
 
+import java.math.BigDecimal;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
+import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -112,6 +122,82 @@ class SqlCallResultSchemaTest {
             CalciteSchema schema = CalciteSchemaFactory.createCalciteSchema();
             assertArrayEquals(new Object[]{false, 8}, parent.bind(schema, context(schema)).toList().getFirst());
         }
+    }
+
+    @Test
+    void preservesNestedInputAndReturnTypesWithLikeInBothExecutionModes() throws Exception {
+        var populated = new Object[]{1, Arrays.asList(new BigDecimal("12.3400"), null),
+                Map.of("hits", List.of(9007199254740993L))};
+        var empty = new Object[]{2, null, null};
+        registerFixtures(Map.of("nested_input", nestedFixture("nested_input", "DECIMAL(12,4)", "BIGINT",
+                List.of(populated, empty))));
+        compile("nested_echo",
+                "DEFINE INPUT TABLE input_table(id INTEGER, amounts ARRAY<DECIMAL(12,4)>, "
+                        + "buckets MAP<VARCHAR, ARRAY<BIGINT>>)",
+                "RETURN input_table");
+        SqlFunctionBindable parent = compile("nested_caller",
+                "CACHE TABLE seed_table AS SELECT * FROM nested_input",
+                "CACHE TABLE output_table AS CALL GET('callee', 'nested_echo')(seed_table) "
+                        + "LIKE FUNCTION 'nested_echo' PARTITION BY seed_table SIZE 1",
+                "RETURN SELECT * FROM output_table ORDER BY id");
+        var fields = parent.getReturnDataFields();
+        var amount = fields.get(1).getType().getComponentType();
+        assertEquals(SqlTypeName.DECIMAL, amount.getSqlTypeName());
+        assertEquals(12, amount.getPrecision());
+        assertEquals(4, amount.getScale());
+        assertEquals(SqlTypeName.BIGINT, fields.get(2).getType().getValueType().getComponentType().getSqlTypeName());
+
+        for (boolean parallel : List.of(false, true)) {
+            SqlRecConfigs.PARALLELISM_EXEC.setDefaultValue(parallel);
+            CalciteSchema schema = CalciteSchemaFactory.createCalciteSchema();
+            List<Object[]> rows = parent.bind(schema, context(schema)).toList();
+            assertEquals(2, rows.size());
+            assertArrayEquals(populated, rows.getFirst());
+            assertArrayEquals(empty, rows.getLast());
+        }
+    }
+
+    @Test
+    void rejectsMismatchedNestedLikeTypesBeforeExecutingTheChild() throws Exception {
+        List<Object[]> rows = List.<Object[]>of(new Object[]{1, null, null});
+        registerFixtures(Map.of(
+                "expected_types", nestedFixture("expected_types", "DECIMAL(12,4)", "BIGINT", rows),
+                "wrong_array", nestedFixture("wrong_array", "INTEGER", "BIGINT", rows),
+                "wrong_map", nestedFixture("wrong_map", "DECIMAL(12,4)", "INTEGER", rows)));
+        compile("nested_expected", "RETURN SELECT * FROM expected_types");
+        SqlFunctionBindable parent = compile("nested_mismatched_caller",
+                "CACHE TABLE output_table AS CALL GET('callee')() LIKE FUNCTION 'nested_expected'",
+                "RETURN output_table");
+        for (String table : List.of("wrong_array", "wrong_map")) {
+            compile("nested_mismatch", "SET 'child_ran' = 'true'", "RETURN SELECT * FROM " + table);
+            for (boolean parallel : List.of(false, true)) {
+                SqlRecConfigs.PARALLELISM_EXEC.setDefaultValue(parallel);
+                CalciteSchema schema = CalciteSchemaFactory.createCalciteSchema();
+                ExecuteContextImpl execution = context(schema);
+                execution.setVariable("callee", "nested_mismatch");
+                RuntimeException failure = assertThrows(RuntimeException.class, () -> parent.bind(schema, execution));
+                assertTrue(hasMessage(failure, "return schema does not match LIKE"), failure.toString());
+                assertNull(execution.getVariable("child_ran"));
+            }
+        }
+    }
+
+    private static CacheTable nestedFixture(String name, String arrayElement, String mapElement, List<Object[]> rows) {
+        return new CacheTable(name, Linq4j.asEnumerable(rows), List.of(
+                DataTypeUtils.getRelDataTypeField("id", 0, "INTEGER"),
+                DataTypeUtils.getRelDataTypeField("amounts", 1, "ARRAY<" + arrayElement + ">"),
+                DataTypeUtils.getRelDataTypeField("buckets", 2, "MAP<VARCHAR, ARRAY<" + mapElement + ">>")));
+    }
+
+    private static void registerFixtures(Map<String, Table> tables) {
+        CalciteSchema schema = ConcurrentCalciteSchema.createRootSchema();
+        schema.add(Consts.DEFAULT_SCHEMA_NAME, new AbstractSchema() {
+            @Override
+            protected Map<String, Table> getTableMap() {
+                return tables;
+            }
+        });
+        CalciteSchemaFactory.setGlobalSchema(schema);
     }
 
     @Test

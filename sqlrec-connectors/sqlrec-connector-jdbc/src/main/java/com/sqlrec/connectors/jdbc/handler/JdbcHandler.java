@@ -1,5 +1,6 @@
 package com.sqlrec.connectors.jdbc.handler;
 
+import com.sqlrec.common.utils.CalciteValueUtils;
 import com.sqlrec.common.utils.DataTypeUtils;
 import com.sqlrec.common.utils.RowTransformUtils;
 import com.sqlrec.connectors.jdbc.config.JdbcConfig;
@@ -14,19 +15,28 @@ import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Statement;
+import java.time.LocalDate;
+import java.time.LocalDateTime;
+import java.time.LocalTime;
+import java.time.OffsetDateTime;
 import java.util.*;
 import java.util.function.Function;
+import java.util.stream.Collectors;
 
 public class JdbcHandler {
     private final JdbcConfig jdbcConfig;
+    private final List<SqlTypeName> columnTypes;
     private final String arrayColumn;
 
     public JdbcHandler(JdbcConfig jdbcConfig) {
         this.jdbcConfig = jdbcConfig;
+        this.columnTypes = jdbcConfig.fieldSchemas.stream()
+                .map(field -> DataTypeUtils.getRelDataType(field.getType()).getSqlTypeName())
+                .collect(Collectors.toList());
         String firstArrayColumn = null;
-        for (var field : jdbcConfig.fieldSchemas) {
-            if (DataTypeUtils.getRelDataType(field.getType()).getSqlTypeName() == SqlTypeName.ARRAY) {
-                firstArrayColumn = field.getName();
+        for (int i = 0; i < columnTypes.size(); i++) {
+            if (columnTypes.get(i) == SqlTypeName.ARRAY) {
+                firstArrayColumn = jdbcConfig.fieldSchemas.get(i).getName();
                 break;
             }
         }
@@ -47,21 +57,21 @@ public class JdbcHandler {
         JdbcStatement statement = JdbcSqlBuilder.selectByPrimaryKey(
                         jdbcConfig.url, jdbcConfig.tableName, jdbcConfig.fieldSchemas,
                         jdbcConfig.primaryKey, keySet.size())
-                .withParameters(new ArrayList<>(keySet));
+                .withParameters(keySet.stream().map(this::storageKey).collect(Collectors.toList()));
         List<Object[]> rows = query(statement,
                 "Failed to query by primary key from table " + jdbcConfig.tableName);
         return RowTransformUtils.groupRowsByKey(rows, jdbcConfig.primaryKeyIndex);
     }
 
     public boolean upsert(Object[] data) {
-        JdbcStatement statement = upsertTemplate().withParameters(Arrays.asList(data));
+        JdbcStatement statement = upsertTemplate().withParameters(storageValues(data));
         update(statement, "Failed to upsert into table " + jdbcConfig.tableName);
         return true;
     }
 
     public boolean delete(Object[] data) {
         JdbcStatement statement = deleteTemplate()
-                .withParameters(Collections.singletonList(data[jdbcConfig.primaryKeyIndex]));
+                .withParameters(Collections.singletonList(storageKey(data[jdbcConfig.primaryKeyIndex])));
         update(statement, "Failed to delete from table " + jdbcConfig.tableName);
         return true;
     }
@@ -79,7 +89,7 @@ public class JdbcHandler {
         executeBatch(
                 dataList,
                 upsertTemplate(),
-                Arrays::asList,
+                this::storageValues,
                 "Failed to batch upsert into table " + jdbcConfig.tableName
         );
         return true;
@@ -92,7 +102,7 @@ public class JdbcHandler {
         executeBatch(
                 dataList,
                 deleteTemplate(),
-                (Object[] data) -> Collections.singletonList(data[jdbcConfig.primaryKeyIndex]),
+                (Object[] data) -> Collections.singletonList(storageKey(data[jdbcConfig.primaryKeyIndex])),
                 "Failed to batch delete from table " + jdbcConfig.tableName
         );
         return true;
@@ -106,13 +116,25 @@ public class JdbcHandler {
                 jdbcConfig.url, jdbcConfig.tableName, jdbcConfig.fieldSchemas, jdbcConfig.primaryKey);
         List<List<Object>> parameters = new ArrayList<>(oldRows.size());
         for (int i = 0; i < oldRows.size(); i++) {
-            List<Object> values = new ArrayList<>(Arrays.asList(newRows.get(i)));
-            values.add(oldRows.get(i)[jdbcConfig.primaryKeyIndex]);
+            List<Object> values = storageValues(newRows.get(i));
+            values.add(storageKey(oldRows.get(i)[jdbcConfig.primaryKeyIndex]));
             parameters.add(values);
         }
         int[] counts = executeBatch(parameters, template, values -> values,
                 "Failed to batch update table " + jdbcConfig.tableName);
         return Arrays.stream(counts).map(count -> count == Statement.SUCCESS_NO_INFO ? 1 : count).sum();
+    }
+
+    private Object storageKey(Object key) {
+        return CalciteValueUtils.toJava(key, columnTypes.get(jdbcConfig.primaryKeyIndex));
+    }
+
+    private List<Object> storageValues(Object[] row) {
+        List<Object> values = new ArrayList<>(row.length);
+        for (int i = 0; i < row.length; i++) {
+            values.add(CalciteValueUtils.toJava(row[i], columnTypes.get(i)));
+        }
+        return values;
     }
 
     private <T> int[] executeBatch(
@@ -188,7 +210,18 @@ public class JdbcHandler {
         while (rs.next()) {
             Object[] row = new Object[columnCount];
             for (int i = 1; i <= columnCount; i++) {
-                row[i - 1] = rs.getObject(i);
+                SqlTypeName type = columnTypes.get(i - 1);
+                Object value;
+                switch (type) {
+                    case DATE: value = rs.getObject(i, LocalDate.class); break;
+                    case TIME: value = rs.getObject(i, LocalTime.class); break;
+                    case TIMESTAMP: value = rs.getObject(i, LocalDateTime.class); break;
+                    case TIMESTAMP_WITH_LOCAL_TIME_ZONE: value = rs.getObject(i, OffsetDateTime.class); break;
+                    case BINARY:
+                    case VARBINARY: value = rs.getBytes(i); break;
+                    default: value = rs.getObject(i);
+                }
+                row[i - 1] = CalciteValueUtils.toCalcite(value, type);
             }
             rows.add(row);
         }

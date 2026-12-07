@@ -2,6 +2,7 @@ package com.sqlrec.connectors.redis;
 
 import com.sqlrec.common.config.Consts;
 import com.sqlrec.common.config.SqlRecConfigs;
+import com.sqlrec.common.schema.CacheTable;
 import com.sqlrec.common.schema.FieldSchema;
 import com.sqlrec.common.schema.SqlRecKvTable;
 import com.sqlrec.common.schema.SqlRecTable;
@@ -9,6 +10,7 @@ import com.sqlrec.common.utils.DataCheckUtils;
 import com.sqlrec.common.utils.SilenceLoggers;
 import com.sqlrec.compiler.CompileManager;
 import com.sqlrec.compiler.NormalSqlCompiler;
+import com.sqlrec.connectors.JsonColumnTypes;
 import com.sqlrec.connectors.redis.calcite.RedisCalciteTable;
 import com.sqlrec.connectors.redis.client.BaseRedisWrapper;
 import com.sqlrec.connectors.redis.client.RedisClusterWrapper;
@@ -23,6 +25,7 @@ import com.sqlrec.utils.SqlTestCase;
 import io.lettuce.core.cluster.SlotHash;
 import org.apache.calcite.DataContext;
 import org.apache.calcite.jdbc.CalciteSchema;
+import org.apache.calcite.jdbc.JavaTypeFactoryImpl;
 import org.apache.calcite.linq4j.Enumerable;
 import org.apache.calcite.linq4j.Linq4j;
 import org.apache.calcite.rel.type.RelDataType;
@@ -48,6 +51,7 @@ import java.util.UUID;
 import java.util.concurrent.TimeUnit;
 
 import static org.junit.jupiter.api.Assertions.assertAll;
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -309,6 +313,45 @@ class RedisSqlTest {
                         new Object[]{1, "Alice3", 4},
                         new Object[]{1, "Alice3", 3},
                         new Object[]{1, "Alice2", 2})).test(schema);
+    }
+
+    @ParameterizedTest
+    @EnumSource(Mode.class)
+    void adaptsScalarArrayAndMapColumns(Mode mode) throws Exception {
+        List<Object[]> expected = JsonColumnTypes.rows();
+        for (String structure : List.of("json", "list")) {
+            var config = config(mode, structure + "_types", structure, JsonColumnTypes.FIELDS);
+            CalciteSchema schema = sqlSchema(Map.of("items", openTable(config, JsonColumnTypes.LARGE_KEY, 2)));
+            schema.add("typed_input", JsonColumnTypes.inputTable());
+
+            new SqlTestCase("insert into items select * from typed_input",
+                    List.<Object[]>of(new Object[]{2L})).test(schema);
+            new SqlTestCase("select * from items where id = " + JsonColumnTypes.LARGE_KEY, expected.subList(0, 1))
+                    .test(schema);
+            new SqlTestCase("select * from items where id = 2", expected.subList(1, 2)).test(schema);
+        }
+
+        var config = protobufConfig(mode, "binary_types", List.of(
+                new FieldSchema("int64_value", "BIGINT"), new FieldSchema("bytes_value", "VARBINARY"),
+                new FieldSchema("repeated_bytes", "ARRAY<VARBINARY>")));
+        var table = openTable(config, 1);
+        CalciteSchema schema = sqlSchema(Map.of("items", table));
+        byte[] payload = {0, (byte) 255};
+        schema.add("typed_input", new CacheTable("typed_input", Linq4j.asEnumerable(
+                List.<Object[]>of(new Object[]{1L, payload, List.of(payload, new byte[0])})),
+                table.getRowType(new JavaTypeFactoryImpl()).getFieldList()));
+        new SqlTestCase("insert into items select * from typed_input",
+                List.<Object[]>of(new Object[]{1L})).test(schema);
+
+        var query = NormalSqlCompiler.getNormalSqlBindable(
+                "select bytes_value, repeated_bytes from items where int64_value = 1", schema, Consts.DEFAULT_SCHEMA_NAME);
+        var rows = query.bind(schema, new ExecuteContextImpl(schema)).toList();
+        assertEquals(1, rows.size());
+        assertArrayEquals(new byte[]{0, (byte) 255}, (byte[]) rows.getFirst()[0]);
+        List<?> repeatedBytes = (List<?>) rows.getFirst()[1];
+        assertEquals(2, repeatedBytes.size());
+        assertArrayEquals(new byte[]{0, (byte) 255}, (byte[]) repeatedBytes.get(0));
+        assertArrayEquals(new byte[0], (byte[]) repeatedBytes.get(1));
     }
 
     @Test
@@ -792,11 +835,15 @@ class RedisSqlTest {
         fieldSchemas.add(new FieldSchema("status", "VARCHAR"));
         fieldSchemas.add(new FieldSchema("repeated_int32", "ARRAY<INTEGER>"));
         fieldSchemas.add(new FieldSchema("repeated_string", "ARRAY<VARCHAR>"));
-        RedisConfig config = config(Mode.SINGLE, "redis_proto", "json", fieldSchemas);
+        return openTable(protobufConfig(Mode.SINGLE, "redis_proto", fieldSchemas), keys);
+    }
+
+    private RedisConfig protobufConfig(Mode mode, String name, List<FieldSchema> fieldSchemas) {
+        RedisConfig config = config(mode, name, "json", fieldSchemas);
         config.format = "protobuf";
         config.protobufMessageClassName = "com.sqlrec.connectors.redis.proto.RedisAllTypes";
         config.cacheTtl = 0;
-        return openTable(config, keys);
+        return config;
     }
 
     private static final class InputTable extends SqlRecTable implements ScannableTable {

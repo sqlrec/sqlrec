@@ -4,6 +4,7 @@ import com.sqlrec.common.config.Consts;
 import com.sqlrec.common.schema.FieldSchema;
 import com.sqlrec.common.schema.SqlRecTable;
 import com.sqlrec.compiler.NormalSqlCompiler;
+import com.sqlrec.connectors.JsonColumnTypes;
 import com.sqlrec.connectors.filesystem.calcite.FileSystemCalciteTable;
 import com.sqlrec.connectors.filesystem.config.FileSystemConfig;
 import com.sqlrec.runtime.ExecuteContextImpl;
@@ -338,6 +339,24 @@ class FileSystemSqlTest {
                     .add("NAME", SqlTypeName.VARCHAR, 20)
                     .build();
         }
+    }
+
+    @Test
+    void adaptsJsonScalarArrayAndMapColumns(@TempDir Path directory) throws Exception {
+        Path file = Files.writeString(directory.resolve("typed.json"), JsonColumnTypes.JSON);
+        FileSystemConfig config = new FileSystemConfig();
+        config.path = file.toString();
+        config.format = "json";
+        config.primaryKey = "id";
+        config.primaryKeyIndex = 0;
+        config.fieldSchemas = JsonColumnTypes.FIELDS;
+        CalciteSchema schema = CalciteSchema.createRootSchema(false);
+        schema.add(Consts.DEFAULT_SCHEMA_NAME, new AbstractSchema()).add("items", new FileSystemCalciteTable(config));
+
+        List<Object[]> expected = JsonColumnTypes.rows();
+        new SqlTestCase("select * from items order by id", expected.reversed()).test(schema);
+        new SqlTestCase("select * from items where id = " + JsonColumnTypes.LARGE_KEY, expected.subList(0, 1))
+                .test(schema);
     }
 
     @Test

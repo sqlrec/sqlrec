@@ -8,6 +8,7 @@
     "org.apache.flink.sql.parser.ddl.SqlSet"
     "org.apache.flink.sql.parser.ddl.SqlUseDatabase"
     "org.apache.flink.sql.parser.dql.SqlShowTables"
+    "org.apache.flink.sql.parser.type.SqlMapTypeNameSpec"
     "java.util.ArrayList"
     "java.util.List"
   ]
@@ -74,6 +75,7 @@
 
   dataTypeParserMethods: [
     "SqlRecCollectionTypeName()"
+    "SqlRecMapTypeName()"
     "SqlRecAliasTypeName()"
   ]
 

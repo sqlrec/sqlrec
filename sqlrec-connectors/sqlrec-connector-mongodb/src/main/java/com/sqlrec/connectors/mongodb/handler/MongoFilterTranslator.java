@@ -2,6 +2,7 @@ package com.sqlrec.connectors.mongodb.handler;
 
 import com.google.common.collect.BoundType;
 import com.google.common.collect.Range;
+import com.sqlrec.common.utils.CalciteValueUtils;
 import com.sqlrec.common.utils.FilterUtils;
 import com.sqlrec.connectors.mongodb.config.MongoConfig;
 import org.apache.calcite.rex.RexCall;
@@ -213,7 +214,8 @@ final class MongoFilterTranslator {
         String fieldName = getFieldName(fieldNode);
         RexLiteral sargLiteral = getLiteral(call.getOperands().get(1));
         Sarg<?> sarg = sargLiteral == null ? null : sargLiteral.getValueAs(Sarg.class);
-        if (fieldName == null || sarg == null) {
+        if (fieldName == null || sarg == null
+                || CalciteValueUtils.isTemporalOrBinary(fieldNode.getType().getSqlTypeName())) {
             return null;
         }
 
@@ -311,6 +313,12 @@ final class MongoFilterTranslator {
     private Bson buildComparisonFilter(RexCall call, java.util.function.BiFunction<String, Object, Bson> filterFactory) {
         RexNode left = call.getOperands().get(0);
         RexNode right = call.getOperands().get(1);
+
+        // Keep these comparisons in Calcite, where values use SQL's temporal and binary representations.
+        if (CalciteValueUtils.isTemporalOrBinary(left.getType().getSqlTypeName())
+                || CalciteValueUtils.isTemporalOrBinary(right.getType().getSqlTypeName())) {
+            return null;
+        }
 
         String fieldName = getFieldName(left);
         RexLiteral literal = getLiteral(right);

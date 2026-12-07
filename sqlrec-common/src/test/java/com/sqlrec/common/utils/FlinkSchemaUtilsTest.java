@@ -160,6 +160,40 @@ class FlinkSchemaUtilsTest {
     }
 
     @Test
+    void lookupCanBuildCollectionsThatTheSinkCannotReadYet() {
+        DataType decimalArray = DataTypes.ARRAY(DataTypes.DECIMAL(8, 2));
+        DataType boolArray = DataTypes.ARRAY(DataTypes.BOOLEAN());
+        DataType mapType = DataTypes.MAP(DataTypes.STRING(), DataTypes.INT());
+        var types = List.of(decimalArray, boolArray, mapType);
+        var internal = FlinkSchemaUtils.toRowData(new Object[]{
+                Arrays.asList(new BigDecimal("12.34"), null),
+                Arrays.asList(true, null),
+                Collections.singletonMap("one", 1)
+        }, types);
+        assertEquals(new BigDecimal("12.34"), internal.getArray(0).getDecimal(0, 8, 2).toBigDecimal());
+        assertTrue(internal.getArray(0).isNullAt(1));
+        assertTrue(internal.getArray(1).getBoolean(0));
+        assertEquals(1, internal.getMap(2).valueArray().getInt(0));
+
+        for (int i = 0; i < 3; i++) {
+            int index = i;
+            var type = types.get(index).getLogicalType();
+            assertThrows(UnsupportedOperationException.class, () -> FlinkSchemaUtils.typeConversion(type, internal, index));
+            assertNull(FlinkSchemaUtils.typeConversion(type, new GenericRowData(3), index));
+        }
+
+        var emptyOrNullElements = FlinkSchemaUtils.toRowData(new Object[]{
+                Collections.emptyList(), Collections.singletonList(null), Collections.emptyMap()
+        }, types);
+        assertEquals(Collections.emptyList(),
+                FlinkSchemaUtils.typeConversion(decimalArray.getLogicalType(), emptyOrNullElements, 0));
+        assertEquals(Collections.singletonList(null),
+                FlinkSchemaUtils.typeConversion(boolArray.getLogicalType(), emptyOrNullElements, 1));
+        assertThrows(UnsupportedOperationException.class,
+                () -> FlinkSchemaUtils.typeConversion(mapType.getLogicalType(), emptyOrNullElements, 2));
+    }
+
+    @Test
     void recursivelyConvertsCollectionsInMapOrder() {
         Map<String, List<String>> labels = new LinkedHashMap<>();
         labels.put("second", Arrays.asList("child", null));
