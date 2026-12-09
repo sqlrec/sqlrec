@@ -10,6 +10,8 @@ import com.sqlrec.common.utils.DataCheckUtils;
 import com.sqlrec.common.utils.SilenceLoggers;
 import com.sqlrec.compiler.CompileManager;
 import com.sqlrec.compiler.NormalSqlCompiler;
+import com.sqlrec.connectors.ConnectorSqlMatrix;
+import com.sqlrec.connectors.ConnectorSqlMatrix.KeyType;
 import com.sqlrec.connectors.JsonColumnTypes;
 import com.sqlrec.connectors.redis.calcite.RedisCalciteTable;
 import com.sqlrec.connectors.redis.client.BaseRedisWrapper;
@@ -47,6 +49,7 @@ import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.TimeUnit;
 
@@ -799,6 +802,64 @@ class RedisSqlTest {
                 """, List.of(), 2);
     }
 
+    @ParameterizedTest
+    @EnumSource(Mode.class)
+    void comparesRedisLookupPredicatesAndJoinsWithInMemorySql(Mode mode) throws Exception {
+        for (KeyType keyType : KeyType.values()) {
+            var config = config(mode, "matrix_" + keyType.name(), "json", ConnectorSqlMatrix.fields(keyType));
+            var table = openTable(config);
+            ConnectorSqlMatrix.seedKeys(keyType).forEach(key -> keysToDelete.add(new RedisKey(config, key)));
+            var schema = ConnectorSqlMatrix.schema(table);
+            ConnectorSqlMatrix.seed(schema, keyType, false);
+            if (keyType == KeyType.BIGINT) {
+                ConnectorSqlMatrix.assertFilters(schema, true);
+            }
+            ConnectorSqlMatrix.assertJoins(schema, keyType, true);
+            // A right-only ON filter selects a plan that requires an unbounded Redis scan.
+            new SqlTestCase("""
+                    SELECT p.seq, r.id FROM matrix_probes p INNER JOIN matrix_items r
+                    ON p.key_value = r.id AND r.score > 10
+                    """).setExpectedRootCause(new UnsupportedOperationException("scan is not support by redis"))
+                    .setDebugOutput(false).test(schema);
+        }
+    }
+
+    @ParameterizedTest
+    @EnumSource(Mode.class)
+    void checksRedisWriteVisibilityAndPartialMovesWithAndWithoutCache(Mode mode) throws Exception {
+        for (boolean cacheEnabled : List.of(false, true)) {
+            var config = config(mode, "matrix_writes_" + cacheEnabled, "json",
+                    ConnectorSqlMatrix.fields(KeyType.BIGINT));
+            config.maxCacheSize = cacheEnabled ? 32 : 0;
+            config.cacheTtl = cacheEnabled ? 60 : 0;
+            var table = openTable(config, 1, 2, 3, 10, 11, 20, 30, 31);
+            var schema = ConnectorSqlMatrix.schema(table);
+            ConnectorSqlMatrix.assertCachedWrites(schema, table, cacheEnabled);
+            ConnectorSqlMatrix.check(schema, """
+                    INSERT INTO matrix_items VALUES (10, 'first', 100), (20, 'second', 200), (30, 'third', 300)
+                    """, 3L);
+            Set<Object> oldKeys = Set.of(10L, 20L, 30L);
+            table.getByPrimaryKey(oldKeys);
+            assertEquals(cacheEnabled ? oldKeys : Set.of(), table.getCachedByPrimaryKey(oldKeys).keySet());
+
+            var rows = (RedisCalciteTable.RedisCollection) table.getModifiableCollection();
+            var failure = assertThrows(RuntimeException.class, () -> rows.replaceAll(
+                    List.of(new Object[]{10L, "first", 100}, new Object[]{20L, "second", 200},
+                            new Object[]{30L, "third", 300}),
+                    List.of(new Object[]{11L, "moved", 100}, new Object[]{2L, "conflict", 200},
+                            new Object[]{31L, "not applied", 300})));
+            assertTrue(failure.getMessage().contains("destination key already exists"), failure::toString);
+            assertTrue(table.getCachedByPrimaryKey(oldKeys).isEmpty());
+            var stored = table.getByPrimaryKeyImpl(Set.of(2L, 10L, 11L, 20L, 30L, 31L));
+            assertTrue(stored.get(10L).isEmpty());
+            assertTrue(stored.get(31L).isEmpty());
+            assertEquals("second", stored.get(20L).getFirst()[1]);
+            assertEquals("third", stored.get(30L).getFirst()[1]);
+            ConnectorSqlMatrix.check(schema, "SELECT label FROM matrix_items WHERE id = 11", "moved");
+            ConnectorSqlMatrix.check(schema, "SELECT label FROM matrix_items WHERE id = 2", "occupied");
+        }
+    }
+
     private CalciteSchema complexJoinSchema() throws Exception {
         Map<String, Table> tables = Map.of(
                 "users", uncachedTable("users", "json", 1, 2),
@@ -948,5 +1009,5 @@ class RedisSqlTest {
         }
     }
 
-    private record RedisKey(RedisConfig config, long id) {}
+    private record RedisKey(RedisConfig config, Object id) {}
 }

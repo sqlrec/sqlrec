@@ -6,6 +6,8 @@ import com.sqlrec.common.schema.FieldSchema;
 import com.sqlrec.common.schema.SqlRecTable;
 import com.sqlrec.compiler.CompileManager;
 import com.sqlrec.compiler.NormalSqlCompiler;
+import com.sqlrec.connectors.ConnectorSqlMatrix;
+import com.sqlrec.connectors.ConnectorSqlMatrix.KeyType;
 import com.sqlrec.connectors.jdbc.calcite.JdbcCalciteTable;
 import com.sqlrec.connectors.jdbc.config.JdbcConfig;
 import com.sqlrec.connectors.jdbc.utils.JdbcDataSourceUtils;
@@ -27,10 +29,14 @@ import org.checkerframework.checker.nullness.qual.Nullable;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import java.math.BigDecimal;
 import java.sql.Connection;
 import java.sql.DriverManager;
+import java.sql.SQLException;
 import java.sql.Statement;
 import java.time.Instant;
 import java.time.LocalDate;
@@ -44,6 +50,7 @@ import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -489,6 +496,54 @@ class JdbcSqlTest {
                 assertEquals("keep", rows.getString(1));
             }
         }
+    }
+
+    @ParameterizedTest
+    @EnumSource(KeyType.class)
+    void comparesJdbcPredicatesAndJoinsWithInMemorySql(KeyType keyType) throws Exception {
+        JdbcConfig config = matrixConfig(keyType, false);
+        try (var connection = DriverManager.getConnection(config.url); var statement = connection.createStatement()) {
+            statement.execute("create table items (id " + keyType.name() + " primary key, label varchar, score int)");
+            var schema = ConnectorSqlMatrix.schema(new JdbcCalciteTable(config));
+            ConnectorSqlMatrix.seed(schema, keyType, false);
+            if (keyType == KeyType.BIGINT) {
+                ConnectorSqlMatrix.assertFilters(schema, false);
+            }
+            ConnectorSqlMatrix.assertJoins(schema, keyType, false);
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void checksJdbcWriteVisibilityAndBatchRollbackWithAndWithoutCache(boolean cacheEnabled) throws Exception {
+        JdbcConfig config = matrixConfig(KeyType.BIGINT, cacheEnabled);
+        try (var connection = DriverManager.getConnection(config.url); var statement = connection.createStatement()) {
+            statement.execute("create table items (id bigint primary key, label varchar, score int unique)");
+            var table = new JdbcCalciteTable(config);
+            var schema = ConnectorSqlMatrix.schema(table);
+            ConnectorSqlMatrix.assertCachedWrites(schema, table, cacheEnabled);
+
+            new SqlTestCase("""
+                    INSERT INTO matrix_items VALUES (10, 'before failure', 100), (11, 'conflict', 20),
+                                                   (12, 'after failure', 120)
+                    """).setExpectedRootCause(new SQLException("Unique index or primary key violation"))
+                    .setDebugOutput(false).test(schema);
+            ConnectorSqlMatrix.check(schema, "SELECT id FROM matrix_items ORDER BY id", 2L);
+            try (var rows = statement.executeQuery("SELECT id, label FROM items ORDER BY id")) {
+                assertTrue(rows.next());
+                assertEquals(2L, rows.getLong(1));
+                assertEquals("occupied", rows.getString(2));
+                assertFalse(rows.next());
+            }
+        }
+    }
+
+    private static JdbcConfig matrixConfig(KeyType keyType, boolean cacheEnabled) {
+        JdbcConfig config = itemsConfig("sql_matrix");
+        config.fieldSchemas = ConnectorSqlMatrix.fields(keyType);
+        config.maxCacheSize = cacheEnabled ? 32 : 0;
+        config.cacheTtl = cacheEnabled ? 60 : 0;
+        return config;
     }
 
     private static JdbcConfig itemsConfig(String database) {

@@ -11,6 +11,8 @@ import com.sqlrec.common.schema.CacheTable;
 import com.sqlrec.common.schema.FieldSchema;
 import com.sqlrec.common.schema.SqlRecTable;
 import com.sqlrec.compiler.NormalSqlCompiler;
+import com.sqlrec.connectors.ConnectorSqlMatrix;
+import com.sqlrec.connectors.ConnectorSqlMatrix.KeyType;
 import com.sqlrec.connectors.JsonColumnTypes;
 import com.sqlrec.connectors.mongodb.calcite.MongoCalciteTable;
 import com.sqlrec.connectors.mongodb.config.MongoConfig;
@@ -35,6 +37,9 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import java.time.Instant;
 import java.util.ArrayList;
@@ -321,6 +326,46 @@ class MongoDbSqlTest {
         new SqlTestCase("select * from t1 where score >= 3.125 and active = true and note is null",
                 List.<Object[]>of(new Object[]{9007199254740993L, "电影", 3.125d, true,
                         List.of("red", "blue"), Map.of("views", 7L), null})).test(schema);
+    }
+
+    @ParameterizedTest
+    @EnumSource(KeyType.class)
+    void comparesMongoPredicatesAndJoinsWithInMemorySql(KeyType keyType) throws Exception {
+        var table = mongoTable(ConnectorSqlMatrix.fields(keyType), 0);
+        var schema = ConnectorSqlMatrix.schema(table);
+        ConnectorSqlMatrix.seed(schema, keyType, false);
+        if (keyType == KeyType.BIGINT) {
+            ConnectorSqlMatrix.assertFilters(schema, false);
+        }
+        ConnectorSqlMatrix.assertJoins(schema, keyType, false);
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void checksMongoWriteVisibilityAndOrderedBatchFailureWithAndWithoutCache(boolean cacheEnabled) throws Exception {
+        var table = mongoTable(ConnectorSqlMatrix.fields(KeyType.BIGINT), cacheEnabled ? 32 : 0);
+        var schema = ConnectorSqlMatrix.schema(table);
+        ConnectorSqlMatrix.assertCachedWrites(schema, table, cacheEnabled);
+        ConnectorSqlMatrix.check(schema, """
+                INSERT INTO matrix_items VALUES (10, 'first', 100), (20, 'second', 200), (30, 'third', 300)
+                """, 3L);
+        Set<Object> oldKeys = Set.of(10L, 20L, 30L);
+        table.getByPrimaryKey(oldKeys);
+        assertEquals(cacheEnabled ? oldKeys : Set.of(), table.getCachedByPrimaryKey(oldKeys).keySet());
+
+        var rows = (MongoCalciteTable.MongoCollection) table.getModifiableCollection();
+        var failure = assertThrows(MongoBulkWriteException.class, () -> rows.replaceAll(
+                List.of(new Object[]{10L, "first", 100}, new Object[]{20L, "second", 200},
+                        new Object[]{30L, "third", 300}),
+                List.of(new Object[]{11L, "moved", 100}, new Object[]{2L, "conflict", 200},
+                        new Object[]{31L, "not applied", 300})));
+        assertEquals(11000, failure.getWriteErrors().getFirst().getCode());
+        assertTrue(table.getCachedByPrimaryKey(oldKeys).isEmpty());
+        ConnectorSqlMatrix.check(schema, "SELECT id FROM matrix_items ORDER BY id", 2L, 11L, 20L, 30L);
+        var moved = collection().find(new Document("id", 11L)).first();
+        assertNotNull(moved);
+        assertEquals("moved", moved.getString("label"));
+        ConnectorSqlMatrix.check(schema, "SELECT label FROM matrix_items WHERE id >= 20 ORDER BY id", "second", "third");
     }
 
     private static CalciteSchema schema(MongoCalciteTable table) {

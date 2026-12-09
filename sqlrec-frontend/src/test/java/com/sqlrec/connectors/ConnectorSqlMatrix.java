@@ -1,0 +1,145 @@
+package com.sqlrec.connectors;
+
+import com.sqlrec.common.config.Consts;
+import com.sqlrec.common.schema.CacheTable;
+import com.sqlrec.common.schema.FieldSchema;
+import com.sqlrec.common.schema.SqlRecKvTable;
+import com.sqlrec.common.utils.DataTypeUtils;
+import com.sqlrec.compiler.NormalSqlCompiler;
+import com.sqlrec.runtime.ExecuteContextImpl;
+import com.sqlrec.utils.SqlTestCase;
+import org.apache.calcite.jdbc.CalciteSchema;
+import org.apache.calcite.jdbc.JavaTypeFactoryImpl;
+import org.apache.calcite.linq4j.Linq4j;
+import org.apache.calcite.schema.Table;
+import org.apache.calcite.schema.impl.AbstractSchema;
+
+import java.util.Arrays;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+public final class ConnectorSqlMatrix {
+    private static final String ITEMS = "matrix_items";
+    private static final String REFERENCE = "matrix_reference";
+    private static final List<String> PREDICATES = List.of(
+            "r.score NOT IN (10, NULL)",
+            "r.score NOT IN (10, 20)",
+            "r.score = 10 OR CHAR_LENGTH(r.label) = 6",
+            "r.score BETWEEN 10 AND 20",
+            "r.label LIKE 'A!_%' ESCAPE '!'",
+            "r.score IS NULL OR r.label IS NULL");
+
+    private ConnectorSqlMatrix() {}
+
+    public enum KeyType {
+        BIGINT, VARCHAR;
+
+        public Object key(long id) {
+            return this == BIGINT ? id : "key-" + id;
+        }
+    }
+
+    public static List<FieldSchema> fields(KeyType keyType) {
+        return List.of(new FieldSchema("id", keyType.name()), new FieldSchema("label", "VARCHAR"),
+                new FieldSchema("score", "INTEGER"));
+    }
+
+    public static List<Object> seedKeys(KeyType keyType) {
+        return List.of(keyType.key(1), keyType.key(2), keyType.key(3), keyType.key(4), keyType.key(5), keyType.key(6));
+    }
+
+    public static CalciteSchema schema(SqlRecKvTable items) {
+        var schema = CalciteSchema.createRootSchema(false);
+        schema.add(Consts.DEFAULT_SCHEMA_NAME, new AbstractSchema()).add(ITEMS, items);
+        return schema;
+    }
+
+    public static void seed(CalciteSchema schema, KeyType keyType, boolean withEmbedding) throws Exception {
+        List<Object[]> rows = List.of(
+                new Object[]{keyType.key(1), "A_one", 10},
+                new Object[]{keyType.key(2), "A_two", 20},
+                new Object[]{keyType.key(3), "AX", 30},
+                new Object[]{keyType.key(4), "B_four", null},
+                new Object[]{keyType.key(5), null, 10},
+                new Object[]{keyType.key(6), "电影", 0});
+        addTable(schema, REFERENCE, fields(keyType), rows);
+        String embedding = withEmbedding ? ", ARRAY[CAST(1 AS FLOAT), CAST(0 AS FLOAT)]" : "";
+        check(schema, "INSERT INTO " + ITEMS + " SELECT id, label, score" + embedding + " FROM " + REFERENCE,
+                6L);
+    }
+
+    public static void assertFilters(CalciteSchema schema, boolean lookupOnly) throws Exception {
+        addTable(schema, "matrix_candidates", List.of(new FieldSchema("key_value", "BIGINT")),
+                seedKeys(KeyType.BIGINT).stream().map(key -> new Object[]{key}).toList());
+        String from = lookupOnly ? "matrix_candidates c JOIN %s r ON c.key_value = r.id" : "%s r";
+        for (String predicate : PREDICATES) {
+            assertSameRows(schema, "SELECT r.id FROM " + from + " WHERE " + predicate + " ORDER BY r.id");
+        }
+    }
+
+    public static void assertJoins(CalciteSchema schema, KeyType keyType, boolean lookupOnly) throws Exception {
+        // The numeric probe is INTEGER even though the stored key is BIGINT.
+        Object first = keyType == KeyType.BIGINT ? (Object) 1 : keyType.key(1);
+        Object third = keyType == KeyType.BIGINT ? (Object) 3 : keyType.key(3);
+        Object missing = keyType == KeyType.BIGINT ? (Object) 99 : keyType.key(99);
+        addTable(schema, "matrix_probes", List.of(new FieldSchema("seq", "INTEGER"),
+                new FieldSchema("key_value", keyType == KeyType.BIGINT ? "INTEGER" : "VARCHAR")), List.of(
+                new Object[]{1, first}, new Object[]{2, first}, new Object[]{3, missing},
+                new Object[]{4, null}, new Object[]{5, third}));
+
+        for (String join : List.of("INNER JOIN", "LEFT JOIN")) {
+            String sql = "SELECT p.seq, r.id, r.label FROM matrix_probes p " + join
+                    + " %s r ON p.key_value = r.id";
+            assertSameRows(schema, sql + " ORDER BY p.seq");
+            if (!lookupOnly) {
+                assertSameRows(schema, sql + " AND r.score > 10 ORDER BY p.seq");
+            }
+            assertSameRows(schema, sql + " WHERE r.score > 10 ORDER BY p.seq");
+        }
+    }
+
+    public static void assertCachedWrites(CalciteSchema schema, SqlRecKvTable table, boolean cacheEnabled)
+            throws Exception {
+        Set<Object> original = Set.of(1L);
+        Set<Object> moved = Set.of(3L);
+        check(schema, "INSERT INTO matrix_items VALUES (1, 'initial', 10), (2, 'occupied', 20)", 2L);
+        check(schema, "SELECT label FROM matrix_items WHERE id = 1", "initial");
+        assertEquals(cacheEnabled ? original : Set.of(), table.getCachedByPrimaryKey(original).keySet());
+
+        check(schema, "INSERT INTO matrix_items VALUES (1, 'upserted', 10)", 1L);
+        assertTrue(table.getCachedByPrimaryKey(original).isEmpty());
+        check(schema, "SELECT label FROM matrix_items WHERE id = 1", "upserted");
+        check(schema, "UPDATE matrix_items SET label = 'updated' WHERE id = 1", 1L);
+        assertTrue(table.getCachedByPrimaryKey(original).isEmpty());
+        check(schema, "SELECT label FROM matrix_items WHERE id = 1", "updated");
+        check(schema, "UPDATE matrix_items SET id = 3 WHERE id = 1", 1L);
+        assertTrue(table.getCachedByPrimaryKey(original).isEmpty());
+        check(schema, "SELECT label FROM matrix_items WHERE id = 1");
+        check(schema, "SELECT label FROM matrix_items WHERE id = 3", "updated");
+        check(schema, "DELETE FROM matrix_items WHERE id = 3", 1L);
+        assertTrue(table.getCachedByPrimaryKey(moved).isEmpty());
+        check(schema, "SELECT label FROM matrix_items WHERE id = 3");
+    }
+
+    public static void check(CalciteSchema schema, String sql, Object... expected) throws Exception {
+        new SqlTestCase(sql, Arrays.stream(expected).map(value -> new Object[]{value}).toList())
+                .setDebugOutput(false).test(schema);
+    }
+
+    private static void assertSameRows(CalciteSchema schema, String sql) throws Exception {
+        var reference = NormalSqlCompiler.getNormalSqlBindable(
+                sql.replace("%s", REFERENCE), schema, Consts.DEFAULT_SCHEMA_NAME);
+        List<Object[]> expected = reference.bind(schema, new ExecuteContextImpl(schema)).toList();
+        new SqlTestCase(sql.replace("%s", ITEMS), expected).setDebugOutput(false).test(schema);
+    }
+
+    private static void addTable(CalciteSchema schema, String name, List<FieldSchema> fields, List<Object[]> rows) {
+        Table table = new CacheTable(name, Linq4j.asEnumerable(rows),
+                DataTypeUtils.getRelDataType(new JavaTypeFactoryImpl(), fields).getFieldList());
+        schema.getSubSchema(Consts.DEFAULT_SCHEMA_NAME, false).add(name, table);
+    }
+}

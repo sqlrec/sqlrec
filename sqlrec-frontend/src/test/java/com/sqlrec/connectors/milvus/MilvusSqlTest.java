@@ -6,6 +6,8 @@ import com.sqlrec.common.schema.CacheTable;
 import com.sqlrec.common.schema.FieldSchema;
 import com.sqlrec.common.schema.SqlRecTable;
 import com.sqlrec.compiler.CompileManager;
+import com.sqlrec.connectors.ConnectorSqlMatrix;
+import com.sqlrec.connectors.ConnectorSqlMatrix.KeyType;
 import com.sqlrec.connectors.milvus.calcite.MilvusCalciteTable;
 import com.sqlrec.connectors.milvus.config.MilvusConfig;
 import com.sqlrec.runtime.ExecuteContextImpl;
@@ -16,6 +18,7 @@ import io.milvus.v2.client.MilvusClientV2;
 import io.milvus.v2.common.ConsistencyLevel;
 import io.milvus.v2.common.DataType;
 import io.milvus.v2.common.IndexParam;
+import io.milvus.v2.exception.MilvusClientException;
 import io.milvus.v2.service.collection.request.CreateCollectionReq;
 import io.milvus.v2.service.collection.request.DropCollectionReq;
 import io.milvus.v2.service.collection.request.HasCollectionReq;
@@ -36,6 +39,8 @@ import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 
 import java.util.*;
 import java.util.stream.Collectors;
@@ -686,6 +691,95 @@ class MilvusSqlTest {
             return types.builder().add("id", SqlTypeName.BIGINT).add("category", SqlTypeName.VARCHAR)
                     .add("embedding", types.createArrayType(types.createSqlType(SqlTypeName.FLOAT), -1)).build();
         }
+    }
+
+    @ParameterizedTest
+    @EnumSource(KeyType.class)
+    void comparesMilvusPredicatesAndJoinsWithInMemorySql(KeyType keyType) throws Exception {
+        var config = matrixConfig(keyType);
+        var client = connect();
+        try {
+            createMatrixCollection(client, config, keyType);
+            var schema = ConnectorSqlMatrix.schema(new MilvusCalciteTable(config));
+            ConnectorSqlMatrix.seed(schema, keyType, true);
+            if (keyType == KeyType.BIGINT) {
+                ConnectorSqlMatrix.assertFilters(schema, false);
+            }
+            ConnectorSqlMatrix.assertJoins(schema, keyType, false);
+        } finally {
+            dropCollection(client, config.collection);
+        }
+    }
+
+    @Test
+    void checksMilvusWriteVisibilityAndCompletedBatchBeforeFailure() throws Exception {
+        var config = matrixConfig(KeyType.BIGINT);
+        config.batchSize = 1;
+        var client = connect();
+        try {
+            createMatrixCollection(client, config, KeyType.BIGINT);
+            var table = new MilvusCalciteTable(config);
+            var schema = ConnectorSqlMatrix.schema(table);
+            ConnectorSqlMatrix.check(schema, """
+                    INSERT INTO matrix_items VALUES (1, 'initial', 10, ARRAY[CAST(1 AS FLOAT), CAST(0 AS FLOAT)])
+                    """, 1L);
+            ConnectorSqlMatrix.check(schema, "SELECT label FROM matrix_items WHERE id = 1", "initial");
+            ConnectorSqlMatrix.check(schema, """
+                    INSERT INTO matrix_items VALUES (1, 'upserted', 10, ARRAY[CAST(1 AS FLOAT), CAST(0 AS FLOAT)])
+                    """, 1L);
+            ConnectorSqlMatrix.check(schema, "SELECT label FROM matrix_items WHERE id = 1", "upserted");
+            ConnectorSqlMatrix.check(schema, "UPDATE matrix_items SET label = 'updated' WHERE id = 1", 1L);
+            ConnectorSqlMatrix.check(schema, "SELECT label FROM matrix_items WHERE id = 1", "updated");
+            ConnectorSqlMatrix.check(schema, "DELETE FROM matrix_items WHERE id = 1", 1L);
+            ConnectorSqlMatrix.check(schema, "SELECT label FROM matrix_items WHERE id = 1");
+
+            var rows = (MilvusCalciteTable.MilvusCollection) table.getModifiableCollection();
+            var failure = assertThrows(MilvusClientException.class, () -> rows.addAll(List.of(
+                    new Object[]{10L, "first", 100, List.of(1d, 0d)},
+                    new Object[]{20L, "invalid dimension", 200, List.of(1d)},
+                    new Object[]{30L, "not applied", 300, List.of(0d, 1d)})));
+            assertTrue(failure.getMessage().contains("Incorrect dimension for field 'embedding'"), failure::toString);
+            assertEquals(Set.of(10L), table.getByPrimaryKeyImpl(Set.of(10L, 20L, 30L)).keySet());
+            ConnectorSqlMatrix.check(schema, "SELECT id FROM matrix_items ORDER BY id", 10L);
+        } finally {
+            dropCollection(client, config.collection);
+        }
+    }
+
+    private static MilvusConfig matrixConfig(KeyType keyType) {
+        var config = new MilvusConfig();
+        config.url = MILVUS_URL;
+        config.token = "root:Milvus";
+        config.database = "default";
+        config.collection = "sqlrec_matrix_" + UUID.randomUUID().toString().replace("-", "");
+        config.primaryKey = "id";
+        config.primaryKeyIndex = 0;
+        config.fieldSchemas = new ArrayList<>(ConnectorSqlMatrix.fields(keyType));
+        config.fieldSchemas.add(new FieldSchema("embedding", "ARRAY<FLOAT>"));
+        return config;
+    }
+
+    private static void createMatrixCollection(MilvusClientV2 client, MilvusConfig config, KeyType keyType) {
+        var key = CreateCollectionReq.FieldSchema.builder().name("id").isPrimaryKey(true).autoID(false);
+        if (keyType == KeyType.BIGINT) {
+            key.dataType(DataType.Int64);
+        } else {
+            key.dataType(DataType.VarChar).maxLength(32);
+        }
+        var fields = List.of(key.build(),
+                CreateCollectionReq.FieldSchema.builder().name("label").dataType(DataType.VarChar)
+                        .maxLength(64).isNullable(true).build(),
+                CreateCollectionReq.FieldSchema.builder().name("score").dataType(DataType.Int32)
+                        .isNullable(true).build(),
+                CreateCollectionReq.FieldSchema.builder().name("embedding").dataType(DataType.FloatVector)
+                        .dimension(2).build());
+        client.createCollection(CreateCollectionReq.builder().databaseName(config.database)
+                .collectionName(config.collection)
+                .collectionSchema(CreateCollectionReq.CollectionSchema.builder().fieldSchemaList(fields).build())
+                .consistencyLevel(ConsistencyLevel.STRONG)
+                .indexParams(List.of(IndexParam.builder().fieldName("embedding").indexName("embedding")
+                        .indexType(IndexParam.IndexType.FLAT).metricType(IndexParam.MetricType.COSINE).build()))
+                .build());
     }
 
     private static CalciteSchema movieSchema() throws Exception {
