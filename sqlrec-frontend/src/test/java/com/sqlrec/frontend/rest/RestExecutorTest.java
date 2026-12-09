@@ -3,11 +3,15 @@ package com.sqlrec.frontend.rest;
 import com.sqlrec.common.utils.SilenceLoggers;
 import com.sqlrec.common.config.SqlRecConfigs;
 import com.sqlrec.common.utils.JsonUtils;
+import com.google.gson.JsonNull;
+import com.google.gson.JsonObject;
 import com.google.gson.JsonParseException;
+import com.google.gson.JsonParser;
 import com.sqlrec.common.config.Consts;
 import com.sqlrec.common.rest.ExecuteData;
 import com.sqlrec.common.runtime.ExecuteContext;
 import com.sqlrec.common.schema.CacheTable;
+import com.sqlrec.common.schema.FieldSchema;
 import com.sqlrec.common.utils.DataTypeUtils;
 import com.sqlrec.common.utils.MetricsUtils;
 import com.sqlrec.common.utils.RowTransformUtils;
@@ -30,13 +34,19 @@ import io.netty.handler.codec.http.HttpMethod;
 import io.netty.handler.codec.http.HttpResponseStatus;
 import io.netty.handler.codec.http.HttpVersion;
 import io.netty.util.CharsetUtil;
+import org.apache.calcite.avatica.util.ByteString;
 import org.apache.calcite.jdbc.CalciteSchema;
+import org.apache.calcite.jdbc.JavaTypeFactoryImpl;
 import org.apache.calcite.linq4j.Linq4j;
 import org.apache.calcite.sql.type.SqlTypeName;
 import org.junit.jupiter.api.Test;
 import org.mockito.MockedConstruction;
 import org.mockito.MockedStatic;
 
+import java.math.BigDecimal;
+import java.time.Instant;
+import java.time.LocalDate;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
 import java.util.Map;
@@ -46,6 +56,107 @@ import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
 class RestExecutorTest {
+    private static final String TYPED_JSON_ROW = """
+            {
+              "tiny_value": -128,
+              "small_value": 32767,
+              "int_value": -2147483648,
+              "long_value": 9007199254740993,
+              "float_value": 1.25,
+              "double_value": -2.5,
+              "amount": 12345678901234.1250,
+              "active": false,
+              "code": "AB",
+              "label": "电影",
+              "empty_text": "",
+              "day_value": "2024-02-29",
+              "time_value": "12:34:56.123",
+              "midnight": "00:00:00",
+              "days": ["1969-12-31", null],
+              "times": {"last": "23:59:59.120"},
+              "event_time": 1709210096123,
+              "zoned_time": 1709181296123,
+              "fixed_bytes": [0, -1],
+              "payload": [-128],
+              "labels": ["电影", null],
+              "matrix": [[7, 8], [], null],
+              "buckets": {"hits": [3, null], "empty": []},
+              "empty_map": {}
+            }
+            """;
+
+    @Test
+    void sqlApiReturnsTypedJsonAndOmitsNullColumns() {
+        CacheTable result = typedResult();
+        try (var executors = mockConstruction(SqlExecutor.class, (executor, construction) -> {
+            when(executor.executeSql("SELECT * FROM typed_result")).thenReturn(result);
+            ExecuteContext context = mock(ExecuteContext.class);
+            when(context.getVariables()).thenReturn(Map.of());
+            when(executor.getExecuteContext()).thenReturn(context);
+        })) {
+            String json = postJson("/sql/v1", "{\"sqls\":[\"SELECT * FROM typed_result\"]}", HttpResponseStatus.OK);
+            var statements = JsonParser.parseString(json).getAsJsonObject().getAsJsonArray("data");
+            assertEquals(1, statements.size());
+            assertTypedJsonRow(statements.get(0).getAsJsonObject(), JsonParser.parseString(TYPED_JSON_ROW).getAsJsonObject());
+        }
+    }
+
+    @Test
+    void functionApiReturnsTypedJsonAndKeepsNullColumns() throws Exception {
+        CacheTable result = typedResult();
+        try (FunctionFixture fixture = new FunctionFixture()) {
+            when(fixture.proxy.getReturnDataFields()).thenReturn(result.getDataFields());
+            when(fixture.proxy.bind(any(), any())).thenReturn(result.scan(null));
+
+            String json = postFunctionApi("{}", HttpResponseStatus.OK);
+            JsonObject expected = JsonParser.parseString(TYPED_JSON_ROW).getAsJsonObject();
+            expected.add("missing", JsonNull.INSTANCE);
+            assertTypedJsonRow(JsonParser.parseString(json).getAsJsonObject(), expected);
+        }
+    }
+
+    private static void assertTypedJsonRow(JsonObject result, JsonObject expected) {
+        var rows = result.getAsJsonArray("data");
+        assertNotNull(rows, result::toString);
+        assertEquals(1, rows.size());
+        JsonObject row = rows.get(0).getAsJsonObject();
+        assertEquals(expected, row);
+        // JsonPrimitive equality can compare numbers as doubles and miss changes to these literals.
+        assertEquals("9007199254740993", row.get("long_value").getAsString());
+        assertEquals("12345678901234.1250", row.get("amount").getAsString());
+    }
+
+    private static CacheTable typedResult() {
+        var fields = DataTypeUtils.getRelDataType(new JavaTypeFactoryImpl(), List.of(
+                new FieldSchema("tiny_value", "TINYINT"), new FieldSchema("small_value", "SMALLINT"),
+                new FieldSchema("int_value", "INTEGER"), new FieldSchema("long_value", "BIGINT"),
+                new FieldSchema("float_value", "FLOAT"), new FieldSchema("double_value", "DOUBLE"),
+                new FieldSchema("amount", "DECIMAL(18,4)"), new FieldSchema("active", "BOOLEAN"),
+                new FieldSchema("code", "CHAR(2)"), new FieldSchema("label", "VARCHAR"),
+                new FieldSchema("empty_text", "VARCHAR"), new FieldSchema("day_value", "DATE"),
+                new FieldSchema("time_value", "TIME(3)"), new FieldSchema("midnight", "TIME"),
+                new FieldSchema("days", "ARRAY<DATE>"), new FieldSchema("times", "MAP<VARCHAR, TIME(3)>"),
+                new FieldSchema("event_time", "TIMESTAMP(3)"),
+                new FieldSchema("zoned_time", "TIMESTAMP_LTZ(3)"),
+                new FieldSchema("fixed_bytes", "BINARY(2)"), new FieldSchema("payload", "VARBINARY"),
+                new FieldSchema("labels", "ARRAY<VARCHAR>"), new FieldSchema("matrix", "ARRAY<ARRAY<INTEGER>>"),
+                new FieldSchema("buckets", "MAP<VARCHAR, ARRAY<BIGINT>>"),
+                new FieldSchema("empty_map", "MAP<VARCHAR, INTEGER>"), new FieldSchema("missing", "VARCHAR")))
+                .getFieldList();
+        Object[] row = {
+                (byte) -128, (short) 32767, Integer.MIN_VALUE, 9007199254740993L, 1.25d, -2.5d,
+                new BigDecimal("12345678901234.1250"), false, "AB", "电影", "",
+                Math.toIntExact(LocalDate.parse("2024-02-29").toEpochDay()), 45_296_123, 0,
+                Arrays.asList(-1, null), Map.of("last", 86_399_120),
+                Instant.parse("2024-02-29T12:34:56.123Z").toEpochMilli(),
+                Instant.parse("2024-02-29T12:34:56.123+08:00").toEpochMilli(),
+                new ByteString(new byte[]{0, (byte) 255}), new ByteString(new byte[]{(byte) 128}),
+                Arrays.asList("电影", null), Arrays.asList(List.of(7, 8), List.of(), null),
+                Map.of("hits", Arrays.asList(3L, null), "empty", List.of()), Map.of(), null
+        };
+        return new CacheTable("typed_result", Linq4j.singletonEnumerable(row), fields);
+    }
+
     @Test
     void functionApiPreservesAllNullColumnsForTheCallersLikeSchema() throws Exception {
         try (FunctionFixture fixture = new FunctionFixture()) {
@@ -88,9 +199,13 @@ class RestExecutorTest {
     }
 
     private static String postFunctionApi(String body, HttpResponseStatus expectedStatus) {
+        return postJson("/api/v1/example", body, expectedStatus);
+    }
+
+    private static String postJson(String path, String body, HttpResponseStatus expectedStatus) {
         EmbeddedChannel channel = new EmbeddedChannel(new HttpServerHandler());
         try {
-            var request = new DefaultFullHttpRequest(HttpVersion.HTTP_1_1, HttpMethod.POST, "/api/v1/example",
+            var request = new DefaultFullHttpRequest(HttpVersion.HTTP_1_1, HttpMethod.POST, path,
                     Unpooled.copiedBuffer(body, CharsetUtil.UTF_8));
             request.headers().set(HttpHeaderNames.CONTENT_TYPE, "application/json");
             channel.writeInbound(request);
@@ -98,6 +213,7 @@ class RestExecutorTest {
             assertNotNull(response);
             try {
                 assertEquals(expectedStatus, response.status());
+                assertEquals("application/json", response.headers().get(HttpHeaderNames.CONTENT_TYPE));
                 return response.content().toString(CharsetUtil.UTF_8);
             } finally {
                 response.release();

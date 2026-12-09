@@ -20,6 +20,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.BiFunction;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 
@@ -53,12 +54,19 @@ public final class RowTransformUtils {
     public static List<Map<String, Object>> convertToMapList(
             Iterable<Object[]> results, List<RelDataTypeField> fields, boolean includeNulls
     ) {
+        return convertToMapList(results, fields, includeNulls, (value, type) -> value);
+    }
+
+    public static List<Map<String, Object>> convertToMapList(
+            Iterable<Object[]> results, List<RelDataTypeField> fields, boolean includeNulls,
+            BiFunction<Object, RelDataType, Object> formatValue
+    ) {
         return mapRows(results, row -> {
             Map<String, Object> map = new LinkedHashMap<>(fields.size());
             for (int i = 0; i < fields.size(); i++) {
                 RelDataTypeField field = fields.get(i);
                 if (row.length > i && (includeNulls || row[i] != null)) {
-                    map.put(field.getName(), row[i]);
+                    map.put(field.getName(), row[i] == null ? null : formatValue.apply(row[i], field.getType()));
                 }
             }
             return map;

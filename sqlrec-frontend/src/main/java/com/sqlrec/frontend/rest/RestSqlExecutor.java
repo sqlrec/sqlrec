@@ -7,7 +7,6 @@ import com.sqlrec.common.config.Consts;
 import com.sqlrec.common.config.SqlRecConfigs;
 import com.sqlrec.common.utils.MetricsUtils;
 import com.sqlrec.common.schema.CacheTable;
-import com.sqlrec.common.utils.RowTransformUtils;
 import com.sqlrec.common.utils.SqlStatementUtils;
 import com.sqlrec.executor.SqlExecutor;
 import com.sqlrec.frontend.utils.RestUtils;
@@ -52,9 +51,10 @@ public class RestSqlExecutor {
                 return executeData;
             }
             CacheTable result = sqlExecutor.executeSql(sql);
-            executeData.setData(RowTransformUtils.convertToMapList(
+            executeData.setData(RestUtils.resultRows(
                     result.scan(null),
-                    result.getDataFields()
+                    result.getDataFields(),
+                    false
             ));
             if (SqlRecConfigs.EXECUTE_RESULT_INCLUDE_PARAMS.getValue()) {
                 executeData.setParams(sqlExecutor.getExecuteContext().getVariables());
