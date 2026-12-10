@@ -11,6 +11,10 @@ Usage: bash bin/test.sh [-all|--all] [Maven arguments...]
 
 Without -all, run Maven tests against an existing deployment.
 Java coverage is enabled by default. Pass -Djacoco.skip=true to disable it.
+For an existing environment, deploy MySQL with bash deploy/mysql/deploy.sh.
+Override the MySQL test connection with
+SQLREC_TEST_MYSQL_URL, SQLREC_TEST_MYSQL_USER and SQLREC_TEST_MYSQL_PASSWORD.
+Set SQLREC_TEST_MYSQL_URL to an empty string to skip the MySQL test.
 With -all, cache images from the existing Minikube environment, delete it,
 rebuild Minikube, download resources, and deploy all test dependencies.
 Run Maven tests, then SQL performance, GrowthBook, Hugging Face and model quality benchmarks.
@@ -100,6 +104,7 @@ deploy_test_environment() (
     # These connectors are covered by integration tests but are optional in the
     # standard component deployment.
     run_stage deploy-mongodb bash "${PROJECT_DIR}/deploy/mongodb/deploy_default.sh"
+    run_stage deploy-mysql bash "${PROJECT_DIR}/deploy/mysql/deploy.sh"
     run_stage deploy-redis bash "${PROJECT_DIR}/deploy/redis/deploy-cluster.sh"
     run_stage deploy-growthbook bash "${PROJECT_DIR}/deploy/growthbook/deploy.sh"
     run_stage wait-workloads wait_for_workloads
@@ -155,6 +160,9 @@ export DEFAULT_TEST_IP
 export META_DB_URL="${META_DB_URL-jdbc:postgresql://${DEFAULT_TEST_IP}:${SQLREC_POSTGRESQL_PORT:-30005}/sqlrec?sslmode=disable}"
 export META_DB_USER="${META_DB_USER-${SQLREC_POSTGRESQL_USER:-sqlrec}}"
 export META_DB_PASSWORD="${META_DB_PASSWORD-${SQLREC_POSTGRESQL_PASSWORD:-abc123456}}"
+export SQLREC_TEST_MYSQL_URL="${SQLREC_TEST_MYSQL_URL-jdbc:mysql://${DEFAULT_TEST_IP}:${MYSQL_PORT:-30025}/${MYSQL_DATABASE:-sqlrec}}"
+export SQLREC_TEST_MYSQL_USER="${SQLREC_TEST_MYSQL_USER-${MYSQL_USER:-sqlrec}}"
+export SQLREC_TEST_MYSQL_PASSWORD="${SQLREC_TEST_MYSQL_PASSWORD-${MYSQL_PASSWORD:-abc123456}}"
 export HIVE_METASTORE_URI="${HIVE_METASTORE_URI-thrift://${DEFAULT_TEST_IP}:${HMS_PORT:-30008}}"
 export FLINK_SQL_GATEWAY_ADDRESS="${FLINK_SQL_GATEWAY_ADDRESS-${DEFAULT_TEST_IP}}"
 export TRACE_ENDPOINT="${TRACE_ENDPOINT-http://${DEFAULT_TEST_IP}:${JAEGER_OTLP_GRPC_PORT:-30038}}"

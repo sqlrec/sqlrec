@@ -17,6 +17,8 @@ metadata:
     app: ${MYSQL_NAME}
 spec:
   replicas: 1
+  strategy:
+    type: Recreate
   selector:
     matchLabels:
       app: ${MYSQL_NAME}
@@ -32,13 +34,23 @@ spec:
         - containerPort: 3306
         env:
         - name: MYSQL_ROOT_PASSWORD
-          value: ${MYSQL_ROOT_PASSWORD}
+          value: "${MYSQL_ROOT_PASSWORD}"
         - name: MYSQL_DATABASE
-          value: ${MYSQL_DATABASE}
+          value: "${MYSQL_DATABASE}"
         - name: MYSQL_USER
-          value: ${MYSQL_USER}
+          value: "${MYSQL_USER}"
         - name: MYSQL_PASSWORD
-          value: ${MYSQL_PASSWORD}
+          value: "${MYSQL_PASSWORD}"
+        readinessProbe:
+          exec:
+            command:
+            - sh
+            - -ec
+            - |
+              MYSQL_PWD="$(printenv MYSQL_PASSWORD)" exec mysql --protocol=TCP --host=127.0.0.1 \
+                --user="$(printenv MYSQL_USER)" --database="$(printenv MYSQL_DATABASE)" --execute='SELECT 1'
+          periodSeconds: 2
+          timeoutSeconds: 3
         volumeMounts:
         - name: mysql-data
           mountPath: /var/lib/mysql

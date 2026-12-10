@@ -19,6 +19,7 @@ STAGES = {
     'download-resources': 'Download deployment resources',
     'deploy-components': 'Deploy SQLRec and dependencies',
     'deploy-mongodb': 'Deploy MongoDB',
+    'deploy-mysql': 'Deploy MySQL',
     'deploy-redis': 'Deploy Redis Cluster',
     'deploy-growthbook': 'Deploy GrowthBook',
     'wait-workloads': 'Wait for deployed workloads',
