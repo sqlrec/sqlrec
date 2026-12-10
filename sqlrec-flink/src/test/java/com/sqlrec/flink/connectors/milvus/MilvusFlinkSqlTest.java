@@ -7,12 +7,14 @@ import com.sqlrec.connectors.milvus.config.MilvusOptions;
 import com.sqlrec.connectors.milvus.handler.MilvusHandler;
 import io.milvus.v2.client.ConnectConfig;
 import io.milvus.v2.client.MilvusClientV2;
+import io.milvus.v2.common.ConsistencyLevel;
 import io.milvus.v2.common.DataType;
 import io.milvus.v2.common.IndexParam;
 import io.milvus.v2.service.collection.request.CreateCollectionReq;
 import io.milvus.v2.service.collection.request.DropCollectionReq;
 import io.milvus.v2.service.collection.request.HasCollectionReq;
-import org.apache.flink.streaming.api.datastream.DataStream;
+import io.milvus.v2.service.vector.request.QueryReq;
+import io.milvus.v2.service.vector.response.QueryResp;
 import org.apache.flink.streaming.api.environment.StreamExecutionEnvironment;
 import org.apache.flink.table.api.DataTypes;
 import org.apache.flink.table.api.TableResult;
@@ -31,6 +33,8 @@ import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestInstance;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import java.util.Arrays;
 import java.util.Collections;
@@ -39,6 +43,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.util.stream.Collectors;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
@@ -97,8 +102,8 @@ class MilvusFlinkSqlTest {
      * Tests SQL-based INSERT (sink) operations against a live Milvus instance.
      * Uses MiniCluster for real Flink job execution.
      *
-     * Milvus connector is sink-only in Flink (no DynamicTableSource), so tests
-     * focus on INSERT operations. Every test class run creates an isolated collection
+     * Milvus connector is sink-only in Flink, so tests read back the results of sink writes
+     * through Milvus. Every test class run creates an isolated collection
      * so test rows can never pollute benchmark data.
      *
      * Requires a running Milvus at {@code http://<DEFAULT_TEST_IP>:30022}
@@ -353,14 +358,18 @@ class MilvusFlinkSqlTest {
                 assertEquals(1, rows.get(id).size(), "Row count for id " + id);
                 Object[] row = rows.get(id).get(0);
                 assertEquals(title, row[1], "Title for id " + id);
-                List<?> actual = assertInstanceOf(List.class, row[3]);
-                Double[] embedding = generateEmbeddingArray(id);
-                assertEquals(embedding.length, actual.size(), "Vector dimension for id " + id);
-                for (int i = 0; i < embedding.length; i++) {
-                    assertEquals(embedding[i], ((Number) actual.get(i)).doubleValue(), 1e-6, "Vector value at index " + i);
-                }
+                assertEmbedding(row[3], id);
             });
             return rows;
+        }
+
+        private void assertEmbedding(Object value, long seed) {
+            List<?> actual = assertInstanceOf(List.class, value);
+            Double[] expected = generateEmbeddingArray(seed);
+            assertEquals(expected.length, actual.size(), "Vector dimension");
+            for (int i = 0; i < expected.length; i++) {
+                assertEquals(expected[i], ((Number) actual.get(i)).doubleValue(), 1e-6, "Vector value at index " + i);
+            }
         }
 
         // ---- Sink: INSERT verified by reading rows back from Milvus ----
@@ -383,34 +392,50 @@ class MilvusFlinkSqlTest {
             assertEquals(List.of("drama"), rows.get(baseId + 1).get(0)[2]);
         }
 
-        // ---- Sink: retract stream (DELETE RowKind) drives the delete buffer ----
-
-        @Test
-        void testDeleteViaRetractStream() throws Exception {
-            // one shared env: fromChangelogStream requires the stream to come from
-            // the same StreamExecutionEnvironment as the table environment
-            StreamExecutionEnvironment env = StreamExecutionEnvironment.getExecutionEnvironment();
+        @ParameterizedTest(name = "batch size {0}")
+        @ValueSource(ints = {1, 10})
+        void appliesChangelogInOrderAcrossBatchSizes(int batchSize) throws Exception {
+            var env = StreamExecutionEnvironment.getExecutionEnvironment();
             env.setParallelism(1);
-            StreamTableEnvironment tEnv = StreamTableEnvironment.create(env);
-            createMilvusTable(tEnv, "milvus_retract");
+            var tEnv = StreamTableEnvironment.create(env);
+            createMilvusTable(tEnv, "milvus_changelog", batchSize);
 
-            long baseId = System.currentTimeMillis();
+            long updated = System.currentTimeMillis();
+            long reinserted = updated + 1;
+            long untouched = updated + 2;
+            long deleted = updated + 3;
+            var changelog = env.fromElements(
+                    movieChange(RowKind.INSERT, updated, "original", updated),
+                    movieChange(RowKind.INSERT, reinserted, "original", reinserted),
+                    movieChange(RowKind.INSERT, untouched, "untouched", untouched),
+                    movieChange(RowKind.INSERT, deleted, "deleted", deleted),
+                    movieChange(RowKind.UPDATE_BEFORE, updated, "original", updated),
+                    movieChange(RowKind.UPDATE_AFTER, updated, "updated", updated + 10),
+                    movieChange(RowKind.DELETE, reinserted, "original", reinserted),
+                    movieChange(RowKind.DELETE, deleted, "deleted", deleted),
+                    movieChange(RowKind.INSERT, reinserted, "reinserted", reinserted + 20));
+            tEnv.fromChangelogStream(changelog).executeInsert("milvus_changelog").await();
 
-            // Changelog stream: 3 inserts followed by a retract delete of baseId+1.
-            // This drives the sink's delete path (removeBatch -> delete) end to end.
-            DataStream<Row> changelog = env.fromElements(
-                Row.ofKind(RowKind.INSERT, baseId, "Del A", new String[]{"action"}, generateEmbeddingArray(baseId)),
-                Row.ofKind(RowKind.INSERT, baseId + 1, "Del B", new String[]{"drama"}, generateEmbeddingArray(baseId + 1)),
-                Row.ofKind(RowKind.INSERT, baseId + 2, "Del C", new String[]{"sci-fi"}, generateEmbeddingArray(baseId + 2)),
-                Row.ofKind(RowKind.DELETE, baseId + 1, "Del B", new String[]{"drama"}, generateEmbeddingArray(baseId + 1))
-            );
-            tEnv.fromChangelogStream(changelog).executeInsert("milvus_retract").await();
+            var result = collectionClient.query(QueryReq.builder().databaseName(MILVUS_DB).collectionName(TEST_COLLECTION)
+                    .ids(List.of(updated, reinserted, untouched, deleted))
+                    .outputFields(List.of("id", "title", "genres", "embedding"))
+                    .consistencyLevel(ConsistencyLevel.STRONG).build());
+            var rows = result.getQueryResults().stream().map(QueryResp.QueryResult::getEntity)
+                    .collect(Collectors.toMap(row -> ((Number) row.get("id")).longValue(), row -> row));
+            assertEquals(Set.of(updated, reinserted, untouched), rows.keySet());
+            assertMovie(rows.get(updated), "updated", updated + 10);
+            assertMovie(rows.get(reinserted), "reinserted", reinserted + 20);
+            assertMovie(rows.get(untouched), "untouched", untouched);
+        }
 
-            MilvusHandler readHandler = createReadBackHandler(tEnv.getCurrentDatabase(), "milvus_retract");
-            Map<Object, List<Object[]>> rows = awaitRows(
-                    readHandler, Set.of(baseId, baseId + 1, baseId + 2), 2);
+        private Row movieChange(RowKind kind, long id, String title, long seed) {
+            return Row.ofKind(kind, id, title, new String[]{title}, generateEmbeddingArray(seed));
+        }
 
-            assertEquals(Set.of(baseId, baseId + 2), rows.keySet());
+        private void assertMovie(Map<String, Object> row, String title, long seed) {
+            assertEquals(title, row.get("title"));
+            assertEquals(List.of(title), row.get("genres"));
+            assertEmbedding(row.get("embedding"), seed);
         }
     }
 }

@@ -126,24 +126,30 @@ class RedisFlinkSqlTest {
                 Row.of(1L, 2002L, 1700000001L), Row.of(1L, 2003L, 1700000002L), Row.of(1L, 2004L, 1700000003L));
     }
 
-    @ParameterizedTest
-    @EnumSource(Mode.class)
-    void retractStreamDeletesOnlyTheRetractedKey(Mode mode) throws Exception {
+    @ParameterizedTest(name = "{0}, batch size {1}")
+    @CsvSource({"SINGLE, 1", "SINGLE, 10", "CLUSTER, 1", "CLUSTER, 10"})
+    void appliesChangelogInOrderAcrossBatchSizes(Mode mode, int batchSize) throws Exception {
         var stream = StreamExecutionEnvironment.getExecutionEnvironment();
         stream.setParallelism(1);
         var env = StreamTableEnvironment.create(stream);
-        String table = createRedisTable(env, mode, "id BIGINT, gender STRING, age BIGINT", "id",
-                "'data-structure' = 'json', 'batch-size' = '10', 'flush-interval' = '1'", "1", "2", "3");
+        String table = createRedisTable(env, mode, "id BIGINT, name STRING, score BIGINT", "id",
+                "'data-structure' = 'json', 'batch-size' = '" + batchSize + "', 'flush-interval' = '60'",
+                "1", "2", "3", "4");
         var changelog = stream.fromElements(
-                Row.ofKind(RowKind.INSERT, 1L, "F", 24L),
-                Row.ofKind(RowKind.INSERT, 2L, "M", 32L),
-                Row.ofKind(RowKind.INSERT, 3L, "F", 18L),
-                Row.ofKind(RowKind.DELETE, 2L, "M", 32L));
+                Row.ofKind(RowKind.INSERT, 1L, "original", 10L),
+                Row.ofKind(RowKind.INSERT, 2L, "original", 20L),
+                Row.ofKind(RowKind.INSERT, 3L, "untouched", 30L),
+                Row.ofKind(RowKind.INSERT, 4L, "deleted", 40L),
+                Row.ofKind(RowKind.UPDATE_BEFORE, 1L, "original", 10L),
+                Row.ofKind(RowKind.UPDATE_AFTER, 1L, "updated", 11L),
+                Row.ofKind(RowKind.DELETE, 2L, "original", 20L),
+                Row.ofKind(RowKind.DELETE, 4L, "deleted", 40L),
+                Row.ofKind(RowKind.INSERT, 2L, "reinserted", 21L));
         env.fromChangelogStream(changelog).executeInsert(table).await();
-        probe(env, "BIGINT", "(1), (2), (3)");
+        probe(env, "BIGINT", "(1), (2), (3), (4)");
 
-        assertRows(lookup(env, table, "JOIN", "id", "p.id, r.gender, r.age"),
-                Row.of(1L, "F", 24L), Row.of(3L, "F", 18L));
+        assertRows(lookup(env, table, "JOIN", "id", "r.id, r.name, r.score"),
+                Row.of(1L, "updated", 11L), Row.of(2L, "reinserted", 21L), Row.of(3L, "untouched", 30L));
     }
 
     @ParameterizedTest

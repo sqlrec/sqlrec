@@ -28,11 +28,16 @@ import org.apache.calcite.schema.Table;
 import org.apache.calcite.schema.impl.AbstractSchema;
 import org.apache.hive.jdbc.HiveDriver;
 import org.apache.hive.service.rpc.thrift.TCLIService;
+import org.apache.hive.service.rpc.thrift.TFetchResultsReq;
+import org.apache.hive.service.rpc.thrift.TFetchResultsResp;
+import org.apache.thrift.TException;
 import org.apache.thrift.protocol.TBinaryProtocol;
 import org.apache.thrift.server.TThreadPoolServer;
 import org.apache.thrift.transport.TServerSocket;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 
 import java.math.BigDecimal;
 import java.net.InetAddress;
@@ -42,15 +47,73 @@ import java.sql.Date;
 import java.sql.DriverManager;
 import java.sql.Timestamp;
 import java.sql.Types;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Properties;
 import java.util.UUID;
+import java.util.concurrent.ConcurrentLinkedQueue;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.mockStatic;
 
 class JdbcResultTypesTest {
+    @ParameterizedTest(name = "fetchSize={0}, rows={1}")
+    @CsvSource({"1, 0", "1, 1", "1, 3", "2, 0", "2, 2", "2, 4", "2, 5"})
+    @Timeout(30)
+    void hiveJdbcPreservesOrderAndNullsAcrossFetchPages(int fetchSize, int rowCount) throws Exception {
+        var pages = new ConcurrentLinkedQueue<FetchPage>();
+        var service = new TCLIServiceImpl() {
+            @Override
+            public TFetchResultsResp FetchResults(TFetchResultsReq request) throws TException {
+                var response = super.FetchResults(request);
+                if (request.getFetchType() == 0 && response.isSetResults()) {
+                    var rows = response.getResults();
+                    pages.add(new FetchPage(request.getMaxRows(), rows.getStartRowOffset(),
+                            rows.getColumns().getFirst().getI64Val().getValuesSize(), response.isHasMoreRows()));
+                }
+                return response;
+            }
+        };
+        var schema = CalciteSchema.createRootSchema(false);
+        schema.add(Consts.DEFAULT_SCHEMA_NAME, new AbstractSchema());
+        CalciteSchemaFactory.setGlobalSchema(schema);
+        try {
+            withHiveConnection(service, connection -> {
+                try (var statement = connection.createStatement()) {
+                    statement.setFetchSize(fetchSize);
+                    try (var rows = statement.executeQuery("""
+                            SELECT CAST(seq AS BIGINT) AS id, optional_value
+                            FROM (VALUES (1, CAST(101 AS BIGINT)), (2, CAST(NULL AS BIGINT)),
+                                         (3, CAST(0 AS BIGINT)), (4, CAST(NULL AS BIGINT)), (5, CAST(505 AS BIGINT)))
+                                 AS input_rows(seq, optional_value)
+                            WHERE seq <= %d ORDER BY seq
+                            """.formatted(rowCount))) {
+                        Long[] values = {101L, null, 0L, null, 505L};
+                        for (int i = 0; i < rowCount; i++) {
+                            assertTrue(rows.next(), "Missing row " + (i + 1));
+                            assertEquals(i + 1L, rows.getLong("id"));
+                            assertEquals(values[i] == null ? 0L : values[i], rows.getLong("optional_value"));
+                            assertEquals(values[i] == null, rows.wasNull(), "wasNull for row " + (i + 1));
+                        }
+                        assertFalse(rows.next(), "Unexpected extra row");
+                    }
+                }
+            });
+        } finally {
+            CalciteSchemaFactory.setGlobalSchema(null);
+        }
+
+        List<FetchPage> expected = new ArrayList<>();
+        for (int offset = 0; offset < rowCount; offset += fetchSize) {
+            int size = Math.min(fetchSize, rowCount - offset);
+            expected.add(new FetchPage(fetchSize, offset, size, offset + size < rowCount));
+        }
+        // Hive JDBC reads until it receives an empty page, including for an empty query.
+        expected.add(new FetchPage(fetchSize, rowCount, 0, false));
+        assertEquals(expected, List.copyOf(pages));
+    }
+
     @Test
     @Timeout(30)
     void hiveJdbcReadsTypedMetadataValuesAndJsonFallbacks() throws Exception {
@@ -208,7 +271,10 @@ class JdbcResultTypesTest {
     }
 
     private static void withHiveConnection(JdbcCheck check) throws Exception {
-        TCLIServiceImpl service = new TCLIServiceImpl();
+        withHiveConnection(new TCLIServiceImpl(), check);
+    }
+
+    private static void withHiveConnection(TCLIServiceImpl service, JdbcCheck check) throws Exception {
         try (ServerSocket socket = new ServerSocket(0, 10, InetAddress.getByName("127.0.0.1"))) {
             TServerSocket transport = new TServerSocket(socket);
             TThreadPoolServer server = new TThreadPoolServer(new TThreadPoolServer.Args(transport)
@@ -231,4 +297,6 @@ class JdbcResultTypesTest {
     private interface JdbcCheck {
         void run(Connection connection) throws Exception;
     }
+
+    private record FetchPage(long requestedRows, long offset, int rowCount, boolean hasMoreRows) {}
 }
