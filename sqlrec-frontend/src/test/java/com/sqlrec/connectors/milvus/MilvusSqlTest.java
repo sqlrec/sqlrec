@@ -40,6 +40,7 @@ import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.EnumSource;
 
 import java.util.*;
@@ -70,6 +71,10 @@ class MilvusSqlTest {
             102L, new Candidate("Beta", "book", "featured", List.of(.8f, .6f, 0f, 0f)),
             201L, new Candidate("Gamma", "movie", "archive", Y),
             202L, new Candidate("Delta", "movie", "featured", List.of(.6f, .8f, 0f, 0f)));
+    private static final List<VectorQuery> TOP_K_QUERIES = List.of(
+            new VectorQuery(1L, "book", List.of(.70710677f, .70710677f, 0f, 0f)),
+            new VectorQuery(2L, "movie", X),
+            new VectorQuery(3L, "missing", Y));
     private static MilvusClientV2 vectorClient;
     private static CalciteSchema vectorSchema;
 
@@ -457,7 +462,7 @@ class MilvusSqlTest {
                         CreateCollectionReq.FieldSchema.builder().name("embedding").dataType(DataType.FloatVector)
                                 .dimension(4).build()))
                 .build();
-        // Exact search and non-tied, unit-length vectors make ranking assertions deterministic.
+        // FLAT provides exact search, and cosine and inner product agree for unit vectors.
         vectorClient.createCollection(CreateCollectionReq.builder().databaseName("default").collectionName(VECTOR_COLLECTION)
                 .collectionSchema(collectionSchema).consistencyLevel(ConsistencyLevel.STRONG)
                 .indexParams(List.of(IndexParam.builder().fieldName("embedding").indexName("embedding")
@@ -484,6 +489,8 @@ class MilvusSqlTest {
                         "crossed_queries", new QueryTable(new Object[]{1L, "book", Y}, new Object[]{2L, "movie", X}),
                         "mixed_queries", new QueryTable(new Object[]{1L, "book", X},
                                 new Object[]{3L, "missing", X}, new Object[]{2L, "movie", Y}),
+                        "top_k_queries", new QueryTable(TOP_K_QUERIES.stream().map(VectorQuery::row)
+                                .toArray(Object[][]::new)),
                         "unmatched_queries", new QueryTable(new Object[]{3L, "missing", X}),
                         "empty_queries", new QueryTable());
             }
@@ -513,6 +520,49 @@ class MilvusSqlTest {
         List<Object[]> rows = lookup("queries", "", null, 2);
         assertMatches(rows, Map.of(1L, List.of(101L, 102L), 2L, List.of(201L, 202L)));
         assertScores(rows, Map.of(1L, List.of(1d, .8d), 2L, List.of(1d, .8d)));
+    }
+
+    @ParameterizedTest(name = "topK={0}, category filter={1}")
+    @CsvSource({"1, false", "2, false", "3, false", "6, false", "1, true", "3, true", "6, true"})
+    void comparesExactTopKWithBruteForce(int topK, boolean filterByCategory) throws Exception {
+        var rows = lookup("top_k_queries", filterByCategory ? CATEGORY_FILTER : "",
+                filterByCategory ? CATEGORY_REX_FILTER : null, topK);
+        Map<Long, List<Double>> expectedRanks = new HashMap<>();
+        for (VectorQuery query : TOP_K_QUERIES) {
+            Map<Long, Double> candidateScores = new HashMap<>();
+            CANDIDATES.forEach((id, candidate) -> {
+                if (!filterByCategory || query.category().equals(candidate.genre())) {
+                    candidateScores.put(id, innerProduct(query.embedding(), candidate.embedding()));
+                }
+            });
+            if (!candidateScores.isEmpty()) {
+                expectedRanks.put(query.id(), candidateScores.values().stream()
+                        .sorted(Comparator.reverseOrder()).limit(topK).toList());
+            }
+
+            Set<Long> returnedIds = new HashSet<>();
+            for (Object[] row : rows) {
+                if (((Number) row[0]).longValue() != query.id()) {
+                    continue;
+                }
+                long candidateId = ((Number) row[1]).longValue();
+                assertTrue(returnedIds.add(candidateId), "Duplicate candidate " + candidateId + " for query " + query.id());
+                Double expectedScore = candidateScores.get(candidateId);
+                assertNotNull(expectedScore, "Unexpected candidate " + candidateId + " for query " + query.id());
+                assertEquals(CANDIDATES.get(candidateId).title(), row[2]);
+                assertEquals(expectedScore, ((Number) row[3]).doubleValue(), 1e-5);
+            }
+        }
+        // Tied candidates can appear in either order or on either side of the cutoff.
+        assertScores(rows, expectedRanks);
+    }
+
+    private static double innerProduct(List<Float> left, List<Float> right) {
+        double score = 0;
+        for (int i = 0; i < left.size(); i++) {
+            score += (double) left.get(i) * right.get(i);
+        }
+        return score;
     }
 
     @Test
@@ -679,6 +729,12 @@ class MilvusSqlTest {
     }
 
     private record Candidate(String title, String genre, String tag, List<Float> embedding) {}
+
+    private record VectorQuery(long id, String category, List<Float> embedding) {
+        Object[] row() {
+            return new Object[]{id, category, embedding};
+        }
+    }
 
     private static final class QueryTable extends SqlRecTable implements ScannableTable {
         private final Object[][] rows;

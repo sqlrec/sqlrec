@@ -141,6 +141,12 @@
         </dependency>
 
         <dependency>
+            <groupId>org.sqlrec</groupId>
+            <artifactId>sqlrec-core</artifactId>
+            <version>${sqlrec.version}</version>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
             <groupId>org.junit.jupiter</groupId>
             <artifactId>junit-jupiter-engine</artifactId>
             <scope>test</scope>
@@ -334,7 +340,35 @@
     </dependencies>
 
     <build>
+        <extensions>
+            <extension>
+                <groupId>kr.motd.maven</groupId>
+                <artifactId>os-maven-plugin</artifactId>
+                <version>1.7.1</version>
+            </extension>
+        </extensions>
         <plugins>
+            <plugin>
+                <groupId>org.xolstice.maven.plugins</groupId>
+                <artifactId>protobuf-maven-plugin</artifactId>
+                <version>0.6.1</version>
+                <configuration>
+                    <protocArtifact>
+                        com.google.protobuf:protoc:${protobuf.version}:exe:${os.detected.classifier}
+                    </protocArtifact>
+                    <protoTestSourceRoot>
+                        ${project.parent.basedir}/sqlrec-connectors/sqlrec-connector-redis/src/test/proto
+                    </protoTestSourceRoot>
+                </configuration>
+                <executions>
+                    <execution>
+                        <id>compile-redis-test-protobuf</id>
+                        <goals>
+                            <goal>test-compile</goal>
+                        </goals>
+                    </execution>
+                </executions>
+            </plugin>
             <!-- This module has no main sources. Recreate its thin jar before
                  shade so a second build cannot retain old dependency classes
                  from the previous fat jar. -->

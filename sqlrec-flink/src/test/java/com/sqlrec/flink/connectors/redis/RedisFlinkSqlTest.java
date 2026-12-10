@@ -1,9 +1,21 @@
 package com.sqlrec.flink.connectors.redis;
 
+import com.sqlrec.common.config.Consts;
 import com.sqlrec.common.config.SqlRecConfigs;
+import com.sqlrec.common.schema.CacheTable;
+import com.sqlrec.common.schema.FieldSchema;
+import com.sqlrec.compiler.NormalSqlCompiler;
+import com.sqlrec.connectors.redis.calcite.RedisCalciteTable;
 import com.sqlrec.connectors.redis.client.BaseRedisWrapper;
 import com.sqlrec.connectors.redis.client.RedisClusterWrapper;
 import com.sqlrec.connectors.redis.client.RedisWrapper;
+import com.sqlrec.connectors.redis.config.RedisConfig;
+import com.sqlrec.connectors.redis.proto.RedisAllTypes;
+import com.sqlrec.runtime.ExecuteContextImpl;
+import org.apache.calcite.jdbc.CalciteSchema;
+import org.apache.calcite.jdbc.JavaTypeFactoryImpl;
+import org.apache.calcite.linq4j.Linq4j;
+import org.apache.calcite.schema.impl.AbstractSchema;
 import org.apache.flink.api.common.typeinfo.Types;
 import org.apache.flink.streaming.api.environment.StreamExecutionEnvironment;
 import org.apache.flink.table.api.TableResult;
@@ -15,11 +27,13 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.extension.RegisterExtension;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.EnumSource;
 
 import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Locale;
 import java.util.UUID;
@@ -28,6 +42,7 @@ import java.util.function.Function;
 import java.util.stream.Collectors;
 
 import static org.junit.jupiter.api.Assertions.assertAll;
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
 @Tag("integration")
@@ -158,6 +173,84 @@ class RedisFlinkSqlTest {
                 Row.of("电影", "电影"), Row.of("é", "é"));
     }
 
+    @ParameterizedTest
+    @CsvSource({"SINGLE, json", "CLUSTER, json", "SINGLE, protobuf", "CLUSTER, protobuf"})
+    void exchangesRedisRowsBetweenSqlRecAndFlink(Mode mode, String format) throws Exception {
+        var stream = StreamExecutionEnvironment.getExecutionEnvironment();
+        stream.setParallelism(1);
+        var env = StreamTableEnvironment.create(stream);
+        boolean protobuf = format.equals("protobuf");
+        String key = "int64_value";
+        String messageClass = RedisAllTypes.class.getName();
+        String options = "'data-structure' = 'json', 'format' = '" + format + "'";
+        if (protobuf) {
+            options += ", 'protobuf.message-class-name' = '" + messageClass + "'";
+        }
+        long sqlRecId = 9007199254740993L;
+        long flinkId = 9007199254740995L;
+        String table = createRedisTable(env, mode,
+                key + " BIGINT, optional_string STRING, repeated_int32 ARRAY<INT>", key, options,
+                Long.toString(sqlRecId), "2", "3", Long.toString(flinkId), "5", "6");
+        var config = new RedisConfig();
+        config.url = redisUrl(mode);
+        config.redisMode = mode.name().toLowerCase(Locale.ROOT);
+        config.database = env.getCurrentDatabase();
+        config.tableName = table;
+        config.dataStructure = "json";
+        config.format = format;
+        config.protobufMessageClassName = protobuf ? messageClass : null;
+        config.ttl = 1200;
+        config.maxCacheSize = 0;
+        config.cacheTtl = 0;
+        config.primaryKey = key;
+        config.primaryKeyIndex = 0;
+        config.fieldSchemas = List.of(new FieldSchema(key, "BIGINT"), new FieldSchema("optional_string", "VARCHAR"),
+                new FieldSchema("repeated_int32", "ARRAY<INTEGER>"));
+        var redis = new RedisCalciteTable(config);
+        var schema = CalciteSchema.createRootSchema(false);
+        var database = schema.add(Consts.DEFAULT_SCHEMA_NAME, new AbstractSchema());
+        database.add("items", redis);
+
+        Row[] sqlRecRows = {
+                Row.of(sqlRecId, "电影", protobuf ? new Integer[]{7, -1} : new Integer[]{7, null}),
+                Row.of(2L, "", new Integer[0]),
+                Row.of(3L, null, protobuf ? new Integer[0] : null)
+        };
+        database.add("typed_input", new CacheTable("typed_input",
+                Linq4j.asEnumerable(Arrays.stream(sqlRecRows).map(RedisFlinkSqlTest::toSqlRecRow).collect(Collectors.toList())),
+                redis.getRowType(new JavaTypeFactoryImpl()).getFieldList()));
+        var inserted = executeSqlRec(schema, "INSERT INTO items SELECT * FROM typed_input");
+        assertEquals(1, inserted.size());
+        assertEquals(3L, inserted.get(0)[0]);
+        probe(env, "BIGINT", "(" + sqlRecId + "), (2), (3)");
+        assertRows(lookup(env, table, "JOIN", key, "r." + key + ", r.optional_string, r.repeated_int32"), sqlRecRows);
+
+        var flinkRows = List.of(
+                Row.of(flinkId, "é", protobuf ? new Integer[]{-2, 8} : new Integer[]{null, 8}),
+                Row.of(5L, "", new Integer[0]),
+                Row.of(6L, null, protobuf ? new Integer[0] : null));
+        var source = stream.fromCollection(flinkRows,
+                Types.ROW_NAMED(new String[]{key, "optional_string", "repeated_int32"},
+                        Types.LONG, Types.STRING, Types.OBJECT_ARRAY(Types.INT)));
+        env.createTemporaryView("typed_input", env.fromDataStream(source));
+        env.executeSql("INSERT INTO " + table + " SELECT * FROM typed_input").await();
+        for (Row expected : flinkRows) {
+            var actual = executeSqlRec(schema, "SELECT * FROM items WHERE " + key + " = " + expected.getField(0));
+            assertEquals(1, actual.size());
+            assertArrayEquals(toSqlRecRow(expected), actual.get(0));
+        }
+    }
+
+    private static Object[] toSqlRecRow(Row row) {
+        Integer[] elements = (Integer[]) row.getField(2);
+        return new Object[]{row.getField(0), row.getField(1), elements == null ? null : Arrays.asList(elements)};
+    }
+
+    private static List<Object[]> executeSqlRec(CalciteSchema schema, String sql) throws Exception {
+        return NormalSqlCompiler.getNormalSqlBindable(sql, schema, Consts.DEFAULT_SCHEMA_NAME)
+                .bind(schema, new ExecuteContextImpl(schema)).toList();
+    }
+
     private static StreamTableEnvironment createTableEnv() {
         var env = StreamExecutionEnvironment.getExecutionEnvironment();
         env.setParallelism(1);
@@ -176,7 +269,7 @@ class RedisFlinkSqlTest {
     private String createRedisTable(StreamTableEnvironment env, Mode mode, String columns, String key,
                                     String options, String... fixtureKeys) {
         String name = "redis_test_" + UUID.randomUUID().toString().replace("-", "");
-        String url = "redis://" + SqlRecConfigs.DEFAULT_TEST_IP.getValue() + ":" + mode.port + "/0";
+        String url = redisUrl(mode);
         env.executeSql(String.format(
                 "CREATE TABLE %s (%s, PRIMARY KEY (%s) NOT ENFORCED) WITH (\n"
                         + "    'connector' = 'redis', 'url' = '%s',\n"
@@ -188,6 +281,10 @@ class RedisFlinkSqlTest {
         cleanupClient = mode == Mode.CLUSTER ? new RedisClusterWrapper() : new RedisWrapper();
         cleanupClient.open(url);
         return name;
+    }
+
+    private static String redisUrl(Mode mode) {
+        return "redis://" + SqlRecConfigs.DEFAULT_TEST_IP.getValue() + ":" + mode.port + "/0";
     }
 
     private static void probe(StreamTableEnvironment env, String type, String values) {
