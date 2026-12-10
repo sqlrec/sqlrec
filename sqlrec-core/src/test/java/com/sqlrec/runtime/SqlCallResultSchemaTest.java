@@ -4,6 +4,7 @@ import com.sqlrec.common.config.Consts;
 import com.sqlrec.common.config.SqlRecConfigs;
 import com.sqlrec.common.schema.CacheTable;
 import com.sqlrec.common.utils.DataTypeUtils;
+import com.sqlrec.common.utils.SilenceLoggers;
 import com.sqlrec.compiler.CompileManager;
 import com.sqlrec.compiler.SqlFunctionCache;
 import com.sqlrec.schema.CalciteSchemaFactory;
@@ -156,6 +157,72 @@ class SqlCallResultSchemaTest {
             assertArrayEquals(empty, rows.getLast());
         }
     }
+
+    @Test
+    @SilenceLoggers(PartitionExecutor.class)
+    void serialSqlFunctionRespectsPartitionFailurePolicy() throws Exception {
+        assertPartitionFailureMatrix(false);
+    }
+
+    @Test
+    @SilenceLoggers(PartitionExecutor.class)
+    void parallelSqlFunctionRespectsPartitionFailurePolicy() throws Exception {
+        assertPartitionFailureMatrix(true);
+    }
+
+    private void assertPartitionFailureMatrix(boolean parallel) throws Exception {
+        SqlRecConfigs.PARALLELISM_EXEC.setDefaultValue(parallel);
+        compile("partition_checked_child",
+                "DEFINE INPUT TABLE partition_input(id INTEGER, should_fail BOOLEAN)",
+                "CACHE TABLE partition_private AS SELECT id, should_fail FROM partition_input",
+                "ASSERT SELECT COUNT(*) = 0 AS partition_ok FROM partition_private WHERE should_fail",
+                "RETURN SELECT id FROM partition_private");
+        var caller = compile("partition_checked_caller",
+                "DEFINE INPUT TABLE seed_table(id INTEGER, should_fail BOOLEAN)",
+                "CACHE TABLE partition_output AS CALL partition_checked_child(seed_table) "
+                        + "LIKE FUNCTION 'partition_checked_child' PARTITION BY seed_table SIZE 1",
+                "CACHE TABLE dependent_output AS SELECT id + 100 AS id FROM partition_output",
+                "RETURN SELECT id FROM dependent_output ORDER BY id");
+
+        for (var failures : PartitionFailures.values()) {
+            assertAll(failures.name(),
+                    () -> assertPartitionResults(caller, failures, false),
+                    () -> assertPartitionResults(caller, failures, true));
+        }
+    }
+
+    private void assertPartitionResults(SqlFunctionBindable caller, PartitionFailures failures, boolean ignoreFailures) {
+        var schema = CalciteSchemaFactory.createCalciteSchema();
+        var execution = context(schema);
+        execution.setVariable(SqlRecConfigs.IGNORE_PARTITION_EXCEPTION.getKey(), Boolean.toString(ignoreFailures));
+        var inputs = List.of(new Object[]{1, failures == PartitionFailures.ALL},
+                new Object[]{2, failures != PartitionFailures.NONE},
+                new Object[]{3, failures == PartitionFailures.ALL});
+        var fields = List.of(DataTypeUtils.getRelDataTypeField("id", 0, "INTEGER"),
+                DataTypeUtils.getRelDataTypeField("should_fail", 1, "BOOLEAN"));
+        schema.add("seed_table", new CacheTable("seed_table", Linq4j.asEnumerable(inputs), fields));
+
+        String policy = ignoreFailures ? "ignore failed partitions" : "strict";
+        if (failures == PartitionFailures.ALL || failures == PartitionFailures.SOME && !ignoreFailures) {
+            var failure = assertThrows(RuntimeException.class, () -> caller.bind(schema, execution).toList(), policy);
+            String message = ignoreFailures ? "All 3 partition executions failed" : "Partition execution failed";
+            assertTrue(hasMessage(failure, message), failure::toString);
+            assertTrue(hasMessage(failure, "column 'partition_ok'"), failure::toString);
+            assertNull(schema.getTable("partition_output", false), policy);
+            assertNull(schema.getTable("dependent_output", false), policy);
+        } else {
+            List<Integer> ids = failures == PartitionFailures.NONE ? List.of(1, 2, 3) : List.of(1, 3);
+            var result = caller.bind(schema, execution).toList();
+            assertEquals(ids.stream().map(id -> id + 100).toList(),
+                    result.stream().map(row -> row[0]).toList(), policy);
+            var published = (CacheTable) schema.getTable("partition_output", false).getTable();
+            assertEquals(ids, published.scan(null).toList().stream().map(row -> row[0]).sorted().toList(), policy);
+        }
+        assertNull(schema.getTable("partition_private", false), policy);
+        assertFalse(execution.isCancelled(), policy);
+    }
+
+    private enum PartitionFailures { NONE, SOME, ALL }
 
     @Test
     void rejectsMismatchedNestedLikeTypesBeforeExecutingTheChild() throws Exception {
