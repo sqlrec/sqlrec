@@ -41,7 +41,9 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.EnumSource;
+import org.junit.jupiter.params.provider.MethodSource;
 
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
@@ -52,6 +54,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.TimeUnit;
+import java.util.stream.Stream;
 
 import static org.junit.jupiter.api.Assertions.assertAll;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
@@ -417,49 +420,119 @@ class RedisSqlTest {
         }
     }
 
-    @ParameterizedTest
-    @EnumSource(Mode.class)
-    void stringStorageRoundTripsScalarTypesAndSupportsKeyUpdates(Mode mode) throws Exception {
-        CalciteSchema schema = sqlSchema(Map.of(
-                "t5", stringTable(mode, "t5", "SCORE", "INTEGER", 1, 2),
-                "t6", stringTable(mode, "t6", "SCORE", "DOUBLE", 1),
-                "t7", stringTable(mode, "t7", "ACTIVE", "BOOLEAN", 1),
-                "t8", stringTable(mode, "t8", "NAME", "VARCHAR", 1)));
-        // integer value
-        new SqlTestCase("delete from t5 where id = 1", null).test(schema);
-        new SqlTestCase("insert into t5 (ID, SCORE) values (1, 100)", null).test(schema);
-        new SqlTestCase("select * from t5 where id = 1",
-                Collections.singletonList(new Object[]{1, 100})).test(schema);
-        new SqlTestCase("update t5 set id = 2, score = 200 where id = 1",
-                Collections.singletonList(new Object[]{1L})).test(schema);
-        new SqlTestCase("select * from t5 where id = 1",
-                Collections.emptyList()).test(schema);
-        new SqlTestCase("select * from t5 where id = 2",
-                Collections.singletonList(new Object[]{2, 200})).test(schema);
-        new SqlTestCase("delete from t5 where id = 2", null).test(schema);
+    @ParameterizedTest(name = "{0}, storage={1}, encoding={2}")
+    @MethodSource("rowLifecycleCases")
+    void preservesTypedRowsThroughRedisLifecycle(RedisTarget target, String structure, String format) throws Exception {
+        boolean list = RedisOptions.LIST_DATA_STRUCTURE.equals(structure);
+        boolean protobuf = RedisOptions.PROTOBUF_FORMAT.equals(format);
+        var fields = List.of(new FieldSchema("int64_value", "BIGINT"), new FieldSchema("string_value", "VARCHAR"),
+                new FieldSchema("optional_string", "VARCHAR"), new FieldSchema("repeated_int32", "ARRAY<INTEGER>"),
+                protobuf ? new FieldSchema("bytes_value", "VARBINARY")
+                        : new FieldSchema("counts", "MAP<VARCHAR, ARRAY<BIGINT>>"));
+        var config = config(target, structure, fields);
+        config.format = format;
+        if (protobuf) {
+            config.protobufMessageClassName = "com.sqlrec.connectors.redis.proto.RedisAllTypes";
+        }
 
-        new SqlTestCase("select * from t5 where id = 2", List.of()).test(schema);
+        long source = JsonColumnTypes.LARGE_KEY;
+        long destination = 2L;
+        long untouched = 3L;
+        var table = openTable(config, source, destination, untouched);
+        var schema = sqlSchema(Map.of("items", table));
+        Object payload = protobuf ? new byte[]{0, (byte) 255} : Map.of("电影", List.of(source, -7L));
+        Object emptyPayload = protobuf ? new byte[0] : Map.of();
+        Object[] original = {source, "main", null, protobuf ? List.of(1, 2) : Arrays.asList(1, null), payload};
+        Object[] guard = {untouched, "guard", "", List.of(), emptyPayload};
+        Object[] peer = {source, "peer", null, protobuf ? List.of() : null, emptyPayload};
+        Object[] existing = {destination, "existing", "保留", List.of(5), emptyPayload};
+        List<Object[]> input = list ? List.of(original, guard, peer, peer, existing) : List.of(original, guard);
+        schema.add("typed_input", new CacheTable("typed_input", Linq4j.asEnumerable(input),
+                table.getRowType(new JavaTypeFactoryImpl()).getFieldList()));
 
-        // double value
-        new SqlTestCase("delete from t6 where id = 1", null).test(schema);
-        new SqlTestCase("insert into t6 (ID, SCORE) values (1, 3.14)", null).test(schema);
-        new SqlTestCase("select * from t6 where id = 1",
-                Collections.singletonList(new Object[]{1, 3.14})).test(schema);
-        new SqlTestCase("delete from t6 where id = 1", null).test(schema);
+        ConnectorSqlMatrix.check(schema, "INSERT INTO items SELECT * FROM typed_input", (long) input.size());
+        assertRowsAtKey(schema, source, list ? List.of(original, peer, peer) : List.<Object[]>of(original));
+        assertRowsAtKey(schema, destination, list ? List.<Object[]>of(existing) : List.of());
 
-        // boolean value
-        new SqlTestCase("delete from t7 where id = 1", null).test(schema);
-        new SqlTestCase("insert into t7 (ID, ACTIVE) values (1, true)", null).test(schema);
-        new SqlTestCase("select * from t7 where id = 1",
-                Collections.singletonList(new Object[]{1, true})).test(schema);
-        new SqlTestCase("delete from t7 where id = 1", null).test(schema);
+        String mainRow = " WHERE int64_value = " + source + " AND string_value = 'main'";
+        String arraySql = protobuf ? "ARRAY[7, 8]" : "ARRAY[7, CAST(NULL AS INTEGER)]";
+        ConnectorSqlMatrix.check(schema, "UPDATE items SET optional_string = '', repeated_int32 = " + arraySql + mainRow,
+                1L);
+        Object[] updated = {source, "main", "", protobuf ? List.of(7, 8) : Arrays.asList(7, null), payload};
+        assertRowsAtKey(schema, source, list ? List.of(updated, peer, peer) : List.<Object[]>of(updated));
 
-        // varchar value
-        new SqlTestCase("delete from t8 where id = 1", null).test(schema);
-        new SqlTestCase("insert into t8 (ID, NAME) values (1, 'hello')", null).test(schema);
-        new SqlTestCase("select * from t8 where id = 1",
-                Collections.singletonList(new Object[]{1, "hello"})).test(schema);
-        new SqlTestCase("delete from t8 where id = 1", null).test(schema);
+        ConnectorSqlMatrix.check(schema, "UPDATE items SET int64_value = " + destination + mainRow, 1L);
+        Object[] moved = updated.clone();
+        moved[0] = destination;
+        assertRowsAtKey(schema, source, list ? List.of(peer, peer) : List.of());
+        assertRowsAtKey(schema, destination, list ? List.of(existing, moved) : List.<Object[]>of(moved));
+
+        ConnectorSqlMatrix.check(schema,
+                "DELETE FROM items WHERE int64_value = " + destination + " AND string_value = 'main'", 1L);
+        assertRowsAtKey(schema, destination, list ? List.<Object[]>of(existing) : List.of());
+        if (list) {
+            ConnectorSqlMatrix.check(schema,
+                    "DELETE FROM items WHERE int64_value = " + source + " AND string_value = 'peer'", 2L);
+            assertRowsAtKey(schema, source, List.of());
+        }
+        assertRowsAtKey(schema, untouched, List.<Object[]>of(guard));
+    }
+
+    @ParameterizedTest(name = "{0}, storage=string, value={1}")
+    @MethodSource("stringLifecycleCases")
+    void stringStorageRoundTripsScalarTypesAndSupportsKeyUpdates(RedisTarget target, ScalarValue value)
+            throws Exception {
+        var config = config(target, RedisOptions.STRING_DATA_STRUCTURE,
+                List.of(new FieldSchema("id", "INTEGER"), new FieldSchema("payload", value.name())));
+        var table = openTable(config, 1, 2);
+        var schema = sqlSchema(Map.of("items", table));
+        var input = List.<Object[]>of(new Object[]{1, value.initial});
+        schema.add("typed_input", new CacheTable("typed_input", Linq4j.asEnumerable(input),
+                table.getRowType(new JavaTypeFactoryImpl()).getFieldList()));
+        ConnectorSqlMatrix.check(schema, "INSERT INTO items SELECT * FROM typed_input", 1L);
+        checkRows(schema, "SELECT * FROM items WHERE id = 1", input);
+        ConnectorSqlMatrix.check(schema, "UPDATE items SET payload = " + value.updatedSql + " WHERE id = 1", 1L);
+        checkRows(schema, "SELECT * FROM items WHERE id = 1", List.<Object[]>of(new Object[]{1, value.updated}));
+        ConnectorSqlMatrix.check(schema, "UPDATE items SET id = 2 WHERE id = 1", 1L);
+        checkRows(schema, "SELECT * FROM items WHERE id = 1", List.of());
+        checkRows(schema, "SELECT * FROM items WHERE id = 2", List.<Object[]>of(new Object[]{2, value.updated}));
+        ConnectorSqlMatrix.check(schema, "DELETE FROM items WHERE id = 2", 1L);
+        checkRows(schema, "SELECT * FROM items WHERE id = 2", List.of());
+    }
+
+    private static void assertRowsAtKey(CalciteSchema schema, long key, List<Object[]> rows) throws Exception {
+        checkRows(schema, "SELECT * FROM items WHERE int64_value = " + key + " ORDER BY string_value", rows);
+    }
+
+    private static void checkRows(CalciteSchema schema, String sql, List<Object[]> rows) throws Exception {
+        new SqlTestCase(sql, rows).setDebugOutput(false).test(schema);
+    }
+
+    private static Stream<Arguments> rowLifecycleCases() {
+        return redisTargets().flatMap(target -> Stream.of(RedisOptions.JSON_DATA_STRUCTURE, RedisOptions.LIST_DATA_STRUCTURE)
+                .flatMap(structure -> Stream.of(RedisOptions.JSON_FORMAT, RedisOptions.PROTOBUF_FORMAT)
+                        .map(format -> Arguments.of(target, structure, format))));
+    }
+
+    private static Stream<Arguments> stringLifecycleCases() {
+        return redisTargets().flatMap(target -> Arrays.stream(ScalarValue.values())
+                .map(value -> Arguments.of(target, value)));
+    }
+
+    private static Stream<RedisTarget> redisTargets() {
+        var targets = new ArrayList<>(List.of(
+                new RedisTarget("default standalone", Mode.SINGLE, Mode.SINGLE.url()),
+                new RedisTarget("default cluster", Mode.CLUSTER, Mode.CLUSTER.url())));
+        // Optional upstream Redis instances supplement the project's default Valkey deployment.
+        String singleUrl = System.getenv("SQLREC_TEST_REDIS_SINGLE_URL");
+        if (singleUrl != null && !singleUrl.isBlank()) {
+            targets.add(new RedisTarget("Redis standalone", Mode.SINGLE, singleUrl));
+        }
+        String clusterUrl = System.getenv("SQLREC_TEST_REDIS_CLUSTER_URL");
+        if (clusterUrl != null && !clusterUrl.isBlank()) {
+            targets.add(new RedisTarget("Redis cluster", Mode.CLUSTER, clusterUrl));
+        }
+        return targets.stream();
     }
 
     @ParameterizedTest
@@ -961,9 +1034,10 @@ class RedisSqlTest {
         return openTable(config, keys);
     }
 
-    private RedisCalciteTable stringTable(Mode mode, String name, String field, String type, long... keys) {
-        return openTable(config(mode, name, "string",
-                List.of(new FieldSchema("ID", "INTEGER"), new FieldSchema(field, type))), keys);
+    private RedisConfig config(RedisTarget target, String structure, List<FieldSchema> fields) {
+        RedisConfig config = config(target.mode(), "lifecycle", structure, fields);
+        config.url = target.url();
+        return config;
     }
 
     private RedisCalciteTable openTable(RedisConfig config, long... keys) {
@@ -976,7 +1050,7 @@ class RedisSqlTest {
 
     private RedisConfig config(Mode mode, String name, String structure, List<FieldSchema> fields) {
         RedisConfig config = new RedisConfig();
-        config.url = "redis://" + SqlRecConfigs.DEFAULT_TEST_IP.getValue() + ":" + mode.port + "/0";
+        config.url = mode.url();
         config.redisMode = mode.redisMode;
         config.dataStructure = structure;
         config.database = namespace;
@@ -1006,6 +1080,35 @@ class RedisSqlTest {
         Mode(String redisMode, int port) {
             this.redisMode = redisMode;
             this.port = port;
+        }
+
+        String url() {
+            return "redis://" + SqlRecConfigs.DEFAULT_TEST_IP.getValue() + ":" + port + "/0";
+        }
+    }
+
+    private enum ScalarValue {
+        INTEGER(100, "200", 200),
+        BIGINT(9_007_199_254_740_993L, "-9007199254740993", -9_007_199_254_740_993L),
+        DOUBLE(3.125d, "-2.5", -2.5d),
+        BOOLEAN(true, "FALSE", false),
+        VARCHAR("电影", "''", "");
+
+        final Object initial;
+        final String updatedSql;
+        final Object updated;
+
+        ScalarValue(Object initial, String updatedSql, Object updated) {
+            this.initial = initial;
+            this.updatedSql = updatedSql;
+            this.updated = updated;
+        }
+    }
+
+    private record RedisTarget(String name, Mode mode, String url) {
+        @Override
+        public String toString() {
+            return name;
         }
     }
 
