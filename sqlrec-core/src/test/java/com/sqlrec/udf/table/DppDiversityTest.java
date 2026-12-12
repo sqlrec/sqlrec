@@ -638,7 +638,7 @@ public class DppDiversityTest {
         List<RelDataTypeField> fields = new ArrayList<>();
         fields.add(DataTypeUtils.getRelDataTypeField("name", 0, SqlTypeName.VARCHAR));
         fields.add(DataTypeUtils.getRelDataTypeField("score", 1, SqlTypeName.DOUBLE));
-        fields.add(DataTypeUtils.getRelDataTypeField("embedding", 2, SqlTypeName.ARRAY));
+        fields.add(DataTypeUtils.getRelDataTypeField("embedding", 2, "ARRAY<DOUBLE>"));
         return fields;
     }
 

@@ -12,11 +12,19 @@ import org.apache.calcite.jdbc.CalciteSchema;
 import org.apache.calcite.linq4j.Linq4j;
 import org.apache.calcite.schema.impl.AbstractSchema;
 import org.apache.calcite.sql.type.SqlTypeName;
+import org.apache.hadoop.hive.common.type.TimestampTZ;
+import org.apache.hadoop.hive.serde2.thrift.Type;
+import org.apache.hive.service.cli.RowSetFactory;
+import org.apache.hive.service.cli.TableSchema;
+import org.apache.hive.service.rpc.thrift.TProtocolVersion;
 import org.apache.hive.service.rpc.thrift.TTypeId;
 import org.junit.jupiter.api.Test;
 
 import java.sql.Date;
 import java.sql.Timestamp;
+import java.time.Instant;
+import java.time.OffsetDateTime;
+import java.time.ZoneId;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -58,18 +66,37 @@ public class SchemaThriftUtilsTest {
     }
 
     @Test
-    void redisJsonRoundTripPreservesJdbcTemporalResults() {
+    void encodesLocalTimeZoneTimestampsLikeHiveServer2() {
+        var fields = List.of(DataTypeUtils.getRelDataTypeField("ts", 0, "TIMESTAMP_LTZ(3)"));
+        var rows = Linq4j.asEnumerable(List.of(
+                new Object[]{-877L},
+                new Object[]{0L},
+                new Object[]{OffsetDateTime.parse("1970-01-01T05:45:00.123+05:45")},
+                new Object[]{null}));
+        var column = ThriftUtils.convertObjectArrayToTRowSet(rows, fields)
+                .getColumns().getFirst().getStringVal();
+        var schema = new TableSchema().addPrimitiveColumn("ts", Type.TIMESTAMPLOCALTZ_TYPE, null);
+        var hiveRows = RowSetFactory.create(schema, TProtocolVersion.HIVE_CLI_SERVICE_PROTOCOL_V10, false);
+        for (long millis : new long[]{-877L, 0L, 123L}) {
+            hiveRows.addRow(new Object[]{new TimestampTZ(Instant.ofEpochMilli(millis).atZone(ZoneId.of("UTC")))});
+        }
+        hiveRows.addRow(new Object[]{null});
+        var thriftSchema = ThriftUtils.convertFieldsToTTableSchema(fields);
+        assertEquals(TTypeId.TIMESTAMPLOCALTZ_TYPE,
+                thriftSchema.getColumns().getFirst().getTypeDesc().getTypes().getFirst().getPrimitiveEntry().getType());
+        assertEquals(hiveRows.toTRowSet().getColumns().getFirst().getStringVal(), column);
+    }
+
+    @Test
+    void redisJsonRoundTripPreservesTemporalResultsForHiveJdbc() {
         var codec = new JsonCodec();
         codec.init(List.of(new FieldSchema("id", "BIGINT"), new FieldSchema("d", "DATE"),
                 new FieldSchema("ts", "TIMESTAMP")), 0);
-        Date date = Date.valueOf("2024-01-02");
-        Timestamp timestamp = Timestamp.valueOf("2024-01-02 03:04:05.123456789");
-        Object[] input = {1L, date, timestamp};
+        Object[] input = {1L, -1, -877L};
         byte[] encoded = codec.encode(input);
         Object[] decoded = codec.decode(encoded, "1");
 
-        assertArrayEquals(new Object[]{1L, date, timestamp}, input);
-        assertArrayEquals(new Object[]{1L, "2024-01-02", "2024-01-02T03:04:05.123456789"}, decoded);
+        assertArrayEquals(input, decoded);
         assertArrayEquals(encoded, codec.encode(decoded));
 
         var fields = List.of(DataTypeUtils.getRelDataTypeField("id", 0, SqlTypeName.BIGINT),
@@ -80,8 +107,8 @@ public class SchemaThriftUtilsTest {
 
         assertEquals(TTypeId.DATE_TYPE, metadata.get(1).getTypeDesc().getTypes().getFirst().getPrimitiveEntry().getType());
         assertEquals(TTypeId.TIMESTAMP_TYPE, metadata.get(2).getTypeDesc().getTypes().getFirst().getPrimitiveEntry().getType());
-        assertEquals(List.of("2024-01-02"), columns.get(1).getStringVal().getValues());
-        assertEquals(List.of("2024-01-02 03:04:05.123456789"), columns.get(2).getStringVal().getValues());
+        assertEquals(List.of("1969-12-31"), columns.get(1).getStringVal().getValues());
+        assertEquals(List.of("1969-12-31 23:59:59.123"), columns.get(2).getStringVal().getValues());
     }
 
     @Test

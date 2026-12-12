@@ -26,6 +26,7 @@ import io.netty.util.CharsetUtil;
 import org.apache.calcite.jdbc.CalciteSchema;
 import org.apache.calcite.schema.Table;
 import org.apache.calcite.schema.impl.AbstractSchema;
+import org.apache.hadoop.hive.common.type.TimestampTZ;
 import org.apache.hive.jdbc.HiveDriver;
 import org.apache.hive.service.rpc.thrift.TCLIService;
 import org.apache.hive.service.rpc.thrift.TFetchResultsReq;
@@ -47,6 +48,7 @@ import java.sql.Date;
 import java.sql.DriverManager;
 import java.sql.Timestamp;
 import java.sql.Types;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -126,31 +128,30 @@ class JdbcResultTypesTest {
                      var rows = statement.executeQuery("""
                              SELECT CAST(9007199254740993 AS BIGINT) AS id, CAST(1234.1250 AS DECIMAL(12,4)) AS amount,
                                     DATE '2024-02-29' AS day_value, TIMESTAMP '2024-02-29 12:34:56.123' AS event_time,
-                                    X'00FF' AS payload, ARRAY[7, CAST(NULL AS INT)] AS entries, MAP['count', 3] AS counts,
+                                    ARRAY[7, CAST(NULL AS INT)] AS entries, MAP['count', 3] AS counts,
                                     CAST(NULL AS BIGINT) AS optional_id
                              """)) {
                     var metadata = rows.getMetaData();
-                    assertEquals(8, metadata.getColumnCount());
+                    assertEquals(7, metadata.getColumnCount());
                     assertEquals(Types.BIGINT, metadata.getColumnType(1));
                     assertEquals(Types.DECIMAL, metadata.getColumnType(2));
                     assertEquals(12, metadata.getPrecision(2));
                     assertEquals(4, metadata.getScale(2));
                     assertEquals(Types.DATE, metadata.getColumnType(3));
                     assertEquals(Types.TIMESTAMP, metadata.getColumnType(4));
-                    for (int index : List.of(5, 6, 7)) {
+                    for (int index : List.of(5, 6)) {
                         assertEquals(Types.VARCHAR, metadata.getColumnType(index));
                     }
-                    assertEquals(Types.BIGINT, metadata.getColumnType(8));
+                    assertEquals(Types.BIGINT, metadata.getColumnType(7));
 
                     assertTrue(rows.next());
                     assertEquals(9007199254740993L, rows.getLong(1));
                     assertEquals(new BigDecimal("1234.1250"), rows.getBigDecimal(2));
                     assertEquals(Date.valueOf("2024-02-29"), rows.getDate(3));
                     assertEquals(Timestamp.valueOf("2024-02-29 12:34:56.123"), rows.getTimestamp(4));
-                    assertEquals("[0,-1]", rows.getString(5));
-                    assertEquals("[7,null]", rows.getString(6));
-                    assertEquals(Map.of("count", 3L), JsonUtils.parseJsonToMap(rows.getString(7)));
-                    assertEquals(0, rows.getLong(8));
+                    assertEquals("[7,null]", rows.getString(5));
+                    assertEquals(Map.of("count", 3L), JsonUtils.parseJsonToMap(rows.getString(6)));
+                    assertEquals(0, rows.getLong(7));
                     assertTrue(rows.wasNull());
                     assertFalse(rows.next());
                 }
@@ -169,16 +170,17 @@ class JdbcResultTypesTest {
         config.primaryKey = "id";
         config.primaryKeyIndex = 0;
         config.fieldSchemas = List.of(new FieldSchema("id", "BIGINT"), new FieldSchema("day_value", "DATE"),
-                new FieldSchema("clock_value", "TIME(3)"), new FieldSchema("payload", "VARBINARY(8)"),
-                new FieldSchema("note", "VARCHAR"));
-        String sql = "SELECT id, day_value, clock_value, payload, note FROM items ORDER BY id DESC";
+                new FieldSchema("clock_value", "TIME(3)"), new FieldSchema("event_time", "TIMESTAMP(3)"),
+                new FieldSchema("zoned_time", "TIMESTAMP_LTZ(3)"), new FieldSchema("note", "VARCHAR"));
+        String sql = "SELECT id, day_value, clock_value, event_time, zoned_time, note FROM items ORDER BY id DESC";
         try (var h2 = DriverManager.getConnection(config.url); var setup = h2.createStatement()) {
             setup.execute("CREATE TABLE items (id BIGINT PRIMARY KEY, day_value DATE, clock_value TIME(3),"
-                    + " payload VARBINARY(8), note VARCHAR)");
+                    + " event_time TIMESTAMP(3), zoned_time TIMESTAMP(3) WITH TIME ZONE, note VARCHAR)");
             setup.execute("""
                     INSERT INTO items VALUES
-                        (9007199254740993, DATE '2024-02-29', TIME '12:34:56.123', X'00FF', '电影'),
-                        (1, NULL, NULL, NULL, NULL)
+                        (9007199254740993, DATE '2024-02-29', TIME '12:34:56.123', TIMESTAMP '2024-02-29 12:34:56.123',
+                         TIMESTAMP WITH TIME ZONE '1970-01-01 05:44:59.123+05:45', '电影'),
+                        (1, NULL, NULL, NULL, NULL, NULL)
                     """);
             var table = new JdbcCalciteTable(config);
             CalciteSchema schema = CalciteSchema.createRootSchema(false);
@@ -193,34 +195,64 @@ class JdbcResultTypesTest {
             var sqlResponse = post("/sql/v1", JsonUtils.toJson(Map.of("sqls", List.of(sql))));
             var statements = sqlResponse.getAsJsonArray("data");
             assertEquals(1, statements.size());
-            assertRestRows(statements.get(0).getAsJsonObject(), false);
+            var restResult = statements.get(0).getAsJsonObject();
+            assertRestRows(restResult, false);
+            var restRow = restResult.getAsJsonArray("data").get(0).getAsJsonObject();
 
             String function = "result_format_matrix";
             new CompileManager().compileSqlFunction(function,
                     List.of("CREATE SQL FUNCTION " + function, "RETURN " + sql));
+            String reader = "read_temporal_result";
+            new CompileManager().compileSqlFunction(reader, List.of("CREATE SQL FUNCTION " + reader, """
+                    DEFINE INPUT TABLE payload(id BIGINT, day_value DATE, clock_value TIME(3),
+                                               event_time TIMESTAMP(3), zoned_time TIMESTAMP(3) WITH LOCAL TIME ZONE,
+                                               note VARCHAR)
+                    """, """
+                    RETURN SELECT EXTRACT(YEAR FROM day_value) AS event_year,
+                                  EXTRACT(HOUR FROM clock_value) AS event_hour,
+                                  event_time = TIMESTAMP '2024-02-29 12:34:56.123' AS matches_timestamp,
+                                  zoned_time
+                    FROM payload WHERE id = 9007199254740993
+                    """));
             try (var apis = mockStatic(SqlApiCache.class)) {
                 apis.when(() -> SqlApiCache.get(function)).thenReturn(SqlApi.create(function, function));
-                assertRestRows(post("/api/v1/" + function, "{}"), true);
+                apis.when(() -> SqlApiCache.get(reader)).thenReturn(SqlApi.create(reader, reader));
+                var response = post("/api/v1/" + function, "{}");
+                assertRestRows(response, true);
+                var request = JsonUtils.toJson(Map.of("data", Map.of("payload", response.get("data"))));
+                var decoded = post("/api/v1/" + reader, request);
+                assertEquals(JsonParser.parseString("""
+                        [{"event_year":2024,"event_hour":12,"matches_timestamp":true,
+                          "zoned_time":"1969-12-31 23:59:59.123 UTC"}]
+                        """), decoded.get("data"));
             }
 
             withHiveConnection(connection -> {
                 try (var statement = connection.createStatement(); var rows = statement.executeQuery(sql)) {
                     var metadata = rows.getMetaData();
-                    assertEquals(5, metadata.getColumnCount());
+                    assertEquals(6, metadata.getColumnCount());
                     assertEquals(Types.BIGINT, metadata.getColumnType(1));
                     assertEquals(Types.DATE, metadata.getColumnType(2));
                     assertEquals(Types.VARCHAR, metadata.getColumnType(3));
-                    assertEquals(Types.VARCHAR, metadata.getColumnType(4));
-                    assertEquals(Types.VARCHAR, metadata.getColumnType(5));
+                    assertEquals(Types.TIMESTAMP, metadata.getColumnType(4));
+                    assertEquals(Types.OTHER, metadata.getColumnType(5));
+                    assertEquals("timestamp with local time zone", metadata.getColumnTypeName(5));
+                    // The Hive 3.1 driver reports String for Types.OTHER.
+                    assertEquals(String.class.getName(), metadata.getColumnClassName(5));
+                    assertEquals(Types.VARCHAR, metadata.getColumnType(6));
                     assertTrue(rows.next());
                     assertEquals(9007199254740993L, rows.getLong("id"));
                     assertEquals(Date.valueOf("2024-02-29"), rows.getDate("day_value"));
                     assertEquals("45296123", rows.getString("clock_value"));
-                    assertEquals("[0,-1]", rows.getString("payload"));
+                    assertEquals(Timestamp.valueOf("2024-02-29 12:34:56.123"), rows.getTimestamp("event_time"));
+                    var zonedTime = assertInstanceOf(TimestampTZ.class, rows.getObject("zoned_time"));
+                    assertEquals(Instant.ofEpochMilli(-877), zonedTime.getZonedDateTime().toInstant());
+                    assertEquals(restRow.get("event_time").getAsString(), rows.getString("event_time"));
+                    assertEquals(restRow.get("zoned_time").getAsString(), rows.getString("zoned_time"));
                     assertEquals("电影", rows.getString("note"));
                     assertTrue(rows.next());
                     assertEquals(1L, rows.getLong("id"));
-                    for (int index = 2; index <= 5; index++) {
+                    for (int index = 2; index <= 6; index++) {
                         assertNull(rows.getObject(index), metadata.getColumnName(index));
                         assertTrue(rows.wasNull());
                     }
@@ -241,11 +273,13 @@ class JdbcResultTypesTest {
         var first = rows.get(0).getAsJsonObject();
         assertEquals(JsonParser.parseString("""
                 {"id":9007199254740993,"day_value":"2024-02-29","clock_value":"12:34:56.123",
-                 "payload":[0,-1],"note":"电影"}
+                 "event_time":"2024-02-29 12:34:56.123","zoned_time":"1969-12-31 23:59:59.123 UTC","note":"电影"}
                 """), first);
         assertEquals("9007199254740993", first.get("id").getAsString());
         assertEquals(JsonParser.parseString(keepsNulls
-                ? "{\"id\":1,\"day_value\":null,\"clock_value\":null,\"payload\":null,\"note\":null}"
+                ? """
+                {"id":1,"day_value":null,"clock_value":null,"event_time":null,"zoned_time":null,"note":null}
+                """
                 : "{\"id\":1}"), rows.get(1));
     }
 

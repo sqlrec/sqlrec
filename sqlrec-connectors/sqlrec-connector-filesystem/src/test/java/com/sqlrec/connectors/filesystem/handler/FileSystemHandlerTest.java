@@ -81,22 +81,21 @@ class FileSystemHandlerTest {
     }
 
     @Test
-    void csvAndJsonKeepScalarValuesWithSerializedTemporalAndBinaryTypes() throws IOException {
-        fieldSchemas = List.of(new FieldSchema("id", "BIGINT NOT NULL"),
-                new FieldSchema("clock", "TIME(0)"), new FieldSchema("event_time", "TIMESTAMP(6)"),
-                new FieldSchema("fixed", "BINARY(1)"), new FieldSchema("varying", "VARBINARY(16)"));
-        Path csv = tempDir.resolve("serialized-types.csv");
-        Files.writeString(csv, "id,clock,event_time,fixed,varying\n1,12:34:56,2026-01-02 12:34:56,a,abc\n");
-        Path json = tempDir.resolve("serialized-types.json");
-        Files.writeString(json, "{\"id\":1,\"clock\":\"12:34:56\",\"event_time\":\"2026-01-02 12:34:56\","
-                + "\"fixed\":\"a\",\"varying\":\"abc\"}");
+    void csvAndJsonDecodeTemporalValuesToCalciteTypes() throws IOException {
+        fieldSchemas = List.of(new FieldSchema("id", "BIGINT NOT NULL"), new FieldSchema("day", "DATE"),
+                new FieldSchema("clock", "TIME(3)"), new FieldSchema("event_time", "TIMESTAMP(3)"));
+        Path csv = tempDir.resolve("temporal.csv");
+        Files.writeString(csv, "id,day,clock,event_time\n1,1969-12-31,12:34:56.123,1969-12-31 23:59:59.123\n");
+        Path json = tempDir.resolve("temporal.json");
+        Files.writeString(json, "{\"id\":1,\"day\":\"1969-12-31\",\"clock\":\"12:34:56.123\","
+                + "\"event_time\":\"1969-12-31T23:59:59.123\"}");
         for (String format : List.of("csv", "json")) {
             Path path = format.equals("csv") ? csv : json;
             FileSystemHandler handler = new FileSystemHandler(createConfig(path.toString(), format));
             List<Object[]> rows = handler.getByPrimaryKey(Set.of(1L)).get(1L);
             assertNotNull(rows, format);
             assertEquals(1, rows.size(), format);
-            assertArrayEquals(new Object[]{1L, "12:34:56", "2026-01-02 12:34:56", "a", "abc"}, rows.get(0), format);
+            assertArrayEquals(new Object[]{1L, -1, 45_296_123, -877L}, rows.get(0), format);
         }
     }
 

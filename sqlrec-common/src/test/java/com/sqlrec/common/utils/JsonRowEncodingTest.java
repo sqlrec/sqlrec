@@ -190,7 +190,7 @@ public class JsonRowEncodingTest {
         List<RelDataTypeField> fields = new ArrayList<>();
         fields.add(DataTypeUtils.getRelDataTypeField("id", 0, SqlTypeName.INTEGER));
         fields.add(DataTypeUtils.getRelDataTypeField("name", 1, SqlTypeName.VARCHAR));
-        fields.add(DataTypeUtils.getRelDataTypeField("tags", 2, SqlTypeName.ARRAY));
+        fields.add(DataTypeUtils.getRelDataTypeField("tags", 2, "ARRAY<INTEGER>"));
         return fields;
     }
 

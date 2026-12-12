@@ -55,7 +55,19 @@ class RowScalarConversionTest {
         Object value = new Object();
         assertSame(value, RowTransformUtils.convertScalar(value, "unknown"));
         assertSame(value, RowTransformUtils.convertScalar(value, "ARRAY<INTEGER>"));
-        assertEquals("2026-10-04", RowTransformUtils.convertScalar("2026-10-04", "DATE"));
+    }
+
+    @Test
+    void temporalValuesUseCalciteDaysAndMilliseconds() {
+        assertEquals(-1, RowTransformUtils.convertScalar("1969-12-31", SqlTypeName.DATE));
+        assertEquals(-1, RowTransformUtils.convertScalar(-1L, SqlTypeName.DATE));
+        assertEquals(45_296_123, RowTransformUtils.convertScalar("12:34:56.123", SqlTypeName.TIME));
+        assertEquals(-877L, RowTransformUtils.convertScalar("1969-12-31 23:59:59.123", SqlTypeName.TIMESTAMP));
+        assertEquals(-877L, RowTransformUtils.convertScalar("-877", SqlTypeName.TIMESTAMP));
+        assertEquals(-877L, RowTransformUtils.convertScalar("1970-01-01T07:59:59.123+08:00",
+                SqlTypeName.TIMESTAMP_WITH_LOCAL_TIME_ZONE));
+        assertEquals(-877L, RowTransformUtils.convertScalar("1969-12-31 23:59:59.123 UTC",
+                SqlTypeName.TIMESTAMP_WITH_LOCAL_TIME_ZONE));
     }
 
     @Test

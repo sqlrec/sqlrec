@@ -38,7 +38,7 @@ SQLRec 当前已经验证支持的主要函数如下。表格中的函数名是�
 - SQLRec 当前只接入 Calcite 标准函数表，没有接入 MySQL、PostgreSQL、Oracle、Spark 或 BigQuery 等 `SqlLibrary` 方言扩展。使用 MySQL 风格词法解析并不表示 `IFNULL`、`DATE_FORMAT`、`NVL` 等方言函数自动可用。
 - `CUME_DIST`、`PERCENT_RANK`、`PERCENTILE_CONT` 和 `PERCENTILE_DISC` 当前无法生成可执行的 Enumerable 计划。
 - `LOCALTIME`、`LOCALTIMESTAMP`、`USER`、`CURRENT_USER`、`SESSION_USER`、`SYSTEM_USER` 和 `CURRENT_SCHEMA` 依赖的运行上下文尚未完整提供。
-- `OCTET_LENGTH` 对普通 `VARCHAR` 不可用；Calcite 的当前实现要求二进制字符串。
+- SQLRec 列不支持 `BINARY`、`VARBINARY` 及其别名 `BYTES`，数组和 MAP 的嵌套列类型同样适用。
 - `TUMBLE`、`HOP`、`SESSION` 以及 `MATCH_RECOGNIZE` 专用函数不属于普通标量 UDF，目前没有 SQLRec 端到端支持保证。
 
 相关参考：

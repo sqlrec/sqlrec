@@ -99,8 +99,8 @@ class FlinkHiveDdlAdapterRuntimeTest {
                                 + "nested ARRAY<ARRAY<STRING>>, "
                                 + "attrs MAP<STRING, BIGINT>, ts TIMESTAMP_LTZ(3), flag BOOLEAN, "
                                 + "tiny TINYINT, small SMALLINT, number INT, f FLOAT, d DOUBLE, "
-                                + "date_value DATE, clock_value TIME, timestamp_value TIMESTAMP, binary_value BYTES, "
-                                + "text_value CHAR(10), bytes_value VARBINARY(16), "
+                                + "date_value DATE, clock_value TIME, timestamp_value TIMESTAMP, "
+                                + "text_value CHAR(10), "
                                 + "source STRING METADATA FROM 'origin' VIRTUAL, PRIMARY KEY (id) NOT ENFORCED) "
                                 + "COMMENT 'review' PARTITIONED BY (category) "
                                 + "WITH ('connector'='filesystem', 'path'='file:///tmp/review', 'format'='json')",

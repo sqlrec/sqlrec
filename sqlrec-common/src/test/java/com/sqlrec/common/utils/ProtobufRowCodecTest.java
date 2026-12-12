@@ -1,7 +1,6 @@
 package com.sqlrec.common.utils;
 
 import com.google.protobuf.BoolValue;
-import com.google.protobuf.ByteString;
 import com.google.protobuf.BytesValue;
 import com.google.protobuf.DoubleValue;
 import com.google.protobuf.FloatValue;
@@ -19,7 +18,6 @@ import org.junit.jupiter.api.Test;
 
 import java.math.BigDecimal;
 import java.math.BigInteger;
-import java.nio.ByteBuffer;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.LinkedHashMap;
@@ -86,6 +84,18 @@ class ProtobufRowCodecTest {
     }
 
     @Test
+    void roundTripsTemporalValuesAsSignedIntegers() {
+        var date = valueCodec(Int32Value.class, "DATE");
+        var time = valueCodec(Int32Value.class, "TIME(3)");
+        assertArrayEquals(new Object[]{-1}, date.decode(date.encode(new Object[]{-1})));
+        assertArrayEquals(new Object[]{86_399_123}, time.decode(time.encode(new Object[]{86_399_123})));
+        for (String type : List.of("TIMESTAMP(3)", "TIMESTAMP_LTZ(3)")) {
+            var timestamp = valueCodec(Int64Value.class, type);
+            assertArrayEquals(new Object[]{-877L}, timestamp.decode(timestamp.encode(new Object[]{-877L})));
+        }
+    }
+
+    @Test
     void preservesUnsignedIntegerValuesAndRejectsNarrowSqlColumns() throws Exception {
         ProtobufRowCodec codec = valueCodec(UInt32Value.class, "BIGINT");
         byte[] encoded = codec.encode(new Object[]{4_000_000_000L});
@@ -144,35 +154,10 @@ class ProtobufRowCodecTest {
     }
 
     @Test
-    void supportsAllBytesInputTypesAndDecodesToByteArray() throws Exception {
-        ProtobufRowCodec codec = valueCodec(BytesValue.class, "VARBINARY");
-        byte[] expected = new byte[]{1, 2, 3};
-
-        assertArrayEquals(expected, BytesValue.parseFrom(
-                codec.encode(new Object[]{expected})).getValue().toByteArray());
-        assertArrayEquals(expected, BytesValue.parseFrom(
-                codec.encode(new Object[]{ByteBuffer.wrap(expected)})).getValue().toByteArray());
-        assertArrayEquals(expected, BytesValue.parseFrom(
-                codec.encode(new Object[]{ByteString.copyFrom(expected)})).getValue().toByteArray());
-        assertArrayEquals(expected, (byte[]) codec.decode(
-                BytesValue.of(ByteString.copyFrom(expected)).toByteArray())[0]);
-    }
-
-    @Test
-    void encodesRemainingBufferBytesWithoutChangingItsPositionOrMark() throws Exception {
-        ByteBuffer buffer = ByteBuffer.wrap(new byte[]{9, 1, 2, 3, 8});
-        buffer.position(1);
-        buffer.limit(4);
-        buffer.mark();
-        ProtobufRowCodec codec = valueCodec(BytesValue.class, "VARBINARY");
-
-        byte[] encoded = codec.encode(new Object[]{buffer});
-
-        assertArrayEquals(new byte[]{1, 2, 3}, BytesValue.parseFrom(encoded).getValue().toByteArray());
-        assertEquals(1, buffer.position());
-        assertEquals(4, buffer.limit());
-        assertDoesNotThrow(() -> buffer.reset());
-        assertEquals(1, buffer.position());
+    void rejectsSqlBinaryColumns() {
+        for (String type : List.of("BINARY(4)", "VARBINARY", "BYTES")) {
+            assertThrows(IllegalArgumentException.class, () -> valueCodec(BytesValue.class, type));
+        }
     }
 
     @Test
@@ -331,10 +316,6 @@ class ProtobufRowCodecTest {
         ProtobufRowCodec intCodec = valueCodec(Int32Value.class, "INTEGER");
         assertThrows(IllegalArgumentException.class,
                 () -> intCodec.encode(new Object[]{"not-a-number"}));
-
-        ProtobufRowCodec bytesCodec = valueCodec(BytesValue.class, "VARBINARY");
-        assertThrows(IllegalArgumentException.class,
-                () -> bytesCodec.encode(new Object[]{"not-bytes"}));
     }
 
     private static ProtobufRowCodec valueCodec(Class<?> messageClass, String sqlType) {

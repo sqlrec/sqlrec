@@ -12,14 +12,11 @@ import com.sqlrec.common.utils.JsonUtils;
 import com.sqlrec.common.utils.RowTransformUtils;
 import io.netty.buffer.Unpooled;
 import io.netty.handler.codec.http.*;
-import org.apache.calcite.avatica.util.DateTimeUtils;
-import org.apache.calcite.rel.type.RelDataType;
 import org.apache.calcite.rel.type.RelDataTypeField;
 import org.apache.commons.lang3.StringUtils;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -36,39 +33,7 @@ public class RestUtils {
 
     public static List<Map<String, Object>> resultRows(
             Iterable<Object[]> rows, List<RelDataTypeField> fields, boolean includeNulls) {
-        return RowTransformUtils.convertToMapList(rows, fields, includeNulls, RestUtils::formatResultValue);
-    }
-
-    private static Object formatResultValue(Object value, RelDataType type) {
-        if (value == null) {
-            return null;
-        }
-        switch (type.getSqlTypeName()) {
-            case DATE:
-                return value instanceof Number days
-                        ? DateTimeUtils.unixDateToString(days.intValue()) : value.toString();
-            case TIME:
-                if (value instanceof Number millis) {
-                    int time = millis.intValue();
-                    return DateTimeUtils.unixTimeToString(time, time % 1_000 == 0 ? 0 : 3);
-                }
-                return value.toString();
-            case ARRAY:
-                if (value instanceof List<?> elements) {
-                    return elements.stream().map(element -> formatResultValue(element, type.getComponentType())).toList();
-                }
-                return value;
-            case MAP:
-                if (value instanceof Map<?, ?> entries) {
-                    Map<Object, Object> formatted = new LinkedHashMap<>();
-                    entries.forEach((key, element) -> formatted.put(
-                            formatResultValue(key, type.getKeyType()), formatResultValue(element, type.getValueType())));
-                    return formatted;
-                }
-                return value;
-            default:
-                return value;
-        }
+        return RowTransformUtils.convertToMapList(rows, fields, includeNulls, ResultValueFormatter::forRest);
     }
 
     public static FullHttpResponse ok(String content, String contentType) {

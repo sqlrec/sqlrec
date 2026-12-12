@@ -6,7 +6,6 @@ import org.apache.calcite.linq4j.Enumerator;
 import org.apache.calcite.rel.type.RelDataTypeField;
 import org.apache.calcite.sql.type.SqlTypeName;
 import org.apache.calcite.util.DateString;
-import org.apache.calcite.util.TimestampString;
 import org.apache.hive.service.rpc.thrift.*;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -14,12 +13,7 @@ import org.slf4j.LoggerFactory;
 import java.math.BigDecimal;
 import java.nio.ByteBuffer;
 import java.sql.Date;
-import java.sql.Timestamp;
 import java.time.LocalDate;
-import java.time.LocalDateTime;
-import java.time.format.DateTimeFormatter;
-import java.time.format.DateTimeFormatterBuilder;
-import java.time.temporal.ChronoField;
 import java.util.*;
 import java.util.function.BiFunction;
 import java.util.function.Function;
@@ -27,11 +21,6 @@ import java.util.function.IntFunction;
 
 public class ThriftUtils {
     private static final Logger logger = LoggerFactory.getLogger(ThriftUtils.class);
-    private static final DateTimeFormatter TIMESTAMP_TEXT = new DateTimeFormatterBuilder()
-            .appendPattern("uuuu-MM-dd HH:mm:ss")
-            .appendFraction(ChronoField.NANO_OF_SECOND, 0, 9, true)
-            .toFormatter(Locale.ROOT);
-
     private static final IntFunction<ResultColumn<?>> STRING_COLUMN =
             stringColumn(value -> tryCast(value, String.class));
     private static final IntFunction<ResultColumn<?>> DOUBLE_COLUMN = valueColumn(Double.class, 0.0,
@@ -44,7 +33,9 @@ public class ThriftUtils {
             Map.entry(SqlTypeName.CHAR, new ColumnType(TTypeId.CHAR_TYPE, STRING_COLUMN)),
             Map.entry(SqlTypeName.DATE, new ColumnType(TTypeId.DATE_TYPE, stringColumn(ThriftUtils::formatDate))),
             Map.entry(SqlTypeName.TIMESTAMP,
-                    new ColumnType(TTypeId.TIMESTAMP_TYPE, stringColumn(ThriftUtils::formatTimestamp))),
+                    new ColumnType(TTypeId.TIMESTAMP_TYPE, stringColumn(ResultValueFormatter::formatTimestamp))),
+            Map.entry(SqlTypeName.TIMESTAMP_WITH_LOCAL_TIME_ZONE,
+                    new ColumnType(TTypeId.TIMESTAMPLOCALTZ_TYPE, stringColumn(ResultValueFormatter::formatTimestampInstant))),
             Map.entry(SqlTypeName.TINYINT, new ColumnType(TTypeId.TINYINT_TYPE, valueColumn(Byte.class, (byte) 0,
                     (values, nulls) -> TColumn.byteVal(new TByteColumn(values, nulls))))),
             Map.entry(SqlTypeName.SMALLINT, new ColumnType(TTypeId.SMALLINT_TYPE, valueColumn(Short.class, (short) 0,
@@ -122,17 +113,6 @@ public class ThriftUtils {
             return date.toLocalDate().toString();
         }
         return LocalDate.parse(value.toString()).toString();
-    }
-
-    private static String formatTimestamp(Object value) {
-        if (value instanceof Number millis) {
-            // Calcite encodes the wall-clock value as epoch milliseconds.
-            return TimestampString.fromMillisSinceEpoch(millis.longValue()).toString();
-        }
-        LocalDateTime timestamp = value instanceof Timestamp jdbcTimestamp
-                ? jdbcTimestamp.toLocalDateTime()
-                : LocalDateTime.parse(value.toString().replace(' ', 'T'));
-        return TIMESTAMP_TEXT.format(timestamp);
     }
 
     private static <T> IntFunction<ResultColumn<?>> valueColumn(Class<T> type, T nullPlaceholder,

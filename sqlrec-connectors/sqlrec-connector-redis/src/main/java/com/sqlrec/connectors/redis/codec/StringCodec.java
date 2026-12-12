@@ -20,7 +20,9 @@ public class StringCodec implements AbstractCodec {
                     "String data structure requires exactly 2 fields: one primary key and one value, but got "
                             + fieldSchemas.size() + " fields");
         }
-        this.fieldTypes = new SqlTypeName[]{resolveType(fieldSchemas.get(0)), resolveType(fieldSchemas.get(1))};
+        this.fieldTypes = new SqlTypeName[]{
+                DataTypeUtils.getRelDataType(fieldSchemas.get(0).getType()).getSqlTypeName(),
+                DataTypeUtils.getRelDataType(fieldSchemas.get(1).getType()).getSqlTypeName()};
         this.primaryKeyIndex = primaryKeyIndex;
     }
 
@@ -38,14 +40,5 @@ public class StringCodec implements AbstractCodec {
     public byte[] encode(Object[] objects) {
         int valueIndex = 1 - primaryKeyIndex;
         return objects[valueIndex].toString().getBytes(StandardCharsets.UTF_8);
-    }
-
-    private static SqlTypeName resolveType(FieldSchema field) {
-        try {
-            return DataTypeUtils.getRelDataType(field.getType()).getSqlTypeName();
-        } catch (IllegalArgumentException ignored) {
-            // Preserve the string representation for unknown types.
-            return null;
-        }
     }
 }

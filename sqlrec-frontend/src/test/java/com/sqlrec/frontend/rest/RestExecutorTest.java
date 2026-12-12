@@ -34,7 +34,6 @@ import io.netty.handler.codec.http.HttpMethod;
 import io.netty.handler.codec.http.HttpResponseStatus;
 import io.netty.handler.codec.http.HttpVersion;
 import io.netty.util.CharsetUtil;
-import org.apache.calcite.avatica.util.ByteString;
 import org.apache.calcite.jdbc.CalciteSchema;
 import org.apache.calcite.jdbc.JavaTypeFactoryImpl;
 import org.apache.calcite.linq4j.Linq4j;
@@ -74,10 +73,9 @@ class RestExecutorTest {
               "midnight": "00:00:00",
               "days": ["1969-12-31", null],
               "times": {"last": "23:59:59.120"},
-              "event_time": 1709210096123,
-              "zoned_time": 1709181296123,
-              "fixed_bytes": [0, -1],
-              "payload": [-128],
+              "event_time": "2024-02-29 12:34:56.123",
+              "zoned_time": "2024-02-29 04:34:56.123 UTC",
+              "events": {"1970-01-01 00:00:00.0": ["1969-12-31 23:59:59.123 UTC", null]},
               "labels": ["电影", null],
               "matrix": [[7, 8], [], null],
               "buckets": {"hits": [3, null], "empty": []},
@@ -138,7 +136,7 @@ class RestExecutorTest {
                 new FieldSchema("days", "ARRAY<DATE>"), new FieldSchema("times", "MAP<VARCHAR, TIME(3)>"),
                 new FieldSchema("event_time", "TIMESTAMP(3)"),
                 new FieldSchema("zoned_time", "TIMESTAMP_LTZ(3)"),
-                new FieldSchema("fixed_bytes", "BINARY(2)"), new FieldSchema("payload", "VARBINARY"),
+                new FieldSchema("events", "MAP<TIMESTAMP(3), ARRAY<TIMESTAMP_LTZ(3)>>"),
                 new FieldSchema("labels", "ARRAY<VARCHAR>"), new FieldSchema("matrix", "ARRAY<ARRAY<INTEGER>>"),
                 new FieldSchema("buckets", "MAP<VARCHAR, ARRAY<BIGINT>>"),
                 new FieldSchema("empty_map", "MAP<VARCHAR, INTEGER>"), new FieldSchema("missing", "VARCHAR")))
@@ -150,7 +148,7 @@ class RestExecutorTest {
                 Arrays.asList(-1, null), Map.of("last", 86_399_120),
                 Instant.parse("2024-02-29T12:34:56.123Z").toEpochMilli(),
                 Instant.parse("2024-02-29T12:34:56.123+08:00").toEpochMilli(),
-                new ByteString(new byte[]{0, (byte) 255}), new ByteString(new byte[]{(byte) 128}),
+                Map.of(0L, Arrays.asList(-877L, null)),
                 Arrays.asList("电影", null), Arrays.asList(List.of(7, 8), List.of(), null),
                 Map.of("hits", Arrays.asList(3L, null), "empty", List.of()), Map.of(), null
         };

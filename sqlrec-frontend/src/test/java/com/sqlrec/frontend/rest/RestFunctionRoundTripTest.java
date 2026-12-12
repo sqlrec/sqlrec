@@ -26,6 +26,7 @@ import org.apache.calcite.rel.type.RelDataTypeField;
 import org.apache.calcite.schema.impl.AbstractSchema;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
@@ -47,6 +48,12 @@ import static org.mockito.Mockito.when;
 class RestFunctionRoundTripTest {
     private static final String API = "matrix_echo_api";
     private static final String FUNCTION = "matrix_echo_function";
+    private static final String TEMPORAL_API = "temporal_echo_api";
+    private static final List<RelDataTypeField> TEMPORAL_FIELDS = List.of(
+            DataTypeUtils.getRelDataTypeField("day_value", 0, "DATE"),
+            DataTypeUtils.getRelDataTypeField("clock_value", 1, "TIME(3)"),
+            DataTypeUtils.getRelDataTypeField("event_time", 2, "TIMESTAMP(3)"),
+            DataTypeUtils.getRelDataTypeField("zoned_times", 3, "ARRAY<TIMESTAMP_LTZ(3)>"));
     private static final long LARGE_ID = 9_007_199_254_740_993L;
     private static final String NESTED_ARRAY = "ARRAY<ARRAY<BIGINT>>";
     private static NioEventLoopGroup eventLoop;
@@ -61,12 +68,21 @@ class RestFunctionRoundTripTest {
                 "CREATE SQL FUNCTION " + FUNCTION,
                 "DEFINE INPUT TABLE request_rows(id BIGINT, matrix ARRAY<ARRAY<BIGINT>>, note VARCHAR)",
                 "RETURN request_rows"));
+        new CompileManager().compileSqlFunction(TEMPORAL_API, List.of(
+                "CREATE SQL FUNCTION " + TEMPORAL_API,
+                """
+                DEFINE INPUT TABLE request_rows(day_value DATE, clock_value TIME(3), event_time TIMESTAMP(3),
+                                                zoned_times ARRAY<TIMESTAMP(3) WITH LOCAL TIME ZONE>)
+                """,
+                "RETURN request_rows"));
         // Seed API metadata before the HTTP event loop starts. Requests use the normal cache and executor.
         try (var factory = mockStatic(MetadataAccessFactory.class)) {
             var metadata = mock(MetadataAccess.class);
             when(metadata.getSqlApi(API)).thenReturn(SqlApi.create(API, FUNCTION));
+            when(metadata.getSqlApi(TEMPORAL_API)).thenReturn(SqlApi.create(TEMPORAL_API, TEMPORAL_API));
             factory.when(MetadataAccessFactory::getInstance).thenReturn(metadata);
             SqlApiCache.get(API);
+            SqlApiCache.get(TEMPORAL_API);
         }
 
         eventLoop = new NioEventLoopGroup(1);
@@ -91,9 +107,34 @@ class RestFunctionRoundTripTest {
                 eventLoop.shutdownGracefully(0, 5, TimeUnit.SECONDS).syncUninterruptibly();
             }
             SqlApiCache.invalidate(API);
+            SqlApiCache.invalidate(TEMPORAL_API);
             SqlFunctionCache.invalidateAll();
             CalciteSchemaFactory.setGlobalSchema(null);
         }
+    }
+
+    @Test
+    @Timeout(15)
+    void remoteFunctionPreservesTemporalValuesInTheDeclaredLikeSchema() throws Exception {
+        var caller = CalciteSchemaFactory.createCalciteSchema();
+        var context = new ExecuteContextImpl(caller);
+        Object[] input = {-1, 86_399_123, -877L, Arrays.asList(-877L, null, 0L)};
+        Object[] nulls = {null, null, null, null};
+        caller.add("request_rows", new CacheTable("request_rows",
+                Linq4j.asEnumerable(List.of(input, nulls)), TEMPORAL_FIELDS));
+        int port = ((InetSocketAddress) server.localAddress()).getPort();
+        String sql = """
+                CACHE TABLE received AS
+                CALL CALL_SQLREC_API('http://127.0.0.1:%d/api/v1/%s', request_rows) LIKE request_rows
+                """.formatted(port, TEMPORAL_API);
+        new SqlTestCase(sql, List.<Object[]>of(new Object[]{"received", 2L}))
+                .setDebugOutput(false).test(caller, context);
+
+        var received = (CacheTable) caller.getTable("received", false).getTable();
+        assertEquals(TEMPORAL_FIELDS, received.getDataFields());
+        var rows = received.scan(null).toList();
+        assertArrayEquals(input, rows.getFirst());
+        assertArrayEquals(nulls, rows.getLast());
     }
 
     @ParameterizedTest(name = "{0} with LIKE {1}")

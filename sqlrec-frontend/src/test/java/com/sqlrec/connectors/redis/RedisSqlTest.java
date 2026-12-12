@@ -57,7 +57,6 @@ import java.util.concurrent.TimeUnit;
 import java.util.stream.Stream;
 
 import static org.junit.jupiter.api.Assertions.assertAll;
-import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -336,28 +335,6 @@ class RedisSqlTest {
                     .test(schema);
             new SqlTestCase("select * from items where id = 2", expected.subList(1, 2)).test(schema);
         }
-
-        var config = protobufConfig(mode, "binary_types", List.of(
-                new FieldSchema("int64_value", "BIGINT"), new FieldSchema("bytes_value", "VARBINARY"),
-                new FieldSchema("repeated_bytes", "ARRAY<VARBINARY>")));
-        var table = openTable(config, 1);
-        CalciteSchema schema = sqlSchema(Map.of("items", table));
-        byte[] payload = {0, (byte) 255};
-        schema.add("typed_input", new CacheTable("typed_input", Linq4j.asEnumerable(
-                List.<Object[]>of(new Object[]{1L, payload, List.of(payload, new byte[0])})),
-                table.getRowType(new JavaTypeFactoryImpl()).getFieldList()));
-        new SqlTestCase("insert into items select * from typed_input",
-                List.<Object[]>of(new Object[]{1L})).test(schema);
-
-        var query = NormalSqlCompiler.getNormalSqlBindable(
-                "select bytes_value, repeated_bytes from items where int64_value = 1", schema, Consts.DEFAULT_SCHEMA_NAME);
-        var rows = query.bind(schema, new ExecuteContextImpl(schema)).toList();
-        assertEquals(1, rows.size());
-        assertArrayEquals(new byte[]{0, (byte) 255}, (byte[]) rows.getFirst()[0]);
-        List<?> repeatedBytes = (List<?>) rows.getFirst()[1];
-        assertEquals(2, repeatedBytes.size());
-        assertArrayEquals(new byte[]{0, (byte) 255}, (byte[]) repeatedBytes.get(0));
-        assertArrayEquals(new byte[0], (byte[]) repeatedBytes.get(1));
     }
 
     @Test
@@ -427,7 +404,7 @@ class RedisSqlTest {
         boolean protobuf = RedisOptions.PROTOBUF_FORMAT.equals(format);
         var fields = List.of(new FieldSchema("int64_value", "BIGINT"), new FieldSchema("string_value", "VARCHAR"),
                 new FieldSchema("optional_string", "VARCHAR"), new FieldSchema("repeated_int32", "ARRAY<INTEGER>"),
-                protobuf ? new FieldSchema("bytes_value", "VARBINARY")
+                protobuf ? new FieldSchema("status", "VARCHAR")
                         : new FieldSchema("counts", "MAP<VARCHAR, ARRAY<BIGINT>>"));
         var config = config(target, structure, fields);
         config.format = format;
@@ -440,8 +417,8 @@ class RedisSqlTest {
         long untouched = 3L;
         var table = openTable(config, source, destination, untouched);
         var schema = sqlSchema(Map.of("items", table));
-        Object payload = protobuf ? new byte[]{0, (byte) 255} : Map.of("电影", List.of(source, -7L));
-        Object emptyPayload = protobuf ? new byte[0] : Map.of();
+        Object payload = protobuf ? "ACTIVE" : Map.of("电影", List.of(source, -7L));
+        Object emptyPayload = protobuf ? "DISABLED" : Map.of();
         Object[] original = {source, "main", null, protobuf ? List.of(1, 2) : Arrays.asList(1, null), payload};
         Object[] guard = {untouched, "guard", "", List.of(), emptyPayload};
         Object[] peer = {source, "peer", null, protobuf ? List.of() : null, emptyPayload};
@@ -533,6 +510,26 @@ class RedisSqlTest {
             targets.add(new RedisTarget("Redis cluster", Mode.CLUSTER, clusterUrl));
         }
         return targets.stream();
+    }
+
+    @ParameterizedTest(name = "{0}")
+    @MethodSource("redisTargets")
+    void jsonRoundTripsDateKeysAndTemporalValues(RedisTarget target) throws Exception {
+        var config = config(target, RedisOptions.JSON_DATA_STRUCTURE, List.of(
+                new FieldSchema("day_value", "DATE"), new FieldSchema("clock_value", "TIME(3)"),
+                new FieldSchema("event_time", "TIMESTAMP(3)"), new FieldSchema("events", "ARRAY<TIMESTAMP(3)>")));
+        config.maxCacheSize = 0;
+        config.cacheTtl = 0;
+        var schema = sqlSchema(Map.of("items", openTable(config, -1)));
+        checkRows(schema, """
+                INSERT INTO items VALUES
+                    (DATE '1969-12-31', TIME '12:34:56.123', TIMESTAMP '1969-12-31 23:59:59.123',
+                     ARRAY[TIMESTAMP '1969-12-31 23:59:59.123', CAST(NULL AS TIMESTAMP(3))])
+                """, List.<Object[]>of(new Object[]{1L}));
+        checkRows(schema, """
+                SELECT EXTRACT(YEAR FROM day_value), clock_value, event_time, events
+                FROM items WHERE day_value = DATE '1969-12-31'
+                """, List.<Object[]>of(new Object[]{1969L, 45_296_123, -877L, Arrays.asList(-877L, null)}));
     }
 
     @ParameterizedTest

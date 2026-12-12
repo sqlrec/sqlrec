@@ -8,7 +8,6 @@ import com.mongodb.client.model.ReplaceOneModel;
 import com.mongodb.client.model.ReplaceOptions;
 import com.mongodb.client.model.UpdateOneModel;
 import com.mongodb.client.model.WriteModel;
-import com.sqlrec.common.utils.CalciteValueUtils;
 import com.sqlrec.common.utils.DataTypeUtils;
 import com.sqlrec.common.utils.RowTransformUtils;
 import com.sqlrec.connectors.mongodb.config.MongoConfig;
@@ -18,7 +17,6 @@ import org.apache.calcite.rex.RexNode;
 import org.apache.calcite.sql.type.SqlTypeName;
 import org.bson.Document;
 import org.bson.conversions.Bson;
-import org.bson.types.Binary;
 
 import java.io.Serializable;
 import java.util.*;
@@ -223,9 +221,6 @@ public class MongoHandler implements Serializable {
             case TIME: return (int) Math.floorMod(((Date) value).getTime(), MILLIS_PER_DAY);
             case TIMESTAMP:
             case TIMESTAMP_WITH_LOCAL_TIME_ZONE: return ((Date) value).getTime();
-            case BINARY:
-            case VARBINARY:
-                return CalciteValueUtils.toCalcite(value instanceof Binary ? ((Binary) value).getData() : value, type);
             default: return value;
         }
     }
@@ -240,8 +235,6 @@ public class MongoHandler implements Serializable {
             case TIME:
             case TIMESTAMP:
             case TIMESTAMP_WITH_LOCAL_TIME_ZONE: return new Date(((Number) value).longValue());
-            case BINARY:
-            case VARBINARY: return CalciteValueUtils.toJava(value, type);
             default: return value;
         }
     }

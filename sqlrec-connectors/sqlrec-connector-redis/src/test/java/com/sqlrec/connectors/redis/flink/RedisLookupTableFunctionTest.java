@@ -1,5 +1,6 @@
 package com.sqlrec.connectors.redis.flink;
 
+import com.sqlrec.common.schema.FieldSchema;
 import com.sqlrec.connectors.redis.config.RedisConfig;
 import com.sqlrec.connectors.redis.handler.RedisHandler;
 import org.apache.flink.table.api.DataTypes;
@@ -7,6 +8,7 @@ import org.apache.flink.table.catalog.Column;
 import org.apache.flink.table.catalog.ResolvedSchema;
 import org.apache.flink.table.data.GenericRowData;
 import org.apache.flink.table.data.StringData;
+import org.apache.flink.table.data.TimestampData;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -17,6 +19,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
 import java.util.Collections;
+import java.util.List;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
@@ -42,7 +45,10 @@ class RedisLookupTableFunctionTest {
         ResolvedSchema schema = ResolvedSchema.of(
                 Column.physical("key", DataTypes.STRING()),
                 Column.physical("tags", DataTypes.ARRAY(DataTypes.STRING())));
-        lookup = new RedisLookupTableFunction(new RedisConfig(), schema);
+        RedisConfig config = new RedisConfig();
+        config.fieldSchemas = List.of(new FieldSchema("key", "STRING"), new FieldSchema("tags", "ARRAY<STRING>"));
+        config.primaryKeyIndex = 0;
+        lookup = new RedisLookupTableFunction(config, schema);
         lookup.setRedisHandlerForTest(redisHandler);
     }
 
@@ -71,6 +77,29 @@ class RedisLookupTableFunctionTest {
 
         assertTrue(result.get(1, TimeUnit.SECONDS).isEmpty());
         verifyNoInteractions(redisHandler);
+    }
+
+    @Test
+    void evalLooksUpLocalTimeZoneTimestampKeyByEpochMilliseconds() throws Exception {
+        var schema = ResolvedSchema.of(
+                Column.physical("day", DataTypes.DATE()),
+                Column.physical("key", DataTypes.TIMESTAMP_LTZ(3)));
+        var config = new RedisConfig();
+        config.fieldSchemas = List.of(new FieldSchema("day", "DATE"), new FieldSchema("key", "TIMESTAMP_LTZ(3)"));
+        config.primaryKeyIndex = 1;
+        var zonedLookup = new RedisLookupTableFunction(config, schema);
+        zonedLookup.setRedisHandlerForTest(redisHandler);
+        var timestamp = TimestampData.fromEpochMillis(-877);
+        when(redisHandler.scan("-877")).thenReturn(CompletableFuture.completedFuture(
+                List.<Object[]>of(new Object[]{-1, -877L})));
+        var result = new CompletableFuture<Collection<GenericRowData>>();
+
+        zonedLookup.eval(result, timestamp);
+
+        var row = result.get(1, TimeUnit.SECONDS).iterator().next();
+        assertEquals(-1, row.getInt(0));
+        assertEquals(timestamp, row.getTimestamp(1, 3));
+        verify(redisHandler).scan("-877");
     }
 
     @Test

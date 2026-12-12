@@ -15,6 +15,7 @@ import org.apache.flink.table.data.GenericMapData;
 import org.apache.flink.table.data.GenericRowData;
 import org.apache.flink.table.data.RowData;
 import org.apache.flink.table.data.StringData;
+import org.apache.flink.table.data.TimestampData;
 import org.apache.flink.table.types.DataType;
 import org.apache.flink.table.types.logical.*;
 import org.apache.flink.table.types.logical.utils.LogicalTypeChecks;
@@ -63,6 +64,10 @@ public class FlinkSchemaUtils {
     public static void requireSupportedColumnType(LogicalType type) {
         if (LogicalTypeChecks.hasNested(type, nested -> nested.getTypeRoot() == LogicalTypeRoot.ROW)) {
             throw new ValidationException("ROW column types are not supported");
+        }
+        if (LogicalTypeChecks.hasNested(type, nested -> nested.getTypeRoot() == LogicalTypeRoot.BINARY
+                || nested.getTypeRoot() == LogicalTypeRoot.VARBINARY)) {
+            throw new ValidationException("BINARY and VARBINARY column types are not supported");
         }
     }
 
@@ -134,7 +139,12 @@ public class FlinkSchemaUtils {
             case SMALLINT:
                 return ((Number) value).shortValue();
             case INTEGER:
+            case DATE:
+            case TIME_WITHOUT_TIME_ZONE:
                 return ((Number) value).intValue();
+            case TIMESTAMP_WITHOUT_TIME_ZONE:
+            case TIMESTAMP_WITH_LOCAL_TIME_ZONE:
+                return TimestampData.fromEpochMillis(((Number) value).longValue());
             case BIGINT:
                 return ((Number) value).longValue();
             // Flink FLOAT uses Float, unlike Calcite's SQL FLOAT representation.
@@ -205,13 +215,11 @@ public class FlinkSchemaUtils {
             case VARCHAR:
                 return rowData.getString(index).toString();
             case TIMESTAMP_WITHOUT_TIME_ZONE:
-                return rowData.getTimestamp(index, 3).toLocalDateTime();
+            case TIMESTAMP_WITH_LOCAL_TIME_ZONE:
+                return rowData.getTimestamp(index, LogicalTypeChecks.getPrecision(fieldType)).getMillisecond();
             case DECIMAL:
                 DecimalType decimalType = (DecimalType) fieldType;
                 return rowData.getDecimal(index, decimalType.getPrecision(), decimalType.getScale()).toBigDecimal();
-            case BINARY:
-            case VARBINARY:
-                return rowData.getBinary(index);
             case ARRAY:
                 return toJavaArray(rowData.getArray(index), ((ArrayType) fieldType).getElementType());
             default:
@@ -224,7 +232,12 @@ public class FlinkSchemaUtils {
         List<Object> values = new ArrayList<>(array.size());
         for (int i = 0; i < array.size(); i++) {
             Object value = array.isNullAt(i) ? null : getter.getElementOrNull(array, i);
-            values.add(value instanceof StringData ? value.toString() : value);
+            if (value instanceof StringData) {
+                value = value.toString();
+            } else if (value instanceof TimestampData) {
+                value = ((TimestampData) value).getMillisecond();
+            }
+            values.add(value);
         }
         return values;
     }
@@ -237,6 +250,10 @@ public class FlinkSchemaUtils {
             case DOUBLE:
             case CHAR:
             case VARCHAR:
+            case DATE:
+            case TIME_WITHOUT_TIME_ZONE:
+            case TIMESTAMP_WITHOUT_TIME_ZONE:
+            case TIMESTAMP_WITH_LOCAL_TIME_ZONE:
                 return ArrayData.createElementGetter(type);
             default:
                 // Empty arrays and null elements are accepted without reading a value.

@@ -172,6 +172,11 @@ public final class RowTransformUtils {
             return value;
         }
         switch (target) {
+            case DATE:
+            case TIME:
+            case TIMESTAMP:
+            case TIMESTAMP_WITH_LOCAL_TIME_ZONE:
+                return CalciteValueUtils.toCalcite(value, target);
             case TINYINT:
                 return convertNumber(value, target, Byte.class, Number::byteValue, Byte::valueOf);
             case SMALLINT:

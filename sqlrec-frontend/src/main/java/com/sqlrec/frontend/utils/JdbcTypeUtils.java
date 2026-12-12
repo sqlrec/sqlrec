@@ -20,7 +20,13 @@ public final class JdbcTypeUtils {
         if (!nullable) {
             name = name.substring(0, notNull.start());
         }
-        String base = name.toUpperCase(Locale.ROOT).split("[<(\\s]", 2)[0];
+        String upperName = name.toUpperCase(Locale.ROOT);
+        String base = upperName.split("[<(\\s]", 2)[0];
+        if (base.equals("TIMESTAMP_LTZ")
+                || (base.equals("TIMESTAMP") && upperName.endsWith(" WITH LOCAL TIME ZONE"))) {
+            // HiveServer2 3.1's TIMESTAMPLOCALTZ column descriptor.
+            return new ColumnType("TIMESTAMP WITH LOCAL TIME ZONE", Types.OTHER, 31, null, nullable);
+        }
         var match = TYPE_PRECISION.matcher(name);
         Integer declaredPrecision = match.find() ? Integer.valueOf(match.group(1)) : null;
         return new ColumnType(name, jdbcType(base), precision(base, declaredPrecision),
@@ -39,10 +45,9 @@ public final class JdbcTypeUtils {
             case "DECIMAL" -> Types.DECIMAL;
             case "CHAR" -> Types.CHAR;
             case "VARCHAR", "STRING" -> Types.VARCHAR;
-            case "BINARY", "VARBINARY", "BYTES" -> Types.BINARY;
             case "DATE" -> Types.DATE;
             case "TIME" -> Types.TIME;
-            case "TIMESTAMP", "TIMESTAMP_LTZ" -> Types.TIMESTAMP;
+            case "TIMESTAMP" -> Types.TIMESTAMP;
             case "ARRAY" -> Types.ARRAY;
             case "ROW", "STRUCT" -> Types.STRUCT;
             default -> Types.JAVA_OBJECT;
@@ -50,7 +55,7 @@ public final class JdbcTypeUtils {
     }
 
     private static int precision(String base, Integer declaredPrecision) {
-        if (base.equals("TIME") || base.equals("TIMESTAMP") || base.equals("TIMESTAMP_LTZ")) {
+        if (base.equals("TIME") || base.equals("TIMESTAMP")) {
             int fraction = fractionalPrecision(base, declaredPrecision);
             return (base.equals("TIME") ? 8 : 19) + (fraction == 0 ? 0 : fraction + 1);
         }
@@ -73,7 +78,7 @@ public final class JdbcTypeUtils {
 
     private static Integer scale(String name, String base, Integer declaredPrecision) {
         return switch (base) {
-            case "TIME", "TIMESTAMP", "TIMESTAMP_LTZ" -> fractionalPrecision(base, declaredPrecision);
+            case "TIME", "TIMESTAMP" -> fractionalPrecision(base, declaredPrecision);
             case "DECIMAL" -> {
                 var match = DECIMAL_SCALE.matcher(name);
                 yield match.find() ? Integer.valueOf(match.group(1)) : 0;

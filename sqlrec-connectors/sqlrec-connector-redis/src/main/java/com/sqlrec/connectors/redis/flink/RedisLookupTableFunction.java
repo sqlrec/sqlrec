@@ -1,11 +1,15 @@
 package com.sqlrec.connectors.redis.flink;
 
+import com.sqlrec.common.utils.CalciteValueUtils;
+import com.sqlrec.common.utils.DataTypeUtils;
 import com.sqlrec.common.utils.FlinkSchemaUtils;
 import com.sqlrec.connectors.redis.config.RedisConfig;
 import com.sqlrec.connectors.redis.handler.RedisHandler;
+import org.apache.calcite.sql.type.SqlTypeName;
 import org.apache.flink.table.catalog.ResolvedSchema;
 import org.apache.flink.table.data.GenericRowData;
 import org.apache.flink.table.data.RowData;
+import org.apache.flink.table.data.TimestampData;
 import org.apache.flink.table.functions.AsyncTableFunction;
 import org.apache.flink.table.functions.FunctionContext;
 import org.apache.flink.table.types.DataType;
@@ -20,11 +24,14 @@ public class RedisLookupTableFunction extends AsyncTableFunction<RowData> {
 
     private RedisConfig redisConfig;
     private final List<DataType> columnDataTypes;
+    private final SqlTypeName keyType;
     private transient RedisHandler redisHandler;
 
     public RedisLookupTableFunction(RedisConfig redisConfig, ResolvedSchema tableSchema) {
         this.redisConfig = redisConfig;
         this.columnDataTypes = tableSchema.getColumnDataTypes();
+        this.keyType = DataTypeUtils.getRelDataType(
+                redisConfig.fieldSchemas.get(redisConfig.primaryKeyIndex).getType()).getSqlTypeName();
     }
 
     /** Test-only: inject a handler without opening a Redis connection. */
@@ -54,7 +61,8 @@ public class RedisLookupTableFunction extends AsyncTableFunction<RowData> {
             return;
         }
         try {
-            redisHandler.scan(rowkey.toString())
+            Object key = rowkey instanceof TimestampData ? ((TimestampData) rowkey).getMillisecond() : rowkey;
+            redisHandler.scan(CalciteValueUtils.toCalcite(key, keyType).toString())
                     .whenComplete((result, throwable) -> {
                         if (throwable != null) {
                             resultFuture.completeExceptionally(throwable);

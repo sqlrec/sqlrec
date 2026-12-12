@@ -224,8 +224,6 @@ public class JdbcHandler {
                     case TIME: value = rs.getObject(i, LocalTime.class); break;
                     case TIMESTAMP: value = rs.getObject(i, LocalDateTime.class); break;
                     case TIMESTAMP_WITH_LOCAL_TIME_ZONE: value = rs.getObject(i, OffsetDateTime.class); break;
-                    case BINARY:
-                    case VARBINARY: value = rs.getBytes(i); break;
                     default: value = rs.getObject(i);
                 }
                 row[i - 1] = CalciteValueUtils.toCalcite(value, type);

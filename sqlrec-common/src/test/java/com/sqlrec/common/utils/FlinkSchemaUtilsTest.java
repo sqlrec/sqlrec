@@ -23,6 +23,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -98,6 +99,21 @@ class FlinkSchemaUtilsTest {
             var error = assertThrows(ValidationException.class, () -> FlinkSchemaUtils.getFieldSchemas(schema));
             assertEquals("ROW column types are not supported", error.getMessage());
         }
+    }
+
+    @Test
+    void roundTripsTemporalValuesThroughFlinkRows() {
+        var types = List.of(DataTypes.DATE(), DataTypes.TIME(3), DataTypes.TIMESTAMP(3),
+                DataTypes.TIMESTAMP_LTZ(3), DataTypes.ARRAY(DataTypes.TIMESTAMP(3)));
+        Object[] values = {-1, 45_296_123, -877L, 1_709_181_296_123L, Arrays.asList(-877L, null)};
+
+        var row = FlinkSchemaUtils.toRowData(values, types);
+
+        assertEquals(-1, row.getInt(0));
+        assertEquals(45_296_123, row.getInt(1));
+        assertEquals(-877L, row.getTimestamp(2, 3).getMillisecond());
+        assertEquals(1_709_181_296_123L, row.getTimestamp(3, 3).getMillisecond());
+        assertArrayEquals(values, FlinkSchemaUtils.transform(row, types));
     }
 
     @Test

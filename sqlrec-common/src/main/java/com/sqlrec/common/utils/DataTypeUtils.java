@@ -122,10 +122,13 @@ public class DataTypeUtils {
     }
 
     public static RelDataTypeField getRelDataTypeField(String name, int index, SqlTypeName typeName) {
+        if (typeName == SqlTypeName.ARRAY || typeName == SqlTypeName.MULTISET || typeName == SqlTypeName.MAP) {
+            throw new IllegalArgumentException("Specify a complete SQL type for " + typeName);
+        }
         return new RelDataTypeFieldImpl(
                 name,
                 index,
-                new BasicSqlType(RelDataTypeSystem.DEFAULT, typeName)
+                requireSupportedColumnType(new BasicSqlType(RelDataTypeSystem.DEFAULT, typeName))
         );
     }
 
@@ -178,6 +181,9 @@ public class DataTypeUtils {
         switch (type.getSqlTypeName()) {
             case ROW:
                 throw new IllegalArgumentException("ROW column types are not supported");
+            case BINARY:
+            case VARBINARY:
+                throw new IllegalArgumentException("BINARY and VARBINARY column types are not supported");
             case ARRAY:
             case MULTISET:
                 requireSupportedColumnType(type.getComponentType());
@@ -252,6 +258,8 @@ public class DataTypeUtils {
         if (firstType != secondType) {
             if (allowRowConversion) {
                 return secondType == SqlTypeName.NULL || SqlTypeName.STRING_TYPES.contains(firstType)
+                        || (CalciteValueUtils.isTemporal(firstType)
+                            && (SqlTypeName.STRING_TYPES.contains(secondType) || SqlTypeName.INT_TYPES.contains(secondType)))
                         || (SqlTypeName.NUMERIC_TYPES.contains(firstType) && SqlTypeName.NUMERIC_TYPES.contains(secondType));
             }
             return SqlTypeName.STRING_TYPES.contains(firstType) && SqlTypeName.STRING_TYPES.contains(secondType);

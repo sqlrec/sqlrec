@@ -628,7 +628,7 @@ public class RuleDiversityTest {
     private List<RelDataTypeField> createTargetFieldsWithListCategory() {
         List<RelDataTypeField> fields = new ArrayList<>();
         fields.add(DataTypeUtils.getRelDataTypeField("name", 0, SqlTypeName.VARCHAR));
-        fields.add(DataTypeUtils.getRelDataTypeField("category", 1, SqlTypeName.ARRAY));
+        fields.add(DataTypeUtils.getRelDataTypeField("category", 1, "ARRAY<VARCHAR>"));
         return fields;
     }
 

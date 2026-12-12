@@ -215,7 +215,7 @@ final class MongoFilterTranslator {
         RexLiteral sargLiteral = getLiteral(call.getOperands().get(1));
         Sarg<?> sarg = sargLiteral == null ? null : sargLiteral.getValueAs(Sarg.class);
         if (fieldName == null || sarg == null
-                || CalciteValueUtils.isTemporalOrBinary(fieldNode.getType().getSqlTypeName())) {
+                || CalciteValueUtils.isTemporal(fieldNode.getType().getSqlTypeName())) {
             return null;
         }
 
@@ -315,8 +315,8 @@ final class MongoFilterTranslator {
         RexNode right = call.getOperands().get(1);
 
         // Keep these comparisons in Calcite, where values use SQL's temporal and binary representations.
-        if (CalciteValueUtils.isTemporalOrBinary(left.getType().getSqlTypeName())
-                || CalciteValueUtils.isTemporalOrBinary(right.getType().getSqlTypeName())) {
+        if (CalciteValueUtils.isTemporal(left.getType().getSqlTypeName())
+                || CalciteValueUtils.isTemporal(right.getType().getSqlTypeName())) {
             return null;
         }
 

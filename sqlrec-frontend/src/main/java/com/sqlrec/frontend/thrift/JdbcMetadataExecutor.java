@@ -192,7 +192,7 @@ public final class JdbcMetadataExecutor {
     public SqlProcessResult typeInfo() {
         List<Object[]> result = new ArrayList<>();
         for (String type : List.of("BOOLEAN", "TINYINT", "SMALLINT", "INT", "BIGINT", "FLOAT", "DOUBLE",
-                "DECIMAL", "STRING", "CHAR", "VARCHAR", "BINARY", "DATE", "TIMESTAMP", "ARRAY", "MAP", "STRUCT")) {
+                "DECIMAL", "STRING", "CHAR", "VARCHAR", "DATE", "TIMESTAMP", "ARRAY", "MAP", "STRUCT")) {
             result.add(typeInfoRow(type));
         }
         return JdbcMetadataSchema.TYPE_INFO.rows(result);

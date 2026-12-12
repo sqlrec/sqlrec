@@ -113,6 +113,8 @@ Make sure every key under `data` exactly matches a `DEFINE INPUT TABLE` name. In
 
 Check field names and JSON values against the declared SQL types, especially numbers, arrays, and time fields.
 
+Responses represent `DATE` as `YYYY-MM-DD` and `TIME` as `HH:mm:ss[.SSS]`. They format `TIMESTAMP` and `TIMESTAMP_LTZ` like Hive JDBC. Example values are `2024-02-29 12:34:56.123` and `2024-02-29 04:34:56.123 UTC`. Function inputs accept these same values.
+
 ### The API is not found
 
 Confirm that the name in `/api/v1/{api_name}` matches the API definition and that the definition was loaded as described in [Publish a Function](#publish-a-function).

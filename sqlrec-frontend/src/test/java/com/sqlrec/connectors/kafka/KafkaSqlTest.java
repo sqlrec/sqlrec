@@ -1,7 +1,6 @@
 package com.sqlrec.connectors.kafka;
 
 import com.google.gson.JsonParser;
-import com.google.protobuf.ByteString;
 import com.sqlrec.common.config.Consts;
 import com.sqlrec.common.config.SqlRecConfigs;
 import com.sqlrec.common.schema.CacheTable;
@@ -133,24 +132,20 @@ class KafkaSqlTest {
     void protobufPreservesWireTypesAndOptionalPresence() throws Exception {
         createTopic();
         CalciteSchema schema = schema("protobuf", RedisAllTypes.class.getName(), List.of(
-                new FieldSchema("int64_value", "BIGINT"), new FieldSchema("bytes_value", "VARBINARY"),
+                new FieldSchema("int64_value", "BIGINT"),
                 new FieldSchema("status", "VARCHAR"), new FieldSchema("repeated_int32", "ARRAY<INTEGER>"),
-                new FieldSchema("repeated_bytes", "ARRAY<VARBINARY>"),
                 new FieldSchema("attributes", "MAP<VARCHAR, BIGINT>"), new FieldSchema("optional_string", "VARCHAR")),
-                new Object[]{9007199254740993L, new byte[]{0, 10, (byte) 255}, "ACTIVE", List.of(1, -2),
-                        List.of(new byte[]{0, (byte) 255}, new byte[0]), Map.of("counter", 8L), ""},
-                new Object[]{9007199254740994L, new byte[]{(byte) 128}, "DISABLED", List.of(0),
-                        List.of(), Map.of("counter", 0L), null});
+                new Object[]{9007199254740993L, "ACTIVE", List.of(1, -2), Map.of("counter", 8L), ""},
+                new Object[]{9007199254740994L, "DISABLED", List.of(0), Map.of("counter", 0L), null});
         new SqlTestCase("insert into t1 select * from input_rows", List.<Object[]>of(new Object[]{2L})).test(schema);
 
         List<byte[]> messages = readMessages(2);
         assertEquals(RedisAllTypes.newBuilder().setInt64Value(9007199254740993L)
-                .setBytesValue(ByteString.fromHex("000aff")).setStatus(RedisAllTypes.Status.ACTIVE)
-                .addRepeatedBytes(ByteString.fromHex("00ff")).addRepeatedBytes(ByteString.EMPTY)
+                .setStatus(RedisAllTypes.Status.ACTIVE)
                 .addAllRepeatedInt32(List.of(1, -2)).putAttributes("counter", 8).setOptionalString("").build(),
                 RedisAllTypes.parseFrom(messages.get(0)));
         assertEquals(RedisAllTypes.newBuilder().setInt64Value(9007199254740994L)
-                .setBytesValue(ByteString.fromHex("80")).setStatus(RedisAllTypes.Status.DISABLED)
+                .setStatus(RedisAllTypes.Status.DISABLED)
                 .addRepeatedInt32(0).putAttributes("counter", 0).build(),
                 RedisAllTypes.parseFrom(messages.get(1)));
     }

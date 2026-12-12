@@ -57,6 +57,21 @@ class JsonCodecTest {
     }
 
     @Test
+    void roundTripsTemporalValuesAndKeepsNullElements() {
+        JsonCodec codec = new JsonCodec();
+        codec.init(List.of(new FieldSchema("day", "DATE"), new FieldSchema("clock", "TIME(3)"),
+                new FieldSchema("event", "TIMESTAMP(3)"),
+                new FieldSchema("zoned", "ARRAY<TIMESTAMP_LTZ(3)>")), 0);
+        Object[] row = {-1, 86_399_123, -877L, Arrays.asList(-877L, null, 0L)};
+
+        byte[] encoded = codec.encode(row);
+
+        assertEquals("{\"day\":-1,\"clock\":86399123,\"event\":-877,\"zoned\":[-877,null,0]}",
+                new String(encoded, StandardCharsets.UTF_8));
+        assertArrayEquals(row, codec.decode(encoded, "-1"));
+    }
+
+    @Test
     void convertsMismatchesAndKeepsOnlyInvalidCellsNull() {
         JsonCodec codec = new JsonCodec();
         codec.init(List.of(new FieldSchema("id", "INTEGER"), new FieldSchema("flag", "BOOLEAN"),

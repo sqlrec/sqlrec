@@ -111,6 +111,8 @@ SELECT CAST(`get`('limit_count', '50') AS INT);
 
 检查字段名和 JSON 值是否符合函数声明的数据类型，尤其是数值、数组和时间字段。
 
+响应中的 `DATE` 使用 `YYYY-MM-DD` 字符串，`TIME` 使用 `HH:mm:ss[.SSS]` 字符串。`TIMESTAMP` 和 `TIMESTAMP_LTZ` 使用与 Hive JDBC 一致的时间戳文本，例如 `2024-02-29 12:34:56.123` 和 `2024-02-29 04:34:56.123 UTC`。函数输入可直接使用这些值。
+
 ### API 找不到
 
 确认请求路径中的名称与 API 定义一致：`/api/v1/{api_name}`，并检查定义是否已按[发布函数](#发布函数)中的说明加载。

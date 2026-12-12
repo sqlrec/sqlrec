@@ -106,6 +106,15 @@ public class CalciteRuleRegressionTest {
     }
 
     @Test
+    void rejectsBinaryResultColumns() {
+        for (String sql : List.of("SELECT X'0102' AS payload",
+                "SELECT ARRAY[CAST(NULL AS VARBINARY(4))] AS payload")) {
+            var error = assertThrows(IllegalArgumentException.class, () -> compile(sql));
+            assertEquals("BINARY and VARBINARY column types are not supported", error.getMessage());
+        }
+    }
+
+    @Test
     void kvPlannerDisablesLeftJoinPushThrough() {
         assertTrue(RuleManager.createPlanner(false).getRules().contains(JoinPushThroughJoinRule.LEFT));
         assertEquals(List.of(JoinPushThroughJoinRule.RIGHT), RuleManager.createPlanner(true).getRules().stream()

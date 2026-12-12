@@ -38,7 +38,7 @@ Be aware of the following limitations:
 - SQLRec currently registers only Calcite's standard operator table. It does not register the MySQL, PostgreSQL, Oracle, Spark, or BigQuery `SqlLibrary` extensions. MySQL-style lexical parsing does not automatically enable dialect-specific functions such as `IFNULL`, `DATE_FORMAT`, or `NVL`.
 - `CUME_DIST`, `PERCENT_RANK`, `PERCENTILE_CONT`, and `PERCENTILE_DISC` currently cannot be converted to an executable Enumerable plan.
 - The runtime context required by `LOCALTIME`, `LOCALTIMESTAMP`, `USER`, `CURRENT_USER`, `SESSION_USER`, `SYSTEM_USER`, and `CURRENT_SCHEMA` is not fully provided yet.
-- `OCTET_LENGTH` does not work with a regular `VARCHAR`; the current Calcite implementation expects a binary string.
+- SQLRec excludes `BINARY`, `VARBINARY`, and the `BYTES` alias from supported column types, including nested types in arrays and maps.
 - `TUMBLE`, `HOP`, `SESSION`, and functions specific to `MATCH_RECOGNIZE` are not ordinary scalar UDFs and do not currently have an end-to-end SQLRec support guarantee.
 
 References:

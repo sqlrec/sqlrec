@@ -41,7 +41,7 @@ class FlinkTableDdlTest {
     @Test
     void fileAndCatalogConversionsProduceTheSameSchema() throws Exception {
         String sql = "CREATE TABLE items (id BIGINT, nested ARRAY<ARRAY<INT>>, "
-                + "attributes MAP<STRING, DECIMAL(12, 3)>, payload BYTES, event_time TIMESTAMP_LTZ(3) "
+                + "attributes MAP<STRING, DECIMAL(12, 3)>, event_time TIMESTAMP_LTZ(3) "
                 + "METADATA FROM 'timestamp' VIRTUAL, PRIMARY KEY (id) NOT ENFORCED) "
                 + "COMMENT 'same definition' WITH ('connector'='not_installed')";
         var catalog = create(sql);
@@ -49,6 +49,19 @@ class FlinkTableDdlTest {
         assertEquals(catalog.getResolvedSchema(), file.getResolvedSchema());
         assertEquals(catalog.getOptions(), file.getOptions());
         assertEquals(catalog.getComment(), file.getComment());
+    }
+
+    @Test
+    void createAndAlterRejectBinaryColumns() throws Exception {
+        String sql = "CREATE TABLE items (payload BINARY(8))";
+        var file = (SqlCreateTable) CompileManager.parseSql(sql);
+        var catalogError = assertThrows(ValidationException.class, () -> create(sql));
+        var fileError = assertThrows(ValidationException.class, () -> FlinkTableDdl.create(file));
+        var alterError = assertThrows(ValidationException.class,
+                () -> alter("ALTER TABLE items ADD payload MAP<STRING, ARRAY<BYTES>>", source()));
+        for (var error : List.of(catalogError, fileError, alterError)) {
+            assertEquals("BINARY and VARBINARY column types are not supported", error.getMessage());
+        }
     }
 
     @Test

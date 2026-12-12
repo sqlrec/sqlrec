@@ -1,6 +1,5 @@
 package com.sqlrec.connectors.redis.codec;
 
-import com.google.protobuf.ByteString;
 import com.sqlrec.common.schema.FieldSchema;
 import com.sqlrec.connectors.redis.proto.RedisAllTypes;
 import org.junit.jupiter.api.Test;
@@ -36,7 +35,7 @@ class ProtobufGeneratedClassIntegrationTest {
 
         // Re-serialize through the generated Java class before exercising Redis decoding.
         Object[] decoded = codec.decode(message.toByteArray(), "ignored-primary-key");
-        assertDecodedRow(decoded);
+        assertArrayEquals(input, decoded);
     }
 
     @Test
@@ -130,12 +129,10 @@ class ProtobufGeneratedClassIntegrationTest {
                 new FieldSchema("sfixed64_value", "BIGINT"),
                 new FieldSchema("bool_value", "BOOLEAN"),
                 new FieldSchema("string_value", "VARCHAR"),
-                new FieldSchema("bytes_value", "VARBINARY"),
                 new FieldSchema("status", "VARCHAR"),
                 new FieldSchema("nested", "MAP<VARCHAR, ANY>"),
                 new FieldSchema("repeated_int32", "ARRAY<INTEGER>"),
                 new FieldSchema("repeated_string", "ARRAY<VARCHAR>"),
-                new FieldSchema("repeated_bytes", "ARRAY<VARBINARY>"),
                 new FieldSchema("repeated_status", "ARRAY<VARCHAR>"),
                 new FieldSchema("repeated_nested", "ARRAY<MAP<VARCHAR, ANY>>"),
                 new FieldSchema("attributes", "MAP<VARCHAR, BIGINT>"),
@@ -171,12 +168,10 @@ class ProtobufGeneratedClassIntegrationTest {
                 -21L,
                 true,
                 "中文-protobuf",
-                new byte[]{0, 1, (byte) 0xFF},
                 "ACTIVE",
                 nested,
                 Arrays.asList(1, 2, 3),
                 Arrays.asList("one", "two"),
-                Arrays.asList(new byte[]{4, 5}, new byte[]{6, 7}),
                 Arrays.asList("ACTIVE", "DISABLED"),
                 Arrays.asList(nested, secondNested),
                 attributes,
@@ -209,16 +204,12 @@ class ProtobufGeneratedClassIntegrationTest {
         assertEquals(-21L, message.getSfixed64Value());
         assertTrue(message.getBoolValue());
         assertEquals("中文-protobuf", message.getStringValue());
-        assertEquals(ByteString.copyFrom(new byte[]{0, 1, (byte) 0xFF}), message.getBytesValue());
         assertEquals(RedisAllTypes.Status.ACTIVE, message.getStatus());
         assertEquals(101L, message.getNested().getId());
         assertEquals("child", message.getNested().getName());
         assertTrue(message.getNested().getEnabled());
         assertEquals(Arrays.asList(1, 2, 3), message.getRepeatedInt32List());
         assertEquals(Arrays.asList("one", "two"), message.getRepeatedStringList());
-        assertEquals(Arrays.asList(
-                ByteString.copyFrom(new byte[]{4, 5}),
-                ByteString.copyFrom(new byte[]{6, 7})), message.getRepeatedBytesList());
         assertEquals(Arrays.asList(
                 RedisAllTypes.Status.ACTIVE,
                 RedisAllTypes.Status.DISABLED), message.getRepeatedStatusList());
@@ -229,59 +220,5 @@ class ProtobufGeneratedClassIntegrationTest {
         assertEquals("optional-value", message.getOptionalString());
         assertEquals(RedisAllTypes.ChoiceCase.CHOICE_STRING, message.getChoiceCase());
         assertEquals("selected-choice", message.getChoiceString());
-    }
-
-    @SuppressWarnings("unchecked")
-    private static void assertDecodedRow(Object[] row) {
-        assertEquals(3.25D, row[0]);
-        assertEquals(1.5F, row[1]);
-        assertEquals(-12, row[2]);
-        assertEquals(-13L, row[3]);
-        assertEquals(14, row[4]);
-        assertEquals(15L, row[5]);
-        assertEquals(-16, row[6]);
-        assertEquals(-17L, row[7]);
-        assertEquals(18, row[8]);
-        assertEquals(19L, row[9]);
-        assertEquals(-20, row[10]);
-        assertEquals(-21L, row[11]);
-        assertEquals(true, row[12]);
-        assertEquals("中文-protobuf", row[13]);
-        assertArrayEquals(new byte[]{0, 1, (byte) 0xFF}, (byte[]) row[14]);
-        assertEquals("ACTIVE", row[15]);
-
-        Map<String, Object> nested = (Map<String, Object>) row[16];
-        assertEquals(101L, nested.get("id"));
-        assertEquals("child", nested.get("name"));
-        assertEquals(true, nested.get("enabled"));
-
-        assertEquals(Arrays.asList(1, 2, 3), row[17]);
-        assertEquals(Arrays.asList("one", "two"), row[18]);
-        assertByteArrayListEquals(
-                Arrays.asList(new byte[]{4, 5}, new byte[]{6, 7}),
-                (List<byte[]>) row[19]);
-        assertEquals(Arrays.asList("ACTIVE", "DISABLED"), row[20]);
-
-        List<Map<String, Object>> repeatedNested = (List<Map<String, Object>>) row[21];
-        assertEquals(2, repeatedNested.size());
-        assertEquals("second", repeatedNested.get(1).get("name"));
-
-        Map<String, Long> attributes = (Map<String, Long>) row[22];
-        assertEquals(9001L, attributes.get("score"));
-        assertEquals(7L, attributes.get("rank"));
-
-        Map<String, Map<String, Object>> nestedByName =
-                (Map<String, Map<String, Object>>) row[23];
-        assertEquals(101L, nestedByName.get("first").get("id"));
-        assertEquals("second", nestedByName.get("second").get("name"));
-        assertEquals("optional-value", row[24]);
-        assertEquals("selected-choice", row[25]);
-    }
-
-    private static void assertByteArrayListEquals(List<byte[]> expected, List<byte[]> actual) {
-        assertEquals(expected.size(), actual.size());
-        for (int i = 0; i < expected.size(); i++) {
-            assertArrayEquals(expected.get(i), actual.get(i));
-        }
     }
 }

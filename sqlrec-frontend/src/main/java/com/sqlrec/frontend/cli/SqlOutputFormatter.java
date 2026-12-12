@@ -2,6 +2,7 @@ package com.sqlrec.frontend.cli;
 
 import com.sqlrec.common.utils.JsonRows;
 import com.sqlrec.common.utils.TableTextFormatter;
+import com.sqlrec.frontend.utils.ResultValueFormatter;
 import org.apache.calcite.linq4j.Enumerable;
 import org.apache.calcite.linq4j.Linq4j;
 import org.apache.calcite.rel.type.RelDataTypeField;
@@ -44,21 +45,32 @@ public final class SqlOutputFormatter {
      */
     public static List<String> format(List<Object[]> rows, List<RelDataTypeField> fields, String outputFormat) {
         String fmt = outputFormat == null ? TABLE : outputFormat.toLowerCase();
+        Enumerable<Object[]> displayRows = Linq4j.asEnumerable(rows).select(row -> formatRow(row, fields));
         switch (fmt) {
             case CSV:
-                return delimited(rows, fields, ",");
+                return delimited(displayRows, fields, ",");
             case TSV:
-                return delimited(rows, fields, "\t");
+                return delimited(displayRows, fields, "\t");
             case JSON:
-                return json(rows, fields);
+                return json(displayRows, fields);
             case TABLE:
             default:
-                Enumerable<Object[]> enumerable = Linq4j.asEnumerable(rows);
-                return TableTextFormatter.formatAsTable(enumerable, fields);
+                return TableTextFormatter.formatAsTable(displayRows, fields);
         }
     }
 
-    private static List<String> delimited(List<Object[]> rows, List<RelDataTypeField> fields, String sep) {
+    private static Object[] formatRow(Object[] row, List<RelDataTypeField> fields) {
+        if (row == null) {
+            return null;
+        }
+        Object[] values = row.clone();
+        for (int i = 0; i < Math.min(values.length, fields.size()); i++) {
+            values[i] = ResultValueFormatter.forCli(values[i], fields.get(i).getType());
+        }
+        return values;
+    }
+
+    private static List<String> delimited(Iterable<Object[]> rows, List<RelDataTypeField> fields, String sep) {
         List<String> lines = new ArrayList<>();
         StringJoiner header = new StringJoiner(sep);
         for (RelDataTypeField field : fields) {
@@ -77,12 +89,13 @@ public final class SqlOutputFormatter {
         return lines;
     }
 
-    private static List<String> json(List<Object[]> rows, List<RelDataTypeField> fields) {
+    private static List<String> json(Iterable<Object[]> rows, List<RelDataTypeField> fields) {
         List<String> lines = new ArrayList<>();
         lines.add("[");
-        for (int r = 0; r < rows.size(); r++) {
-            String rowJson = JsonRows.encodeRowByFields(rows.get(r), fields);
-            lines.add("  " + rowJson + (r < rows.size() - 1 ? "," : ""));
+        var iterator = rows.iterator();
+        while (iterator.hasNext()) {
+            String rowJson = JsonRows.encodeRowByFields(iterator.next(), fields);
+            lines.add("  " + rowJson + (iterator.hasNext() ? "," : ""));
         }
         lines.add("]");
         return lines;

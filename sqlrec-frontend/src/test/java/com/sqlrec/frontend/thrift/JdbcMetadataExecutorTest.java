@@ -11,6 +11,8 @@ import org.apache.hadoop.hive.metastore.api.Table;
 import org.apache.hadoop.hive.metastore.api.SQLPrimaryKey;
 import org.apache.hadoop.hive.metastore.api.StorageDescriptor;
 import org.apache.hadoop.hive.metastore.api.NoSuchObjectException;
+import org.apache.hadoop.hive.serde2.thrift.Type;
+import org.apache.hive.service.cli.TypeDescriptor;
 import org.apache.hive.service.rpc.thrift.TFetchOrientation;
 import org.junit.jupiter.api.Test;
 
@@ -71,6 +73,10 @@ class JdbcMetadataExecutorTest {
         table.putToParameters("flink.schema.2.data-type", "  VARCHAR(24) nOt   nUlL  ");
         table.putToParameters("flink.schema.3.name", "payload");
         table.putToParameters("flink.schema.3.data-type", "ARRAY<VARCHAR(12) NOT NULL>");
+        table.putToParameters("flink.schema.4.name", "zoned_time");
+        table.putToParameters("flink.schema.4.data-type", "TIMESTAMP(3) WITH LOCAL TIME ZONE");
+        table.putToParameters("flink.schema.5.name", "zoned_time_alias");
+        table.putToParameters("flink.schema.5.data-type", "TIMESTAMP_LTZ(3) NOT NULL");
         when(metadata.getTables("default")).thenReturn(List.of(table));
         List<Object[]> rows = new JdbcMetadataExecutor(metadata).columns(null, null, null, null)
                 .getEnumerable().toList();
@@ -86,6 +92,15 @@ class JdbcMetadataExecutorTest {
         assertEquals("NO", rows.get(2)[17]);
         assertEquals("ARRAY<VARCHAR(12) NOT NULL>", rows.get(3)[5]);
         assertEquals(DatabaseMetaData.columnNullable, rows.get(3)[10]);
+        var hiveType = new TypeDescriptor(Type.TIMESTAMPLOCALTZ_TYPE);
+        for (var zonedColumn : rows.subList(4, 6)) {
+            assertEquals(hiveType.getType().toJavaSQLType(), zonedColumn[4]);
+            assertEquals(hiveType.getTypeName(), zonedColumn[5]);
+            assertEquals(hiveType.getColumnSize(), zonedColumn[6]);
+            assertEquals(hiveType.getDecimalDigits(), zonedColumn[8]);
+        }
+        assertEquals(DatabaseMetaData.columnNullable, rows.get(4)[10]);
+        assertEquals(DatabaseMetaData.columnNoNulls, rows.get(5)[10]);
     }
 
     @Test

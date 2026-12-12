@@ -1,5 +1,6 @@
 package com.sqlrec.frontend.cli;
 
+import com.sqlrec.common.utils.DataTypeUtils;
 import org.apache.calcite.rel.type.RelDataTypeField;
 import org.junit.jupiter.api.Test;
 
@@ -23,6 +24,25 @@ class SqlOutputFormatterTest {
             list.add(new FakeRelDataTypeField(names[i], i));
         }
         return list;
+    }
+
+    @Test
+    void timestampsUseHiveJdbcTextInEveryOutputFormat() {
+        var fields = List.of(DataTypeUtils.getRelDataTypeField("ts", 0, "TIMESTAMP(3)"),
+                DataTypeUtils.getRelDataTypeField("tz", 1, "TIMESTAMP_LTZ(3)"));
+        Object[] row = {0L, -877L};
+        var rows = List.<Object[]>of(row);
+        String timestamp = "1970-01-01 00:00:00.0";
+        String zonedTime = "1969-12-31 23:59:59.123 UTC";
+
+        assertEquals(List.of("ts,tz", timestamp + "," + zonedTime), SqlOutputFormatter.format(rows, fields, "csv"));
+        assertEquals(List.of("ts\ttz", timestamp + "\t" + zonedTime), SqlOutputFormatter.format(rows, fields, "tsv"));
+        assertEquals(List.of("[", "  {\"ts\":\"" + timestamp + "\",\"tz\":\"" + zonedTime + "\"}", "]"),
+                SqlOutputFormatter.format(rows, fields, "json"));
+        assertTrue(SqlOutputFormatter.format(rows, fields, "table").stream()
+                .anyMatch(line -> line.contains(timestamp) && line.contains(zonedTime)));
+        assertEquals(0L, row[0]);
+        assertEquals(-877L, row[1]);
     }
 
     // ===================== quoteField =====================

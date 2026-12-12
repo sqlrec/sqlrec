@@ -1,6 +1,5 @@
 package com.sqlrec.common.utils;
 
-import org.apache.calcite.avatica.util.ByteString;
 import org.apache.calcite.sql.type.SqlTypeName;
 
 import java.time.Instant;
@@ -9,20 +8,21 @@ import java.time.LocalDateTime;
 import java.time.LocalTime;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
+import java.util.regex.Pattern;
 
 /** Converts connector values between Java storage types and Calcite's enumerable representation. */
 public final class CalciteValueUtils {
+    private static final Pattern INTEGER_TEXT = Pattern.compile("-?[0-9]+");
+
     private CalciteValueUtils() {
     }
 
-    public static boolean isTemporalOrBinary(SqlTypeName type) {
+    public static boolean isTemporal(SqlTypeName type) {
         switch (type) {
             case DATE:
             case TIME:
             case TIMESTAMP:
             case TIMESTAMP_WITH_LOCAL_TIME_ZONE:
-            case BINARY:
-            case VARBINARY:
                 return true;
             default:
                 return false;
@@ -30,19 +30,39 @@ public final class CalciteValueUtils {
     }
 
     public static Object toCalcite(Object value, SqlTypeName type) {
+        if (value == null) {
+            return null;
+        }
+        // JSON object keys and Redis string values represent numbers as text.
+        if (value instanceof String && isTemporal(type) && INTEGER_TEXT.matcher((String) value).matches()) {
+            value = Long.valueOf((String) value);
+        }
         switch (type) {
             case DATE:
-                return value instanceof LocalDate ? Math.toIntExact(((LocalDate) value).toEpochDay()) : value;
+                return value instanceof Number ? ((Number) value).intValue()
+                        : Math.toIntExact((value instanceof LocalDate ? (LocalDate) value
+                                : LocalDate.parse(value.toString())).toEpochDay());
             case TIME:
-                return value instanceof LocalTime ? (int) (((LocalTime) value).toNanoOfDay() / 1_000_000) : value;
+                return value instanceof Number ? ((Number) value).intValue()
+                        : (int) ((value instanceof LocalTime ? (LocalTime) value
+                                : LocalTime.parse(value.toString())).toNanoOfDay() / 1_000_000);
             case TIMESTAMP:
-                return value instanceof LocalDateTime
-                        ? ((LocalDateTime) value).toInstant(ZoneOffset.UTC).toEpochMilli() : value;
+                return value instanceof Number ? ((Number) value).longValue()
+                        : (value instanceof LocalDateTime ? (LocalDateTime) value
+                                : LocalDateTime.parse(value.toString().replace(' ', 'T')))
+                                .toInstant(ZoneOffset.UTC).toEpochMilli();
             case TIMESTAMP_WITH_LOCAL_TIME_ZONE:
-                return value instanceof OffsetDateTime ? ((OffsetDateTime) value).toInstant().toEpochMilli() : value;
-            case BINARY:
-            case VARBINARY:
-                return value instanceof byte[] ? new ByteString((byte[]) value) : value;
+                if (value instanceof Number) {
+                    return ((Number) value).longValue();
+                }
+                if (value instanceof OffsetDateTime) {
+                    return ((OffsetDateTime) value).toInstant().toEpochMilli();
+                }
+                String timestamp = value.toString();
+                if (timestamp.endsWith(" UTC")) {
+                    timestamp = timestamp.substring(0, timestamp.length() - " UTC".length()) + "Z";
+                }
+                return OffsetDateTime.parse(timestamp.replace(' ', 'T')).toInstant().toEpochMilli();
             default:
                 return value;
         }
@@ -60,9 +80,6 @@ public final class CalciteValueUtils {
             case TIMESTAMP_WITH_LOCAL_TIME_ZONE:
                 return value instanceof Number
                         ? Instant.ofEpochMilli(((Number) value).longValue()).atOffset(ZoneOffset.UTC) : value;
-            case BINARY:
-            case VARBINARY:
-                return value instanceof ByteString ? ((ByteString) value).getBytes() : value;
             default:
                 return value;
         }

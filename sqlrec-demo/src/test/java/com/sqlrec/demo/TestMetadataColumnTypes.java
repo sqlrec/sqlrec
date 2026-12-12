@@ -45,12 +45,12 @@ class TestMetadataColumnTypes {
              var factory = mockStatic(MetadataAccessFactory.class)) {
             configs.when(SqlRecConfigs::isFileSystemMetadata).thenReturn(fileMode);
             Path data = directory.resolve("items.csv");
-            Files.writeString(data, "id,clock,event,fixed,varying,precise_clock,precise_event,fixed_bytes,varying_bytes,local_event\n"
-                    + "1,12:34:56,2026-01-02 12:34:56,a,abc,12:34:56.123,2026-01-02 12:34:56.123,abcdefgh,abc,2026-01-02 12:34:56.123\n");
+            Files.writeString(data, "id,clock,event,precise_clock,precise_event,local_event\n"
+                    + "1,12:34:56,2026-01-02 12:34:56,12:34:56.123,2026-01-02 12:34:56.123,2026-01-02T12:34:56.123Z\n");
             var create = (SqlCreateTable) CompileManager.parseSql("CREATE TABLE items (id BIGINT, "
-                    + "clock_value TIME, event_time TIMESTAMP, fixed_value BINARY, varying_value VARBINARY, "
-                    + "precise_clock TIME(3), precise_event TIMESTAMP(3), fixed_bytes BINARY(8), "
-                    + "varying_bytes VARBINARY(16), local_event TIMESTAMP_LTZ(3), "
+                    + "clock_value TIME, event_time TIMESTAMP, "
+                    + "precise_clock TIME(3), precise_event TIMESTAMP(3), "
+                    + "local_event TIMESTAMP_LTZ(3), "
                     + "PRIMARY KEY(id) NOT ENFORCED) WITH ('connector'='filesystem', 'path'='"
                     + data.toString().replace("'", "''") + "')");
             SchemaAccess schema;
@@ -74,11 +74,11 @@ class TestMetadataColumnTypes {
             assertArrayEquals(new Object[]{1L}, executor.executeSql("SELECT id FROM items").scan(null).single());
             var result = executor.executeSql("SELECT * FROM items");
             assertEquals(List.of(SqlTypeName.BIGINT, SqlTypeName.TIME, SqlTypeName.TIMESTAMP,
-                            SqlTypeName.BINARY, SqlTypeName.VARBINARY, SqlTypeName.TIME, SqlTypeName.TIMESTAMP,
-                            SqlTypeName.BINARY, SqlTypeName.VARBINARY, SqlTypeName.TIMESTAMP_WITH_LOCAL_TIME_ZONE),
+                            SqlTypeName.TIME, SqlTypeName.TIMESTAMP,
+                            SqlTypeName.TIMESTAMP_WITH_LOCAL_TIME_ZONE),
                     result.getDataFields().stream().map(field -> field.getType().getSqlTypeName()).toList());
             Object[] row = result.scan(null).single();
-            assertEquals(10, row.length);
+            assertEquals(6, row.length);
             for (Object value : row) assertNotNull(value);
         } finally {
             CacheManager.invalidateAll();

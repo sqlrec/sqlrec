@@ -54,6 +54,15 @@ class DataTypeUtilsTest {
     }
 
     @Test
+    void rejectsCollectionTypesWithoutTypeArguments() {
+        for (SqlTypeName type : List.of(SqlTypeName.ARRAY, SqlTypeName.MULTISET, SqlTypeName.MAP)) {
+            var error = assertThrows(IllegalArgumentException.class,
+                    () -> DataTypeUtils.getRelDataTypeField("items", 0, type));
+            assertEquals("Specify a complete SQL type for " + type, error.getMessage());
+        }
+    }
+
+    @Test
     void parsesNestedCollectionTypesWithoutLosingBounds() {
         RelDataType type = DataTypeUtils.getRelDataType(
                 "MAP<VARCHAR(12) NOT NULL, ARRAY<DECIMAL(8, 2)>> NOT NULL");
@@ -118,9 +127,7 @@ class DataTypeUtilsTest {
     }
 
     @Test
-    void parsesParameterizedBinaryAndTemporalTypes() {
-        assertType("BINARY(1)", SqlTypeName.BINARY, 1);
-        assertType(" varbinary ( 16 ) not null ", SqlTypeName.VARBINARY, 16);
+    void parsesParameterizedTemporalTypes() {
         assertType("TIME(0)", SqlTypeName.TIME, 0);
         assertType(" time ( 3 ) not null ", SqlTypeName.TIME, 3);
         assertType("TIMESTAMP(3)", SqlTypeName.TIMESTAMP, 3);
@@ -128,6 +135,15 @@ class DataTypeUtilsTest {
         assertType("TIMESTAMP(6) NOT NULL", SqlTypeName.TIMESTAMP, 3);
         assertType("timestamp ( 3 ) with local time zone not null",
                 SqlTypeName.TIMESTAMP_WITH_LOCAL_TIME_ZONE, 3);
+    }
+
+    @Test
+    void rejectsBinaryColumnsAndNestedBinaryTypes() {
+        for (String type : List.of("BINARY(1)", "VARBINARY(16) NOT NULL", "BYTES",
+                "ARRAY<VARBINARY(16)>", "MAP<STRING, ARRAY<BYTES>>")) {
+            var error = assertThrows(IllegalArgumentException.class, () -> DataTypeUtils.getRelDataType(type), type);
+            assertEquals("BINARY and VARBINARY column types are not supported", error.getMessage());
+        }
     }
 
     @Test

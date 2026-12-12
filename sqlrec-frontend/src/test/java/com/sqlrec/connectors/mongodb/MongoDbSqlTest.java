@@ -31,7 +31,6 @@ import org.apache.calcite.schema.ScannableTable;
 import org.apache.calcite.schema.impl.AbstractSchema;
 import org.apache.calcite.sql.type.SqlTypeName;
 import org.bson.Document;
-import org.bson.types.Binary;
 import org.checkerframework.checker.nullness.qual.Nullable;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -212,48 +211,40 @@ class MongoDbSqlTest {
     }
 
     @Test
-    void adaptsBsonTemporalAndBinaryValuesInExpressionsAndFilters() throws Exception {
+    void adaptsBsonTemporalValuesInExpressionsAndFilters() throws Exception {
         var schema = schema(mongoTable(List.of(new FieldSchema("id", "INTEGER"),
                 new FieldSchema("day_value", "DATE"), new FieldSchema("time_value", "TIME(3)"),
-                new FieldSchema("ts", "TIMESTAMP(3)"), new FieldSchema("payload", "VARBINARY"),
-                new FieldSchema("timestamps", "ARRAY<TIMESTAMP(3)>"),
-                new FieldSchema("payloads", "ARRAY<VARBINARY>"))));
+                new FieldSchema("ts", "TIMESTAMP(3)"), new FieldSchema("timestamps", "ARRAY<TIMESTAMP(3)>"))));
         Date day = Date.from(Instant.parse("1969-12-31T00:00:00Z"));
         Date time = Date.from(Instant.parse("1970-01-01T12:34:56.123Z"));
         Date timestamp = Date.from(Instant.parse("2024-02-29T12:34:56.123Z"));
-        Binary binary = new Binary(new byte[]{0, (byte) 255});
         var collection = collectionClient.getDatabase(TEST_DATABASE).getCollection(collectionName);
         collection.insertOne(new Document("id", 1).append("day_value", day).append("time_value", time)
-                .append("ts", timestamp).append("payload", binary)
-                .append("timestamps", Arrays.asList(timestamp, null)).append("payloads", Arrays.asList(binary, null)));
+                .append("ts", timestamp).append("timestamps", Arrays.asList(timestamp, null)));
 
         new SqlTestCase("""
                 select cast(day_value as varchar), time_value, cast(ts as varchar),
-                       octet_length(payload), cast(timestamps[1] as varchar),
-                       octet_length(payloads[1]), timestamps[2] is null, payloads[2] is null
+                       cast(timestamps[1] as varchar), timestamps[2] is null
                 from t1 where id = 1
-                """, List.<Object[]>of(new Object[]{"1969-12-31", 45_296_123, "2024-02-29 12:34:56", 2,
-                "2024-02-29 12:34:56", 2, true, true})).test(schema);
+                """, List.<Object[]>of(new Object[]{"1969-12-31", 45_296_123, "2024-02-29 12:34:56",
+                "2024-02-29 12:34:56", true})).test(schema);
         new SqlTestCase("""
-                select id from t1 where ts = timestamp '2024-02-29 12:34:56.123' and payload = X'00FF'
+                select id from t1 where ts = timestamp '2024-02-29 12:34:56.123'
                 """, List.<Object[]>of(new Object[]{1})).test(schema);
         new SqlTestCase("""
                 insert into t1 values
-                    (2, date '1969-12-31', time '12:34:56.123', timestamp '2024-02-29 12:34:56.123', X'00FF',
-                     ARRAY[timestamp '2024-02-29 12:34:56.123', cast(null as timestamp(3))],
-                     ARRAY[X'00FF', cast(null as varbinary)])
+                    (2, date '1969-12-31', time '12:34:56.123', timestamp '2024-02-29 12:34:56.123',
+                     ARRAY[timestamp '2024-02-29 12:34:56.123', cast(null as timestamp(3))])
                 """, List.<Object[]>of(new Object[]{1L})).test(schema);
         Document written = collection.find(new Document("id", 2)).first();
         assertNotNull(written);
         assertEquals(day, written.getDate("day_value"));
         assertEquals(time, written.getDate("time_value"));
         assertEquals(timestamp, written.getDate("ts"));
-        assertEquals(binary, written.get("payload", Binary.class));
         assertEquals(Arrays.asList(timestamp, null), written.getList("timestamps", Date.class));
-        assertEquals(Arrays.asList(binary, null), written.getList("payloads", Binary.class));
         new SqlTestCase("""
                 select id from t1 where day_value = date '1969-12-31' and time_value = time '12:34:56.123'
-                    and ts = timestamp '2024-02-29 12:34:56.123' and payload = X'00FF' order by id
+                    and ts = timestamp '2024-02-29 12:34:56.123' order by id
                 """, List.of(new Object[]{1}, new Object[]{2})).test(schema);
     }
 

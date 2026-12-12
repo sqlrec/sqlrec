@@ -25,6 +25,7 @@ import org.apache.flink.types.Row;
 import org.apache.flink.types.RowKind;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Tag;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.RegisterExtension;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
@@ -32,6 +33,9 @@ import org.junit.jupiter.params.provider.EnumSource;
 
 import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;
+import java.time.Instant;
+import java.time.LocalDate;
+import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
@@ -83,6 +87,21 @@ class RedisFlinkSqlTest {
                 Row.of(2L, "Bob", -0.5d, false, new String[]{"green"}, null, new BigDecimal("0.00"), -0.25f),
                 Row.of(999L, null, null, null, null, null, null, null),
                 Row.of(null, null, null, null, null, null, null, null));
+    }
+
+    @Test
+    void temporalValuesSurviveFlinkInsertAndLookupByTimestamp() throws Exception {
+        var env = createTableEnv();
+        String table = createRedisTable(env, Mode.SINGLE,
+                "event_time TIMESTAMP(3), day_value DATE, zoned_time TIMESTAMP_LTZ(3)",
+                "event_time", "'data-structure' = 'json'", "-877");
+        env.executeSql("INSERT INTO " + table + " VALUES (TIMESTAMP '1969-12-31 23:59:59.123', "
+                + "DATE '1969-12-31', TO_TIMESTAMP_LTZ(CAST(-877 AS BIGINT), 3))").await();
+        probe(env, "TIMESTAMP(3)", "(TIMESTAMP '1969-12-31 23:59:59.123')");
+
+        assertRows(lookup(env, table, "JOIN", "event_time", "r.day_value, r.event_time, r.zoned_time"),
+                Row.of(LocalDate.parse("1969-12-31"), LocalDateTime.parse("1969-12-31T23:59:59.123"),
+                        Instant.ofEpochMilli(-877)));
     }
 
     @ParameterizedTest

@@ -59,6 +59,16 @@ class JsonRowsTest {
     }
 
     @Test
+    void decodesTemporalValuesInsideArraysAndMapKeys() {
+        List<FieldSchema> schema = List.of(new FieldSchema("days", "ARRAY<DATE>"),
+                new FieldSchema("events", "MAP<TIMESTAMP(3), TIMESTAMP_LTZ(3)>"));
+
+        assertArrayEquals(new Object[]{Arrays.asList(-1, 0, null), Map.of(-877L, -877L)},
+                JsonRows.decode("{\"days\":[\"1969-12-31\",0,null],"
+                        + "\"events\":{\"-877\":\"1970-01-01T07:59:59.123+08:00\"}}", schema));
+    }
+
+    @Test
     void coercionDecodesDeclaredArraysUsingTheirElementTypes() {
         List<FieldSchema> schema = List.of(new FieldSchema("ints", "ARRAY<INTEGER>"),
                 new FieldSchema("longs", "ARRAY<BIGINT>"), new FieldSchema("scores", "ARRAY<FLOAT>"),

@@ -110,12 +110,14 @@ class StringCodecTest {
     }
 
     @Test
-    void leavesUnknownAndTemporalTypesAsStrings() {
+    void roundTripsDateKeyAndTimestampValue() {
         StringCodec codec = new StringCodec();
-        codec.init(twoFields("custom_type", "TIMESTAMP(3) NOT NULL"), 0);
+        codec.init(twoFields("DATE", "TIMESTAMP(3) NOT NULL"), 0);
 
-        String timestamp = "2026-11-21 12:30:00.123";
-        assertArrayEquals(new Object[]{"rowKey", timestamp},
-                codec.decode(timestamp.getBytes(StandardCharsets.UTF_8), "rowKey"));
+        Object[] row = {-1, -877L};
+        byte[] encoded = codec.encode(row);
+        assertEquals("-877", new String(encoded, StandardCharsets.UTF_8));
+        assertArrayEquals(row, codec.decode("1969-12-31 23:59:59.123".getBytes(StandardCharsets.UTF_8), "-1"));
+        assertArrayEquals(row, codec.decode(encoded, "-1"));
     }
 }
