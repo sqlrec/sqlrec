@@ -29,15 +29,17 @@ public class KvJoinUtils {
             Enumerable left,
             SqlRecKvTable rightTable,
             RexNode condition,
+            int leftFieldCount,
             JoinRelType joinType
     ) {
-        return kvJoin(left, rightTable, condition, joinType, null);
+        return kvJoin(left, rightTable, condition, leftFieldCount, joinType, null);
     }
 
     public static Enumerable kvJoin(
             Enumerable left,
             SqlRecKvTable rightTable,
             RexNode condition,
+            int leftFieldCount,
             JoinRelType joinType,
             DataContext dataContext
     ) {
@@ -51,8 +53,9 @@ public class KvJoinUtils {
 
         Map.Entry<Integer, Integer> joinKeyColIndex = NodeUtils.getJoinKeyColIndex(condition);
         int leftJoinKeyColIndex = joinKeyColIndex.getKey();
-        int leftSize = leftValues.get(0).length;
-        int rightJoinKeyColIndex = joinKeyColIndex.getValue() - leftSize;
+        // SQL functions may accept extra trailing columns. The predicate and
+        // result layout both use the declared width of the left input.
+        int rightJoinKeyColIndex = joinKeyColIndex.getValue() - leftFieldCount;
         RelDataType rightRowType = rightTable.getRowType(new JavaTypeFactoryImpl());
         int rightSize = rightRowType.getFieldCount();
 
@@ -63,7 +66,7 @@ public class KvJoinUtils {
 
         Map<String, List<Object[]>> stringKeyMap = indexByStringKey(rightValuesMap);
         List<List<Object[]>> rowList = joinRows(
-                leftValues, stringKeyMap, leftJoinKeyColIndex, leftSize, rightSize, joinType);
+                leftValues, stringKeyMap, leftJoinKeyColIndex, leftFieldCount, rightSize, joinType);
 
         List<Object[]> merged = MergeUtils.snakeMerge(rowList.toArray(new Iterable[0]));
         return Linq4j.asEnumerable(merged);

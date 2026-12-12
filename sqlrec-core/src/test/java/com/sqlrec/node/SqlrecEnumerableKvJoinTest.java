@@ -3,8 +3,13 @@ package com.sqlrec.node;
 import com.sqlrec.common.config.Consts;
 import com.sqlrec.common.schema.CacheTable;
 import com.sqlrec.common.schema.SqlRecKvTable;
+import com.sqlrec.common.utils.FilterUtils;
+import com.sqlrec.common.utils.RowTransformUtils;
+import com.sqlrec.compiler.FunctionCompiler;
 import com.sqlrec.compiler.NormalSqlCompiler;
+import com.sqlrec.runtime.CallSqlFunctionBindable;
 import com.sqlrec.runtime.ExecuteContextImpl;
+import com.sqlrec.schema.CalciteSchemaFactory;
 import org.apache.calcite.jdbc.CalciteSchema;
 import org.apache.calcite.jdbc.JavaTypeFactoryImpl;
 import org.apache.calcite.linq4j.Enumerable;
@@ -23,9 +28,13 @@ import java.util.Map;
 import java.util.Set;
 import java.util.stream.Collectors;
 
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.Mockito.mockStatic;
 
 class SqlrecEnumerableKvJoinTest {
     @Test
@@ -55,6 +64,55 @@ class SqlrecEnumerableKvJoinTest {
     void primaryKeyJoinsUseLookupWhenRightTableCannotScan() throws Exception {
         assertJoin("INNER", List.of(1, 2), List.of("[1, 1]"), new LookupOnlyTable());
         assertJoin("LEFT", List.of(1, 2), List.of("[1, 1]", "[2, null]"), new LookupOnlyTable());
+    }
+
+    @Test
+    void primaryKeyLeftJoinUsesDeclaredWidthOfWideFunctionInput() throws Exception {
+        TestKvTable right = new LookupOnlyTable();
+        var rows = callWithWideInput(right, new Object[][]{{1, 42, 888}, {2, 43, 999}},
+                "LEFT JOIN R ON input_rows.id = R.ID");
+
+        assertEquals(2, rows.size());
+        assertArrayEquals(new Object[]{1, 42, 1, 9}, rows.get(0));
+        assertArrayEquals(new Object[]{2, 43, null, null}, rows.get(1));
+        assertTrue(right.keyLookupUsed);
+    }
+
+    @Test
+    void nonPrimaryKeyJoinUsesDeclaredWidthOfWideFunctionInput() throws Exception {
+        TestKvTable right = new TestKvTable();
+        var rows = callWithWideInput(right, new Object[][]{{1, 42, 888}, {10, 43, 999}},
+                "INNER JOIN R ON input_rows.id = R.CATEGORY");
+
+        assertEquals(1, rows.size());
+        assertArrayEquals(new Object[]{10, 43, 3, 10}, rows.getFirst());
+        assertFalse(right.keyLookupUsed);
+    }
+
+    private static List<Object[]> callWithWideInput(TestKvTable right, Object[][] rows, String join)
+            throws Exception {
+        CalciteSchema compileSchema = schemaWithRightTable(right);
+        FunctionCompiler compiler = new FunctionCompiler(compileSchema, null);
+        compiler.compileAllSql(List.of("CREATE SQL FUNCTION join_wide_input",
+                "DEFINE INPUT TABLE input_rows(id INT, payload INT)",
+                "RETURN SELECT input_rows.id, input_rows.payload, R.ID AS matched_id, R.CATEGORY "
+                        + "FROM input_rows " + join));
+        var call = new CallSqlFunctionBindable("join_wide_input", List.of("upstream"), compiler.getFunctionBindable());
+
+        CalciteSchema caller = CalciteSchema.createRootSchema(false);
+        var fields = new JavaTypeFactoryImpl().builder().add("id", SqlTypeName.INTEGER)
+                .add("payload", SqlTypeName.INTEGER).add("weight", SqlTypeName.INTEGER).build().getFieldList();
+        caller.add("upstream", new CacheTable("upstream", Linq4j.asEnumerable(rows), fields));
+        try (var schemas = mockStatic(CalciteSchemaFactory.class)) {
+            schemas.when(CalciteSchemaFactory::createCalciteSchema).thenReturn(schemaWithRightTable(right));
+            return call.bind(caller, new ExecuteContextImpl(caller)).toList();
+        }
+    }
+
+    private static CalciteSchema schemaWithRightTable(TestKvTable right) {
+        CalciteSchema schema = CalciteSchema.createRootSchema(false);
+        schema.add(Consts.DEFAULT_SCHEMA_NAME, new AbstractSchema()).add("R", right);
+        return schema;
     }
 
     @Test
@@ -113,7 +171,9 @@ class SqlrecEnumerableKvJoinTest {
 
         @Override
         protected Enumerable<Object[]> scanImpl(List<RexNode> filters) {
-            return Linq4j.asEnumerable(rows);
+            Object category = RowTransformUtils.convertScalar(
+                    FilterUtils.extractPrimaryKeyValue(filters, 1), SqlTypeName.INTEGER);
+            return Linq4j.asEnumerable(rows).where(row -> category == null || row[1].equals(category));
         }
 
         @Override

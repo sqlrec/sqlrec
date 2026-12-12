@@ -624,6 +624,43 @@ class RedisSqlTest {
 
     }
 
+    @ParameterizedTest(name = "{0}")
+    @MethodSource("redisTargets")
+    void joinsWideSqlFunctionInputToRedisUsingDeclaredColumns(RedisTarget target) throws Exception {
+        var config = config(target, RedisOptions.JSON_DATA_STRUCTURE, rowFields());
+        config.maxCacheSize = 0;
+        config.cacheTtl = 0;
+        CalciteSchema schema = sqlSchema(Map.of("lookup_rows", openTable(config, 1)));
+
+        execute(schema, "INSERT INTO lookup_rows VALUES (1, 'from_redis', 80)");
+        execute(schema, """
+                CACHE TABLE upstream AS
+                SELECT 1 AS id, 42 AS payload, 888 AS weight
+                UNION ALL SELECT 2, 43, 999
+                """);
+
+        CalciteSchemaFactory.setGlobalSchema(schema);
+        JavaFunctionUtils.setSkipHmsQuery(true);
+        try {
+            new CompileManager().compileSqlFunction("wide_redis_lookup", List.of(
+                    "CREATE SQL FUNCTION wide_redis_lookup",
+                    "DEFINE INPUT TABLE input_rows(id INT, payload INT)",
+                    """
+                    RETURN SELECT q.id, q.payload, r.id AS redis_id, r.name, r.cnt
+                    FROM input_rows q LEFT JOIN lookup_rows r ON q.id = r.id
+                    ORDER BY q.id
+                    """));
+            var context = new ExecuteContextImpl(schema);
+            context.setVariable("IGNORE_JOIN_QUERY_EXCEPTION", "false");
+            new SqlTestCase("CALL wide_redis_lookup(upstream)", List.of(
+                    new Object[]{1, 42, 1, "from_redis", 80},
+                    new Object[]{2, 43, null, null, null})).test(schema, context);
+        } finally {
+            JavaFunctionUtils.setSkipHmsQuery(false);
+            CalciteSchemaFactory.setGlobalSchema(null);
+        }
+    }
+
     @Test
     void joinsAllCachedKeysToRedisListRows() throws Exception {
         CalciteSchema schema = sqlSchema(Map.of(

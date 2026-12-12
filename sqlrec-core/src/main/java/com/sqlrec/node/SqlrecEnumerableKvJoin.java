@@ -72,8 +72,8 @@ public class SqlrecEnumerableKvJoin extends EnumerableNestedLoopJoin {
         if ((joinType != JoinRelType.INNER && joinType != JoinRelType.LEFT) || kvTable == null) {
             return super.implement(implementor, pref);
         }
-        int rightJoinKey = NodeUtils.getJoinKeyColIndex(condition).getValue()
-                - left.getRowType().getFieldCount();
+        int leftFieldCount = left.getRowType().getFieldCount();
+        int rightJoinKey = NodeUtils.getJoinKeyColIndex(condition).getValue() - leftFieldCount;
         // A primary-key-only scan drops non-key filters. Let Calcite evaluate the join condition.
         if (kvTable.onlyFilterByPrimaryKey() && rightJoinKey != kvTable.getPrimaryKeyIndex()) {
             return super.implement(implementor, pref);
@@ -103,6 +103,7 @@ public class SqlrecEnumerableKvJoin extends EnumerableNestedLoopJoin {
                                 leftExpression,
                                 rightExpression,
                                 stashedCondition,
+                                Expressions.constant(leftFieldCount),
                                 Expressions.constant(joinType),
                                 implementor.getRootExpression()
                         )
