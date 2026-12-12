@@ -178,71 +178,59 @@ public final class MilvusFilterBuilder {
         return null;
     }
 
-    /** Builds a filter whose left-side references are resolved from the current join row. */
+    /**
+     * Resolves a supplied vector filter against the current left row.
+     * A null result means no candidate can satisfy the predicate.
+     * Unsupported predicates throw instead of producing a partial filter.
+     */
     public static String buildJoinFilter(
             RexNode condition, Object[] leftRow, List<String> rightFieldNames) {
-        if (condition == null) {
-            return null;
+        int leftSize = leftRow == null ? 0 : leftRow.length;
+        if (!supportsJoinFilter(condition, leftSize, rightFieldNames.size())) {
+            throw new IllegalArgumentException("Unsupported Milvus vector filter: " + condition);
         }
         rightFieldNames.forEach(MilvusFilterBuilder::identifier);
-        return buildJoinFilter(condition, leftRow, leftRow == null ? 0 : leftRow.length,
-                rightFieldNames);
+        return renderJoinFilter((RexCall) condition, leftRow, leftSize, rightFieldNames);
     }
 
-    private static String buildJoinFilter(
-            RexNode node, Object[] leftRow, int leftSize, List<String> rightFields) {
-        if (!(node instanceof RexCall)) {
-            return null;
-        }
-        RexCall call = (RexCall) node;
+    private static String renderJoinFilter(
+            RexCall call, Object[] leftRow, int leftSize, List<String> rightFields) {
         if (call.isA(SqlKind.AND) || call.isA(SqlKind.OR)) {
-            String delimiter = call.isA(SqlKind.AND) ? " and " : " or ";
-            return parenthesize(joinExpressions(call.getOperands(), delimiter,
-                    operand -> buildJoinFilter(operand, leftRow, leftSize, rightFields)));
+            boolean and = call.isA(SqlKind.AND);
+            List<String> expressions = new ArrayList<>();
+            for (RexNode operand : call.getOperands()) {
+                String expression = renderJoinFilter((RexCall) operand, leftRow, leftSize, rightFields);
+                // WHERE accepts only TRUE. An UNKNOWN branch cannot help an OR,
+                // and an AND containing it can never match.
+                if (expression != null) {
+                    expressions.add(expression);
+                } else if (and) {
+                    return null;
+                }
+            }
+            if (expressions.isEmpty()) {
+                return null;
+            }
+            if (expressions.size() == 1) {
+                return expressions.get(0);
+            }
+            return parenthesize(String.join(and ? " and " : " or ", expressions));
         }
         if (isArrayOperator(call.getOperator().getName())) {
-            return buildJoinArray(call, leftRow, leftSize, rightFields);
-        }
-        if (!isComparison(call.getKind()) || call.getOperands().size() != 2) {
-            return null;
+            return renderJoinArray(call, leftRow, leftSize, rightFields);
         }
         RexNode first = call.getOperands().get(0);
         RexNode second = call.getOperands().get(1);
         String op = operator(call.getOperator().getName());
-        if (first instanceof RexInputRef && second instanceof RexInputRef) {
-            int firstIndex = ((RexInputRef) first).getIndex();
-            int secondIndex = ((RexInputRef) second).getIndex();
-            if (!validInput(firstIndex, leftSize, rightFields.size())
-                    || !validInput(secondIndex, leftSize, rightFields.size())) {
-                return null;
-            }
-            if (firstIndex < leftSize && secondIndex >= leftSize) {
-                return rightField(rightFields, secondIndex - leftSize) + " " + reverse(op) + " "
-                        + formatValue(leftRow[firstIndex]);
-            }
-            if (secondIndex < leftSize && firstIndex >= leftSize) {
-                return rightField(rightFields, firstIndex - leftSize) + " " + op + " "
-                        + formatValue(leftRow[secondIndex]);
-            }
-            if (firstIndex >= leftSize && secondIndex >= leftSize) {
-                return rightField(rightFields, firstIndex - leftSize) + " " + op + " "
-                        + rightField(rightFields, secondIndex - leftSize);
-            }
+        String firstSql = joinOperand(first, leftRow, leftSize, rightFields);
+        String secondSql = joinOperand(second, leftRow, leftSize, rightFields);
+        if (firstSql == null || secondSql == null) {
             return null;
         }
-        if (first instanceof RexInputRef && second instanceof RexLiteral) {
-            int index = ((RexInputRef) first).getIndex();
-            return !rightInput(index, leftSize, rightFields.size()) ? null
-                    : rightField(rightFields, index - leftSize) + " " + op
-                            + " " + formatValue(((RexLiteral) second).getValue());
+        if (first instanceof RexInputRef && ((RexInputRef) first).getIndex() < leftSize) {
+            return secondSql + " " + reverse(op) + " " + firstSql;
         }
-        if (first instanceof RexLiteral && second instanceof RexInputRef) {
-            int index = ((RexInputRef) second).getIndex();
-            return !rightInput(index, leftSize, rightFields.size()) ? null
-                    : formatValue(((RexLiteral) first).getValue()) + " "
-                            + op + " " + rightField(rightFields, index - leftSize);
-        }
-        return null;
+        return firstSql + " " + op + " " + secondSql;
     }
 
     private static String joinExpressions(
@@ -267,46 +255,43 @@ public final class MilvusFilterBuilder {
         return elements == null ? null : "[" + elements + "]";
     }
 
-    private static String buildJoinArray(
+    private static String renderJoinArray(
             RexCall call, Object[] leftRow, int leftSize, List<String> rightFields) {
-        if (call.getOperands().size() != 2 || !(call.getOperands().get(0) instanceof RexInputRef)) {
-            return null;
-        }
         int arrayIndex = ((RexInputRef) call.getOperands().get(0)).getIndex();
-        if (!rightInput(arrayIndex, leftSize, rightFields.size())) {
-            return null;
-        }
         RexNode valueNode = call.getOperands().get(1);
-        if (requiresArrayArgument(call.getOperator().getName())) {
-            boolean arrayValue = valueNode.isA(SqlKind.ARRAY_VALUE_CONSTRUCTOR);
-            if (valueNode instanceof RexLiteral) {
-                arrayValue = ((RexLiteral) valueNode).getValue() instanceof List;
-            } else if (valueNode instanceof RexInputRef) {
-                int valueIndex = ((RexInputRef) valueNode).getIndex();
-                arrayValue = valueIndex >= 0 && valueIndex < leftSize
-                        && leftRow[valueIndex] instanceof List;
-            }
-            if (!arrayValue) {
+        String operatorName = call.getOperator().getName();
+        String value;
+        if (valueNode.isA(SqlKind.ARRAY_VALUE_CONSTRUCTOR)) {
+            value = renderArray((RexCall) valueNode, element -> formatValue(resolveJoinValue(element, leftRow)));
+        } else {
+            Object resolved = resolveJoinValue(valueNode, leftRow);
+            if (resolved == null) {
                 return null;
             }
+            if (requiresArrayArgument(operatorName) && !(resolved instanceof List)) {
+                throw new IllegalArgumentException(operatorName + " expects an array in the Milvus vector filter");
+            }
+            value = formatValue(resolved);
         }
-        String value = joinValue(valueNode, leftRow, leftSize);
-        return value == null ? null : call.getOperator().getName().toUpperCase() + "("
+        return operatorName.toUpperCase(Locale.ROOT) + "("
                 + rightField(rightFields, arrayIndex - leftSize) + ", " + value + ")";
     }
 
-    private static String joinValue(RexNode node, Object[] leftRow, int leftSize) {
-        if (node instanceof RexLiteral) {
-            return formatValue(((RexLiteral) node).getValue());
-        }
+    private static String joinOperand(RexNode node, Object[] leftRow, int leftSize, List<String> rightFields) {
         if (node instanceof RexInputRef) {
-            int index = ((RexInputRef) node).getIndex();
-            return index >= 0 && index < leftSize ? formatValue(leftRow[index]) : null;
+            int field = ((RexInputRef) node).getIndex();
+            if (field >= leftSize) {
+                return rightField(rightFields, field - leftSize);
+            }
         }
-        if (node.isA(SqlKind.ARRAY_VALUE_CONSTRUCTOR)) {
-            return renderArray((RexCall) node, element -> joinValue(element, leftRow, leftSize));
-        }
-        return null;
+        Object value = resolveJoinValue(node, leftRow);
+        return value == null ? null : formatValue(value);
+    }
+
+    private static Object resolveJoinValue(RexNode node, Object[] leftRow) {
+        return node instanceof RexLiteral
+                ? ((RexLiteral) node).getValue()
+                : leftRow[((RexInputRef) node).getIndex()];
     }
 
     /** Returns true only when the complete join predicate can be evaluated by Milvus. */

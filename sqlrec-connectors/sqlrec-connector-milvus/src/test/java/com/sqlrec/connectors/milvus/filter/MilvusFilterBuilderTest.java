@@ -5,6 +5,7 @@ import com.google.common.collect.Range;
 import com.google.common.collect.TreeRangeSet;
 import com.sqlrec.common.schema.FieldSchema;
 import org.apache.calcite.jdbc.JavaTypeFactoryImpl;
+import org.apache.calcite.rel.type.RelDataType;
 import org.apache.calcite.rel.type.RelDataTypeFactory;
 import org.apache.calcite.rex.RexBuilder;
 import org.apache.calcite.rex.RexInputRef;
@@ -204,8 +205,8 @@ class MilvusFilterBuilderTest {
         for (RexNode condition : Arrays.asList(
                 rexBuilder.makeCall(SqlStdOperatorTable.AND, supported, unsupported),
                 rexBuilder.makeCall(SqlStdOperatorTable.OR, supported, unsupported))) {
-            assertNull(MilvusFilterBuilder.buildJoinFilter(condition, new Object[]{7},
-                    Collections.singletonList("id")));
+            assertThrows(IllegalArgumentException.class, () -> MilvusFilterBuilder.buildJoinFilter(
+                    condition, new Object[]{7}, Collections.singletonList("id")));
             assertFalse(MilvusFilterBuilder.supportsJoinFilter(condition, 1, 1));
         }
     }
@@ -241,8 +242,46 @@ class MilvusFilterBuilderTest {
             var invalid = rexBuilder.makeCall(SqlStdOperatorTable.LESS_THAN,
                     integer(7), input(index, SqlTypeName.INTEGER));
             assertFalse(MilvusFilterBuilder.supportsJoinFilter(invalid, 1, 1));
-            assertNull(MilvusFilterBuilder.buildJoinFilter(invalid, new Object[]{42}, List.of("id")));
+            assertThrows(IllegalArgumentException.class,
+                    () -> MilvusFilterBuilder.buildJoinFilter(invalid, new Object[]{42}, List.of("id")));
         }
+    }
+
+    @Test
+    void resolvesNullComparisonOperandsToNoMatches() {
+        RelDataType intType = types.createTypeWithNullability(types.createSqlType(SqlTypeName.INTEGER), true);
+        RexNode left = rexBuilder.makeInputRef(intType, 0);
+        RexNode right = rexBuilder.makeInputRef(intType, 1);
+        RexNode sqlNull = rexBuilder.makeNullLiteral(intType);
+        Object[] leftRow = {null};
+
+        assertNull(MilvusFilterBuilder.buildJoinFilter(
+                rexBuilder.makeCall(SqlStdOperatorTable.EQUALS, right, left), leftRow, List.of("id")));
+        assertNull(MilvusFilterBuilder.buildJoinFilter(
+                rexBuilder.makeCall(SqlStdOperatorTable.LESS_THAN, left, right), leftRow, List.of("id")));
+        assertNull(MilvusFilterBuilder.buildJoinFilter(
+                rexBuilder.makeCall(SqlStdOperatorTable.NOT_EQUALS, right, sqlNull), leftRow, List.of("id")));
+        assertNull(MilvusFilterBuilder.buildJoinFilter(
+                rexBuilder.makeCall(SqlStdOperatorTable.LESS_THAN, sqlNull, right), leftRow, List.of("id")));
+    }
+
+    @Test
+    void retainsOnlyBranchesThatCanMatchInsideNestedFilter() {
+        RelDataType intType = types.createTypeWithNullability(types.createSqlType(SqlTypeName.INTEGER), true);
+        RexNode left = rexBuilder.makeInputRef(intType, 0);
+        RexNode id = rexBuilder.makeInputRef(intType, 1);
+        RexNode unknown = rexBuilder.makeCall(SqlStdOperatorTable.EQUALS, id, left);
+        RexNode idAbove10 = rexBuilder.makeCall(SqlStdOperatorTable.GREATER_THAN, id, integer(10));
+        RexNode idBelow20 = rexBuilder.makeCall(SqlStdOperatorTable.LESS_THAN, id, integer(20));
+        RexNode noMatch = rexBuilder.makeCall(SqlStdOperatorTable.AND, idBelow20, unknown);
+        RexNode nested = rexBuilder.makeCall(SqlStdOperatorTable.OR, noMatch,
+                rexBuilder.makeCall(SqlStdOperatorTable.AND, idAbove10, idBelow20));
+
+        assertEquals("(id > 10 and id < 20)",
+                MilvusFilterBuilder.buildJoinFilter(nested, new Object[]{null}, List.of("id")));
+        assertNull(MilvusFilterBuilder.buildJoinFilter(
+                rexBuilder.makeCall(SqlStdOperatorTable.OR, noMatch, unknown),
+                new Object[]{null}, List.of("id")));
     }
 
     @Test

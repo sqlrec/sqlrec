@@ -40,8 +40,8 @@ public class MilvusFilterCompatibilityTest {
         Object[] leftValue = new Object[]{"value1", 123};
         List<String> rightFieldNames = Arrays.asList("field1", "field2");
 
-        String result = MilvusFilterBuilder.buildJoinFilter(null, leftValue, rightFieldNames);
-        assertNull(result);
+        assertThrows(IllegalArgumentException.class,
+                () -> MilvusFilterBuilder.buildJoinFilter(null, leftValue, rightFieldNames));
     }
 
     @Test
@@ -264,9 +264,8 @@ public class MilvusFilterCompatibilityTest {
         RexInputRef leftFieldRef2 = rexBuilder.makeInputRef(typeFactory.createSqlType(SqlTypeName.INTEGER), 1);
         RexNode filterCondition = rexBuilder.makeCall(SqlStdOperatorTable.EQUALS, leftFieldRef1, leftFieldRef2);
 
-        String result = MilvusFilterBuilder.buildJoinFilter(filterCondition, leftValue, rightFieldNames);
-
-        assertNull(result);
+        assertThrows(IllegalArgumentException.class,
+                () -> MilvusFilterBuilder.buildJoinFilter(filterCondition, leftValue, rightFieldNames));
     }
 
     private RexNode createEqualsCondition(int leftIndex, int rightIndex) {
@@ -631,7 +630,7 @@ public class MilvusFilterCompatibilityTest {
     }
 
     @Test
-    public void testBuildMilvusFilterExpression_UnsupportedCompoundChildReturnsNull() {
+    public void testBuildMilvusFilterExpression_RejectsUnsupportedCompoundChild() {
         RexInputRef leftRef = rexBuilder.makeInputRef(typeFactory.createSqlType(SqlTypeName.INTEGER), 0);
         RexInputRef rightRef = rexBuilder.makeInputRef(typeFactory.createSqlType(SqlTypeName.INTEGER), 1);
         RexNode supported = rexBuilder.makeCall(SqlStdOperatorTable.EQUALS, leftRef, rightRef);
@@ -639,7 +638,7 @@ public class MilvusFilterCompatibilityTest {
                 rexBuilder.makeExactLiteral(new java.math.BigDecimal(1)));
         RexNode filterCondition = rexBuilder.makeCall(SqlStdOperatorTable.AND, supported, unsupported);
 
-        assertNull(MilvusFilterBuilder.buildJoinFilter(
+        assertThrows(IllegalArgumentException.class, () -> MilvusFilterBuilder.buildJoinFilter(
                 filterCondition, new Object[]{1}, Collections.singletonList("value")));
     }
 
@@ -692,6 +691,35 @@ public class MilvusFilterCompatibilityTest {
     }
 
     @Test
+    void distinguishesNullArrayFromEmptyOrUnexpectedArrayValue() {
+        var arrayType = typeFactory.createTypeWithNullability(
+                typeFactory.createArrayType(typeFactory.createSqlType(SqlTypeName.VARCHAR), -1), true);
+        RexNode leftTags = rexBuilder.makeInputRef(arrayType, 0);
+        RexNode rightTags = rexBuilder.makeInputRef(arrayType, 1);
+        RexNode correlated = rexBuilder.makeCall(ARRAY_CONTAINS_ALL, rightTags, leftTags);
+        RexNode nullLiteral = rexBuilder.makeCall(ARRAY_CONTAINS_ALL, rightTags,
+                rexBuilder.makeNullLiteral(arrayType));
+        List<String> rightFields = List.of("tags");
+
+        assertNull(MilvusFilterBuilder.buildJoinFilter(correlated, new Object[]{null}, rightFields));
+        assertNull(MilvusFilterBuilder.buildJoinFilter(nullLiteral, new Object[]{null}, rightFields));
+        assertEquals("ARRAY_CONTAINS_ALL(tags, [])",
+                MilvusFilterBuilder.buildJoinFilter(correlated, new Object[]{List.of()}, rightFields));
+        assertThrows(IllegalArgumentException.class,
+                () -> MilvusFilterBuilder.buildJoinFilter(correlated, new Object[]{"unexpected"}, rightFields));
+    }
+
+    @Test
+    void resolvesNullElementArgumentOfArrayContainsToNoMatches() {
+        var stringType = typeFactory.createTypeWithNullability(typeFactory.createSqlType(SqlTypeName.VARCHAR), true);
+        RexNode leftTag = rexBuilder.makeInputRef(stringType, 0);
+        RexNode rightTags = rexBuilder.makeInputRef(typeFactory.createArrayType(stringType, -1), 1);
+        RexNode condition = rexBuilder.makeCall(ARRAY_CONTAINS, rightTags, leftTag);
+
+        assertNull(MilvusFilterBuilder.buildJoinFilter(condition, new Object[]{null}, List.of("tags")));
+    }
+
+    @Test
     public void testCanBuildMilvusJoinFilter_RejectsRightFieldArrayArgument() {
         RexInputRef rightTags = rexBuilder.makeInputRef(
                 typeFactory.createArrayType(
@@ -705,7 +733,7 @@ public class MilvusFilterCompatibilityTest {
                 ARRAY_CONTAINS_ALL, rightTags, anotherRightTags);
 
         assertFalse(MilvusFilterBuilder.supportsJoinFilter(condition, 1, 2));
-        assertNull(MilvusFilterBuilder.buildJoinFilter(
+        assertThrows(IllegalArgumentException.class, () -> MilvusFilterBuilder.buildJoinFilter(
                 condition,
                 new Object[]{Collections.singletonList("Action")},
                 Arrays.asList("tags", "other_tags")));

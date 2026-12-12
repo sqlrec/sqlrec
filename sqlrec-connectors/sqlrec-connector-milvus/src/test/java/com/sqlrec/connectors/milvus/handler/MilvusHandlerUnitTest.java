@@ -10,7 +10,12 @@ import org.apache.calcite.jdbc.JavaTypeFactoryImpl;
 import org.apache.calcite.rel.type.RelDataType;
 import org.apache.calcite.rex.RexBuilder;
 import org.apache.calcite.rex.RexNode;
+import org.apache.calcite.sql.SqlFunction;
+import org.apache.calcite.sql.SqlFunctionCategory;
+import org.apache.calcite.sql.SqlKind;
 import org.apache.calcite.sql.fun.SqlStdOperatorTable;
+import org.apache.calcite.sql.type.OperandTypes;
+import org.apache.calcite.sql.type.ReturnTypes;
 import org.apache.calcite.sql.type.SqlTypeName;
 import io.grpc.Status;
 import io.grpc.StatusRuntimeException;
@@ -30,6 +35,7 @@ import org.mockito.Mock;
 import org.mockito.MockedConstruction;
 import org.mockito.junit.jupiter.MockitoExtension;
 
+import java.math.BigDecimal;
 import java.util.*;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -368,6 +374,69 @@ public class MilvusHandlerUnitTest {
         assertEquals("name == \"book\"", actual.getFilter());
         assertEquals(5, actual.getTopK());
         assertEquals(Arrays.asList("id", "name", "embedding"), actual.getOutputFields());
+    }
+
+    @Test
+    void vectorSearchSkipsRowsWhenNullArrayMakesConjunctionImpossible() {
+        config.fieldSchemas = List.of(new FieldSchema("id", "BIGINT"),
+                new FieldSchema("tags", "ARRAY<STRING>"), new FieldSchema("embedding", "ARRAY<FLOAT>"));
+        RexBuilder rexBuilder = new RexBuilder(new JavaTypeFactoryImpl());
+        RexNode tagsMatch = arrayContainsAny(rexBuilder);
+        RexNode filter = rexBuilder.makeCall(SqlStdOperatorTable.AND, tagsMatch, idOver100(rexBuilder));
+
+        assertTrue(handler.searchByEmbedding(vectorRequest(null, tagsMatch)).isEmpty());
+        assertTrue(handler.searchByEmbedding(vectorRequest(null, filter)).isEmpty());
+        verifyNoInteractions(mockClient);
+    }
+
+    @Test
+    void vectorSearchKeepsOtherOrBranchWhenArrayIsNull() {
+        config.fieldSchemas = List.of(new FieldSchema("id", "BIGINT"),
+                new FieldSchema("tags", "ARRAY<STRING>"), new FieldSchema("embedding", "ARRAY<FLOAT>"));
+        RexBuilder rexBuilder = new RexBuilder(new JavaTypeFactoryImpl());
+        RexNode filter = rexBuilder.makeCall(SqlStdOperatorTable.OR,
+                arrayContainsAny(rexBuilder), idOver100(rexBuilder));
+
+        handler.searchByEmbedding(vectorRequest(null, filter));
+        handler.searchByEmbedding(vectorRequest(List.of("book"), filter));
+
+        var requests = org.mockito.ArgumentCaptor.forClass(SearchReq.class);
+        verify(mockClient, times(2)).search(requests.capture());
+        assertEquals("id > 100", requests.getAllValues().get(0).getFilter());
+        assertEquals("(ARRAY_CONTAINS_ANY(tags, [\"book\"]) or id > 100)",
+                requests.getAllValues().get(1).getFilter());
+        assertTrue(requests.getAllValues().stream().allMatch(request -> request.getTopK() == 5));
+    }
+
+    @Test
+    void vectorSearchRejectsUnsupportedFilterBeforeCallingMilvus() {
+        RexBuilder rexBuilder = new RexBuilder(new JavaTypeFactoryImpl());
+        RexNode idFilter = idOver100(rexBuilder);
+        RexNode filter = rexBuilder.makeCall(SqlStdOperatorTable.OR, idFilter,
+                rexBuilder.makeCall(SqlStdOperatorTable.NOT, idFilter));
+
+        assertThrows(IllegalArgumentException.class, () -> handler.searchByEmbedding(vectorRequest(0, filter)));
+        verifyNoInteractions(mockClient);
+    }
+
+    private static RexNode arrayContainsAny(RexBuilder rexBuilder) {
+        var typeFactory = rexBuilder.getTypeFactory();
+        var arrayType = typeFactory.createTypeWithNullability(
+                typeFactory.createArrayType(typeFactory.createSqlType(SqlTypeName.VARCHAR), -1), true);
+        var operator = new SqlFunction("ARRAY_CONTAINS_ANY", SqlKind.OTHER_FUNCTION, ReturnTypes.BOOLEAN_NULLABLE,
+                null, OperandTypes.ANY_ANY, SqlFunctionCategory.USER_DEFINED_FUNCTION);
+        return rexBuilder.makeCall(operator, rexBuilder.makeInputRef(arrayType, 2),
+                rexBuilder.makeInputRef(arrayType, 0));
+    }
+
+    private static RexNode idOver100(RexBuilder rexBuilder) {
+        return rexBuilder.makeCall(SqlStdOperatorTable.GREATER_THAN,
+                rexBuilder.makeInputRef(rexBuilder.getTypeFactory().createSqlType(SqlTypeName.BIGINT), 1),
+                rexBuilder.makeBigintLiteral(BigDecimal.valueOf(100)));
+    }
+
+    private static VectorSearchRequest vectorRequest(Object leftValue, RexNode filter) {
+        return new VectorSearchRequest(new Object[]{leftValue}, List.of(0.1f, 0.2f), "embedding", filter, 5);
     }
 
     @Test

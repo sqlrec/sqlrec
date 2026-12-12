@@ -5,6 +5,7 @@ import com.sqlrec.common.config.SqlRecConfigs;
 import com.sqlrec.common.schema.CacheTable;
 import com.sqlrec.common.schema.FieldSchema;
 import com.sqlrec.common.schema.SqlRecTable;
+import com.sqlrec.common.utils.DataTypeUtils;
 import com.sqlrec.compiler.CompileManager;
 import com.sqlrec.connectors.ConnectorSqlMatrix;
 import com.sqlrec.connectors.ConnectorSqlMatrix.KeyType;
@@ -491,6 +492,7 @@ class MilvusSqlTest {
                                 new Object[]{3L, "missing", X}, new Object[]{2L, "movie", Y}),
                         "top_k_queries", new QueryTable(TOP_K_QUERIES.stream().map(VectorQuery::row)
                                 .toArray(Object[][]::new)),
+                        "nullable_tag_queries", nullableTagQueries(),
                         "unmatched_queries", new QueryTable(new Object[]{3L, "missing", X}),
                         "empty_queries", new QueryTable());
             }
@@ -590,6 +592,32 @@ class MilvusSqlTest {
                 "array_contains_any($5, ARRAY('featured', 'movie'))", 1);
         assertMatches(rows, Map.of(1L, List.of(102L), 2L, List.of(201L)));
         assertScores(rows, Map.of(1L, List.of(.8d), 2L, List.of(1d)));
+    }
+
+    @Test
+    void correlatedArrayFilterAndIdConditionSkipNullTagQuery() throws Exception {
+        var rows = lookup("nullable_tag_queries", "array_contains_any(c.genres, q.tags) AND c.id > 101",
+                "AND(array_contains_any($5, $1), >($3, 101))", 2);
+
+        assertMatches(rows, Map.of(1L, List.of(102L)));
+    }
+
+    @Test
+    void correlatedArrayFilterOrIdConditionStillFiltersNullTagQuery() throws Exception {
+        var rows = lookup("nullable_tag_queries", "array_contains_any(c.genres, q.tags) OR c.id > 101",
+                "OR(array_contains_any($5, $1), >($3, 101))", 2);
+
+        // Candidate 101 has the highest score and only matches the tag branch.
+        assertMatches(rows, Map.of(1L, List.of(101L, 102L), 2L, List.of(102L, 202L)));
+    }
+
+    private static CacheTable nullableTagQueries() {
+        return new CacheTable("nullable_tag_queries", Linq4j.asEnumerable(new Object[][]{
+                {1L, List.of("book"), X},
+                {2L, null, X}
+        }), List.of(DataTypeUtils.getRelDataTypeField("id", 0, "BIGINT"),
+                DataTypeUtils.getRelDataTypeField("tags", 1, "ARRAY<VARCHAR>"),
+                DataTypeUtils.getRelDataTypeField("embedding", 2, "ARRAY<FLOAT>")));
     }
 
     @Test

@@ -74,12 +74,6 @@ public class MilvusHandler {
         List<String> fieldNames = milvusConfig.fieldSchemas.stream()
                 .map(FieldSchema::getName)
                 .collect(Collectors.toList());
-        String filterExpression = MilvusFilterBuilder.buildJoinFilter(
-                request.getFilterCondition(),
-                request.getLeftRow(),
-                fieldNames
-        );
-
         SearchReq.SearchReqBuilder<?, ?> builder = SearchReq.builder()
                 .collectionName(milvusConfig.collection)
                 .databaseName(milvusConfig.database)
@@ -87,7 +81,13 @@ public class MilvusHandler {
                 .data(Collections.singletonList(new FloatVec(request.getEmbedding())))
                 .outputFields(fieldNames)
                 .topK(request.getTopK());
-        if (filterExpression != null && !filterExpression.isEmpty()) {
+        RexNode condition = request.getFilterCondition();
+        if (condition != null) {
+            String filterExpression = MilvusFilterBuilder.buildJoinFilter(
+                    condition, request.getLeftRow(), fieldNames);
+            if (filterExpression == null) {
+                return Collections.emptyList();
+            }
             builder.filter(filterExpression);
         }
 
