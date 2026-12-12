@@ -41,8 +41,8 @@ import static org.junit.jupiter.api.Assertions.*;
  * SELECT r.long_map['movie_id'] AS id, r.string_map['title'] AS title,
  *        r.string_array_map['genres'] AS genres,
  *        r.double_array_map['item_tower_emb'] AS embedding
- * FROM ml_movies, LATERAL TABLE(batch_call_service(url, 128,
- *     'movie_id', movie_id, 'title', title, 'genres', genres)) AS r
+ * FROM movies_with_features AS m,
+ * LATERAL TABLE(batch_call_service(url, 128, m.features)) AS r
  *
  * A mock prediction service (JDK HttpServer) emulates recall-service-item's
  * /predict endpoint: it receives the buffered rows as a JSON array and replies
@@ -233,13 +233,11 @@ class BatchCallServiceUdtfTest {
                 "    r.double_map['score'] AS score,\n" +
                 "    r.long_map['category'] AS category,\n" +
                 "    r.string_map['model_version'] AS model_version\n" +
-                "FROM (" + moviesValuesSql(2) + ") AS ml_movies (movie_id, title, genres), \n" +
+                "FROM (" + movieFeaturesSql(2) + ") AS m, \n" +
                 "LATERAL TABLE(batch_call_service(\n" +
                 "    '" + serviceUrl + "',\n" +
                 "    2, \n" +
-                "    'movie_id', movie_id, \n" +
-                "    'title', title, \n" +
-                "    'genres', genres\n" +
+                "    m.features\n" +
                 ")) AS r"
         );
 
@@ -279,14 +277,18 @@ class BatchCallServiceUdtfTest {
                 "    r.string_map['title'] AS title,\n" +
                 "    r.string_array_map['genres'] AS genres,\n" +
                 "    r.double_array_map['item_tower_emb'] AS embedding\n" +
-                "FROM (" + moviesValuesSql(movieCount) + ") AS ml_movies (movie_id, title, genres), \n" +
+                "FROM (" + movieFeaturesSql(movieCount) + ") AS m, \n" +
                 "LATERAL TABLE(batch_call_service(\n" +
                 "    '" + serviceUrl + "',\n" +
                 "    " + batchSize + ", \n" +
-                "    'movie_id', movie_id, \n" +
-                "    'title', title, \n" +
-                "    'genres', genres\n" +
+                "    m.features\n" +
                 ")) AS r";
+    }
+
+    private static String movieFeaturesSql(int count) {
+        return "SELECT CAST(ROW(movie_id, title, genres) AS "
+                + "ROW<movie_id BIGINT, title STRING, genres ARRAY<STRING>>) AS features "
+                + "FROM (" + moviesValuesSql(count) + ") AS movies(movie_id, title, genres)";
     }
 
     private static String moviesValuesSql(int count) {

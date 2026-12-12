@@ -176,7 +176,12 @@ CALL add_col(recall_item, 'priority', 10);
 |------|------|------|
 | `serviceUrl` | String | 模型服务的 URL 地址 |
 | `batchSize` | Integer | 批量大小，每次请求发送的行数 |
-| `fieldName-value pairs` | Object... | 字段名-值对，用于指定要发送到服务的字段，必须成对出现 |
+| `input` | `ROW<字段名 类型, ...>` | 一条模型输入。ROW 的字段名用作请求 JSON 的键 |
+| `fieldName, value, ...` | 交替传入字符串和 SQL 表达式 | 至少一组。每组的字段名用作请求 JSON 的键，表达式提供字段值 |
+
+`input` 可以是源表中的 `ROW` 列，也可以用 `CAST(ROW(...) AS ROW<字段名 类型, ...>)` 构造后直接传入或在子查询中复用。直接写 `ROW(movie_id, title)` 时，Flink 生成的字段名（如 `EXPR$0`、`EXPR$1`）会原样用作 JSON 键。模型需要特定字段名时，请显式声明 `ROW` 的字段名。
+
+嵌套 `ROW` 以及日期、时间类型暂不支持。传参前请在 SQL 中展开嵌套特征，并将日期和时间转换成模型所需的字符串或数值。
 
 **结果列**
 
@@ -189,27 +194,57 @@ CALL add_col(recall_item, 'priority', 10);
 | `double_array_map` | MAP&lt;STRING, ARRAY&lt;DOUBLE&gt;&gt; | 双精度浮点型数组字段的 Map |
 | `string_array_map` | MAP&lt;STRING, ARRAY&lt;STRING&gt;&gt; | 字符串型数组字段的 Map |
 
-**使用示例**：
+**使用示例**
+
+先注册函数，再选择下面任意一种写法。
 
 ```sql
--- 创建临时函数
 CREATE TEMPORARY FUNCTION batch_call_service AS 'com.sqlrec.udf.udtf.BatchCallServiceUDTF';
+```
 
--- 调用模型服务生成物品向量
+**传入字段名和值**
+
+```sql
 INSERT INTO item_embedding
-SELECT 
+SELECT
     r.long_map['movie_id'] AS id,
     r.string_map['title'] AS title,
     r.string_array_map['genres'] AS genres,
     r.double_array_map['item_tower_emb'] AS embedding
-FROM (SELECT * FROM ml_movies WHERE dt = '2024-01-01') AS m,
+FROM (
+    SELECT movie_id, title, genres
+    FROM ml_movies
+    WHERE dt = '2024-01-01'
+) AS m,
 LATERAL TABLE(batch_call_service(
-    'http://test-recall-service-item.sqlrec.svc.cluster.local:80/predict', 
-    128, 
-    'movie_id', movie_id, 
-    'title', title, 
-    'genres', genres,
-    'genre_count', CAST(CARDINALITY(genres) AS FLOAT)
+    'http://test-recall-service-item.sqlrec.svc.cluster.local:80/predict',
+    128,
+    'movie_id', m.movie_id,
+    'title', m.title,
+    'genres', m.genres,
+    'genre_count', CAST(CARDINALITY(m.genres) AS FLOAT)
+)) AS r;
+```
+
+**传入命名 `ROW`**
+
+```sql
+INSERT INTO item_embedding
+SELECT
+    r.long_map['movie_id'] AS id,
+    r.string_map['title'] AS title,
+    r.string_array_map['genres'] AS genres,
+    r.double_array_map['item_tower_emb'] AS embedding
+FROM (
+    SELECT CAST(ROW(movie_id, title, genres, CAST(CARDINALITY(genres) AS FLOAT)) AS
+                ROW<movie_id BIGINT, title STRING, genres ARRAY<STRING>, genre_count FLOAT>) AS features
+    FROM ml_movies
+    WHERE dt = '2024-01-01'
+) AS m,
+LATERAL TABLE(batch_call_service(
+    'http://test-recall-service-item.sqlrec.svc.cluster.local:80/predict',
+    128,
+    m.features
 )) AS r;
 ```
 
@@ -219,8 +254,8 @@ LATERAL TABLE(batch_call_service(
 
 ```json
 [
-  {"movie_id": 1, "title": "Toy Story", "genres": ["Animation", "Comedy"]},
-  {"movie_id": 2, "title": "Jumanji", "genres": ["Adventure", "Children"]}
+  {"movie_id": 1, "title": "Toy Story", "genres": ["Animation", "Comedy"], "genre_count": 2.0},
+  {"movie_id": 2, "title": "Jumanji", "genres": ["Adventure", "Children"], "genre_count": 2.0}
 ]
 ```
 

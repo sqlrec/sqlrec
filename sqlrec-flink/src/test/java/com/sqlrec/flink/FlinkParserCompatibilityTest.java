@@ -7,12 +7,16 @@ import org.apache.flink.sql.parser.ddl.SqlCreateFunction;
 import org.apache.flink.sql.parser.impl.FlinkSqlParserImpl;
 import org.apache.flink.streaming.api.environment.StreamExecutionEnvironment;
 import org.apache.flink.table.api.bridge.java.StreamTableEnvironment;
+import org.apache.flink.table.api.ValidationException;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import java.util.Arrays;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class FlinkParserCompatibilityTest {
@@ -27,16 +31,30 @@ class FlinkParserCompatibilityTest {
         environment.executeSql(sql);
     }
 
-    @Test
-    void plannerAcceptsOriginalBatchCallServiceArguments() {
+    @ParameterizedTest
+    @ValueSource(strings = {"id", "'id'", "'id', id, 'name'"})
+    void plannerRejectsIncompleteBatchCallServiceInputs(String inputArguments) {
         StreamTableEnvironment environment = StreamTableEnvironment.create(
                 StreamExecutionEnvironment.getExecutionEnvironment());
         environment.executeSql("CREATE TEMPORARY FUNCTION batch_call_service AS "
                 + "'com.sqlrec.udf.udtf.BatchCallServiceUDTF'");
 
-        String plan = environment.explainSql("SELECT r.double_array_map['embedding'] "
+        assertThrows(ValidationException.class, () -> environment.explainSql("SELECT r.double_array_map['embedding'] "
                 + "FROM (VALUES (1), (2)) AS source(id), LATERAL TABLE(batch_call_service("
-                + "'http://model/predict', 2, 'id', id)) AS r");
+                + "'http://model/predict', 2, " + inputArguments + ")) AS r"));
+    }
+
+    @Test
+    void plannerAcceptsNamedRowBatchCallServiceArguments() {
+        StreamTableEnvironment environment = StreamTableEnvironment.create(
+                StreamExecutionEnvironment.getExecutionEnvironment());
+        environment.executeSql("CREATE TEMPORARY FUNCTION batch_call_service AS "
+                + "'com.sqlrec.udf.udtf.BatchCallServiceUDTF'");
+
+        String plan = environment.explainSql("SELECT r.double_map['weight'] "
+                + "FROM (SELECT CAST(ROW(query, weight) AS ROW<query STRING, weight DOUBLE>) AS features "
+                + "FROM (VALUES ('search', CAST(0.5 AS DOUBLE))) AS input(query, weight)) AS m, "
+                + "LATERAL TABLE(batch_call_service('http://model/predict', 2, m.features)) AS r");
 
         assertTrue(plan.contains("batch_call_service"));
     }

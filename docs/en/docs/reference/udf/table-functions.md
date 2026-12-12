@@ -176,7 +176,12 @@ The final partial batch is sent in `finish()`. An unbounded stream does not flus
 |-----------|------|-------------|
 | `serviceUrl` | String | URL address of the model service |
 | `batchSize` | Integer | Batch size, number of rows sent per request |
-| `fieldName-value pairs` | Object... | Field name-value pairs specifying fields to send to the service, must appear in pairs |
+| `input` | `ROW<field_name TYPE, ...>` | One model input. The ROW field names become keys in the request JSON |
+| `fieldName, value, ...` | Alternating strings and SQL expressions | At least one pair. Each field name becomes a key in the request JSON, and the expression supplies its value |
+
+For `input`, pass an existing `ROW` column or use `CAST(ROW(...) AS ROW<field_name TYPE, ...>)` inline or in a subquery. An expression such as `ROW(movie_id, title)` gets field names from Flink, such as `EXPR$0` and `EXPR$1`. The request uses these names as JSON keys. Declare the `ROW` field names explicitly when the model expects specific keys.
+
+Nested `ROW` values and date and time types are currently unsupported. Flatten nested features and convert date and time values to strings or numbers in SQL before passing them to the function.
 
 **Result columns**
 
@@ -189,27 +194,57 @@ The final partial batch is sent in `finish()`. An unbounded stream does not flus
 | `double_array_map` | MAP&lt;STRING, ARRAY&lt;DOUBLE&gt;&gt; | Map of double precision floating-point array fields |
 | `string_array_map` | MAP&lt;STRING, ARRAY&lt;STRING&gt;&gt; | Map of string array fields |
 
-**Usage Example**:
+**Usage examples**
+
+Register the function once, then choose either form below.
 
 ```sql
--- Create temporary function
 CREATE TEMPORARY FUNCTION batch_call_service AS 'com.sqlrec.udf.udtf.BatchCallServiceUDTF';
+```
 
--- Call model service to generate item embeddings
+**Pass field names and values**
+
+```sql
 INSERT INTO item_embedding
-SELECT 
+SELECT
     r.long_map['movie_id'] AS id,
     r.string_map['title'] AS title,
     r.string_array_map['genres'] AS genres,
     r.double_array_map['item_tower_emb'] AS embedding
-FROM (SELECT * FROM ml_movies WHERE dt = '2024-01-01') AS m,
+FROM (
+    SELECT movie_id, title, genres
+    FROM ml_movies
+    WHERE dt = '2024-01-01'
+) AS m,
 LATERAL TABLE(batch_call_service(
-    'http://test-recall-service-item.sqlrec.svc.cluster.local:80/predict', 
-    128, 
-    'movie_id', movie_id, 
-    'title', title, 
-    'genres', genres,
-    'genre_count', CAST(CARDINALITY(genres) AS FLOAT)
+    'http://test-recall-service-item.sqlrec.svc.cluster.local:80/predict',
+    128,
+    'movie_id', m.movie_id,
+    'title', m.title,
+    'genres', m.genres,
+    'genre_count', CAST(CARDINALITY(m.genres) AS FLOAT)
+)) AS r;
+```
+
+**Pass a named `ROW`**
+
+```sql
+INSERT INTO item_embedding
+SELECT
+    r.long_map['movie_id'] AS id,
+    r.string_map['title'] AS title,
+    r.string_array_map['genres'] AS genres,
+    r.double_array_map['item_tower_emb'] AS embedding
+FROM (
+    SELECT CAST(ROW(movie_id, title, genres, CAST(CARDINALITY(genres) AS FLOAT)) AS
+                ROW<movie_id BIGINT, title STRING, genres ARRAY<STRING>, genre_count FLOAT>) AS features
+    FROM ml_movies
+    WHERE dt = '2024-01-01'
+) AS m,
+LATERAL TABLE(batch_call_service(
+    'http://test-recall-service-item.sqlrec.svc.cluster.local:80/predict',
+    128,
+    m.features
 )) AS r;
 ```
 
@@ -219,8 +254,8 @@ JSON format sent to the model service is an array of objects:
 
 ```json
 [
-  {"movie_id": 1, "title": "Toy Story", "genres": ["Animation", "Comedy"]},
-  {"movie_id": 2, "title": "Jumanji", "genres": ["Adventure", "Children"]}
+  {"movie_id": 1, "title": "Toy Story", "genres": ["Animation", "Comedy"], "genre_count": 2.0},
+  {"movie_id": 2, "title": "Jumanji", "genres": ["Adventure", "Children"], "genre_count": 2.0}
 ]
 ```
 

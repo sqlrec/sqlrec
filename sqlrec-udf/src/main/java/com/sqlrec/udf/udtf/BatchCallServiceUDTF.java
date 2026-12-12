@@ -3,11 +3,21 @@ package com.sqlrec.udf.udtf;
 import com.sqlrec.common.utils.JsonRows;
 import com.sqlrec.udf.inference.PredictionClient;
 import com.sqlrec.udf.inference.PredictionResult;
-import org.apache.flink.table.annotation.DataTypeHint;
-import org.apache.flink.table.annotation.FunctionHint;
-import org.apache.flink.table.annotation.InputGroup;
+import org.apache.flink.table.api.DataTypes;
+import org.apache.flink.table.catalog.DataTypeFactory;
 import org.apache.flink.table.functions.FunctionContext;
+import org.apache.flink.table.functions.FunctionDefinition;
 import org.apache.flink.table.functions.TableFunction;
+import org.apache.flink.table.types.DataType;
+import org.apache.flink.table.types.inference.ArgumentCount;
+import org.apache.flink.table.types.inference.ArgumentTypeStrategy;
+import org.apache.flink.table.types.inference.CallContext;
+import org.apache.flink.table.types.inference.InputTypeStrategy;
+import org.apache.flink.table.types.inference.InputTypeStrategies;
+import org.apache.flink.table.types.inference.Signature;
+import org.apache.flink.table.types.inference.TypeInference;
+import org.apache.flink.table.types.inference.TypeStrategies;
+import org.apache.flink.table.types.logical.LogicalTypeRoot;
 import org.apache.flink.types.Row;
 
 import java.util.ArrayList;
@@ -16,6 +26,8 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
+import java.util.Set;
 
 /**
  * Batches model requests across eval calls and returns buffered inputs with predictions.
@@ -26,15 +38,15 @@ import java.util.Objects;
  * Filter source rows before this function. The final partial batch is emitted by
  * finish(); an unbounded idle stream does not flush a partial batch automatically.
  */
-@FunctionHint(output = @DataTypeHint("ROW<" +
-        "long_map MAP<STRING, BIGINT>, " +
-        "double_map MAP<STRING, DOUBLE>, " +
-        "string_map MAP<STRING, STRING>, " +
-        "long_array_map MAP<STRING, ARRAY<BIGINT>>, " +
-        "double_array_map MAP<STRING, ARRAY<DOUBLE>>, " +
-        "string_array_map MAP<STRING, ARRAY<STRING>>" +
-        ">"))
 public class BatchCallServiceUDTF extends TableFunction<Row> {
+    private static final String OUTPUT_TYPE = "ROW<"
+            + "long_map MAP<STRING, BIGINT>, "
+            + "double_map MAP<STRING, DOUBLE>, "
+            + "string_map MAP<STRING, STRING>, "
+            + "long_array_map MAP<STRING, ARRAY<BIGINT>>, "
+            + "double_array_map MAP<STRING, ARRAY<DOUBLE>>, "
+            + "string_array_map MAP<STRING, ARRAY<STRING>>>";
+
     private List<Map<String, Object>> buffer;
     private int batchSize;
     private String serviceUrl;
@@ -57,10 +69,60 @@ public class BatchCallServiceUDTF extends TableFunction<Row> {
         }
     }
 
-    public void eval(@DataTypeHint(inputGroup = InputGroup.ANY) Object... args) {
-        configureBatch(args);
-        Map<String, Object> row = parseInputRow(args);
+    @Override
+    public TypeInference getTypeInference(DataTypeFactory typeFactory) {
+        ArgumentTypeStrategy stringType = InputTypeStrategies.explicit(DataTypes.STRING());
+        ArgumentTypeStrategy intType = InputTypeStrategies.explicit(DataTypes.INT());
+        ArgumentTypeStrategy firstFieldName = InputTypeStrategies.and(stringType,
+                InputTypeStrategies.constraint("field name/value pairs", types -> types.size() % 2 == 0));
+        InputTypeStrategy arguments = InputTypeStrategies.or(
+                InputTypeStrategies.sequence(stringType, intType, InputTypeStrategies.logical(LogicalTypeRoot.ROW)),
+                InputTypeStrategies.varyingSequence(stringType, intType, firstFieldName,
+                        InputTypeStrategies.ANY, InputTypeStrategies.ANY));
+        return TypeInference.newBuilder()
+                .inputTypeStrategy(deferUnresolvedOperandTypes(arguments))
+                .outputTypeStrategy(TypeStrategies.explicit(typeFactory.createDataType(OUTPUT_TYPE)))
+                .build();
+    }
 
+    private static InputTypeStrategy deferUnresolvedOperandTypes(InputTypeStrategy strategy) {
+        return new InputTypeStrategy() {
+            @Override
+            public ArgumentCount getArgumentCount() {
+                return strategy.getArgumentCount();
+            }
+
+            @Override
+            public List<Signature> getExpectedSignatures(FunctionDefinition definition) {
+                return strategy.getExpectedSignatures(definition);
+            }
+
+            @Override
+            public Optional<List<DataType>> inferInputTypes(CallContext context, boolean throwOnFailure) {
+                try {
+                    return strategy.inferInputTypes(context, throwOnFailure);
+                } catch (UnsupportedOperationException unresolvedOperand) {
+                    // Flink 1.19 can probe CAST(ROW(...)) before Calcite validates the inner ROW.
+                    if (throwOnFailure) {
+                        throw unresolvedOperand;
+                    }
+                    return Optional.empty();
+                }
+            }
+        };
+    }
+
+    public void eval(String requestedServiceUrl, Integer requestedBatchSize, Row input) {
+        configureBatch(requestedServiceUrl, requestedBatchSize);
+        addRow(parseInputRow(input));
+    }
+
+    public void eval(String requestedServiceUrl, Integer requestedBatchSize, Object... fieldNameValuePairs) {
+        configureBatch(requestedServiceUrl, requestedBatchSize);
+        addRow(parseFieldNameValuePairs(fieldNameValuePairs));
+    }
+
+    private void addRow(Map<String, Object> row) {
         // Delayed outputs retain their original fields in these maps, but not
         // their original Flink lateral association. See the class usage restrictions.
         buffer.add(row);
@@ -75,26 +137,11 @@ public class BatchCallServiceUDTF extends TableFunction<Row> {
         processBatch();
     }
 
-    private void configureBatch(Object[] args) {
-        if (args == null || args.length < 3) {
-            throw new IllegalArgumentException(
-                    "At least 3 arguments required: serviceUrl, batchSize, "
-                            + "and at least one fieldName-value pair");
-        }
-
-        if (!(args[0] instanceof String)) {
-            throw new IllegalArgumentException("First argument (serviceUrl) must be a String");
-        }
-        String requestedServiceUrl = (String) args[0];
-        if (requestedServiceUrl.isEmpty()) {
+    private void configureBatch(String requestedServiceUrl, Integer requestedBatchSize) {
+        if (requestedServiceUrl == null || requestedServiceUrl.isBlank()) {
             throw new IllegalArgumentException("serviceUrl must not be empty");
         }
-
-        if (!(args[1] instanceof Integer)) {
-            throw new IllegalArgumentException("Second argument (batchSize) must be an Integer");
-        }
-        int requestedBatchSize = (Integer) args[1];
-        if (requestedBatchSize <= 0) {
+        if (requestedBatchSize == null || requestedBatchSize <= 0) {
             throw new IllegalArgumentException("batchSize must be positive");
         }
 
@@ -110,25 +157,32 @@ public class BatchCallServiceUDTF extends TableFunction<Row> {
         }
     }
 
-    private static Map<String, Object> parseInputRow(Object[] args) {
-        int pairCount = args.length - 2;
-        if (pairCount % 2 != 0) {
-            throw new IllegalArgumentException("fieldNameValuePairs must be in pairs of (fieldName, value)");
+    private static Map<String, Object> parseInputRow(Row input) {
+        if (input == null) {
+            throw new IllegalArgumentException("input ROW must not be null");
         }
-
+        Set<String> fieldNames = input.getFieldNames(true);
+        if (fieldNames == null) {
+            throw new IllegalArgumentException("input ROW must declare field names");
+        }
         Map<String, Object> row = new LinkedHashMap<>();
-        for (int i = 2; i < args.length; i += 2) {
-            if (!(args[i] instanceof String)) {
-                Object fieldName = args[i];
-                String actualType = fieldName == null ? "null" : fieldName.getClass().getName();
-                throw new IllegalArgumentException("Field name at position " + (i - 2)
-                        + " must be a String, but got: " + actualType);
-            }
-            String fieldName = (String) args[i];
-            Object value = args[i + 1];
-            row.put(fieldName, value);
+        for (String fieldName : fieldNames) {
+            row.put(fieldName, input.getField(fieldName));
         }
+        return row;
+    }
 
+    private static Map<String, Object> parseFieldNameValuePairs(Object[] pairs) {
+        if (pairs == null || pairs.length == 0 || pairs.length % 2 != 0) {
+            throw new IllegalArgumentException("Expected at least one (fieldName, value) pair");
+        }
+        Map<String, Object> row = new LinkedHashMap<>();
+        for (int i = 0; i < pairs.length; i += 2) {
+            if (!(pairs[i] instanceof String)) {
+                throw new IllegalArgumentException("Field name for pair " + (i / 2 + 1) + " must be a String");
+            }
+            row.put((String) pairs[i], pairs[i + 1]);
+        }
         return row;
     }
 

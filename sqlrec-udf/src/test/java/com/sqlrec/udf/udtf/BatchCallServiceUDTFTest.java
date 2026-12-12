@@ -3,6 +3,8 @@ package com.sqlrec.udf.udtf;
 import com.google.gson.JsonParser;
 import com.sqlrec.common.utils.JsonUtils;
 import org.apache.flink.types.Row;
+import org.apache.flink.types.RowKind;
+import org.apache.flink.types.RowUtils;
 import org.apache.flink.util.Collector;
 import org.junit.jupiter.api.Test;
 
@@ -18,6 +20,30 @@ import static org.junit.jupiter.api.Assertions.*;
 class BatchCallServiceUDTFTest {
 
     @Test
+    void namedRowsSerializeModelFieldsAndNulls() throws Exception {
+        List<String> requests = new ArrayList<>();
+        BatchCallServiceUDTF function = new BatchCallServiceUDTF((url, body) -> {
+            requests.add(body);
+            return Collections.emptyMap();
+        });
+        List<Row> output = new ArrayList<>();
+        function.setCollector(new ListCollector(output));
+        function.open(null);
+
+        function.eval("http://service", 2, namedRow(
+                "user_id", 7L, "query", "search", "weights", new Double[]{0.5}, "EXPR$0", 42));
+        function.eval("http://service", 2, namedRow("user_id", 8L, "query", "other", "weights", null));
+        function.finish();
+
+        assertEquals(1, requests.size());
+        assertEquals(JsonParser.parseString("[{\"user_id\":7,\"query\":\"search\",\"weights\":[0.5],\"EXPR$0\":42},"
+                        + "{\"user_id\":8,\"query\":\"other\",\"weights\":null}]"),
+                JsonParser.parseString(requests.get(0)));
+        assertEquals(2, output.size());
+        assertEquals(Map.of("user_id", 8L), output.get(1).getField(0));
+    }
+
+    @Test
     void finishFlushesTrailingPartialBatch() throws Exception {
         List<Integer> requestSizes = new ArrayList<>();
         BatchCallServiceUDTF function = new BatchCallServiceUDTF((url, body) -> {
@@ -28,9 +54,9 @@ class BatchCallServiceUDTFTest {
         function.setCollector(new ListCollector(output));
         function.open(null);
 
-        function.eval("http://service", 2, "id", 1);
-        function.eval("http://service", 2, "id", 2);
-        function.eval("http://service", 2, "id", 3);
+        function.eval("http://service", 2, namedRow("id", 1));
+        function.eval("http://service", 2, namedRow("id", 2));
+        function.eval("http://service", 2, namedRow("id", 3));
         function.finish();
 
         assertEquals(List.of(2, 1), requestSizes);
@@ -38,29 +64,21 @@ class BatchCallServiceUDTFTest {
     }
 
     @Test
-    void invalidFieldPairsKeepErrorPositionsAndInitializedSettings() throws Exception {
+    void requiresNamedRowsAndConstantBatchSettings() throws Exception {
         BatchCallServiceUDTF function = new BatchCallServiceUDTF((url, body) -> Collections.emptyMap());
         List<Row> output = new ArrayList<>();
         function.setCollector(new ListCollector(output));
         function.open(null);
 
-        assertEquals("fieldNameValuePairs must be in pairs of (fieldName, value)",
-                assertThrows(IllegalArgumentException.class,
-                        () -> function.eval("http://service", 2, "id")).getMessage());
+        assertEquals("input ROW must declare field names", assertThrows(IllegalArgumentException.class,
+                () -> function.eval("http://service", 2, Row.of(1L))).getMessage());
         assertEquals("serviceUrl must remain constant for one function instance",
                 assertThrows(IllegalArgumentException.class,
-                        () -> function.eval("http://other", 2, "id", 1)).getMessage());
+                        () -> function.eval("http://other", 2, namedRow("id", 1))).getMessage());
         assertEquals("batchSize must remain constant for one function instance",
                 assertThrows(IllegalArgumentException.class,
-                        () -> function.eval("http://service", 3, "id", 1)).getMessage());
-        assertEquals("Field name at position 0 must be a String, but got: null",
-                assertThrows(IllegalArgumentException.class,
-                        () -> function.eval("http://service", 2, null, 1)).getMessage());
-        assertEquals("Field name at position 2 must be a String, but got: java.lang.Integer",
-                assertThrows(IllegalArgumentException.class,
-                        () -> function.eval("http://service", 2, "id", 1, 42, "value")).getMessage());
-
-        function.eval("http://service", 2, "id", 7);
+                        () -> function.eval("http://service", 3, namedRow("id", 1))).getMessage());
+        function.eval("http://service", 2, namedRow("id", 7));
         function.finish();
         assertEquals(1, output.size());
         assertEquals(Map.of("id", 7L), output.get(0).getField(0));
@@ -76,8 +94,8 @@ class BatchCallServiceUDTFTest {
         function.setCollector(new ListCollector(output));
         function.open(null);
 
-        function.eval("http://service", 2, "id", 1, "count", (short) 3);
-        function.eval("http://service", 2, "id", 2, "count", (byte) 4);
+        function.eval("http://service", 2, namedRow("id", 1, "count", (short) 3));
+        function.eval("http://service", 2, namedRow("id", 2, "count", (byte) 4));
 
         assertEquals(2, output.size());
         assertEquals(Map.of("id", 99L, "count", 3L), output.get(0).getField(0));
@@ -97,14 +115,14 @@ class BatchCallServiceUDTFTest {
         function.open(null);
 
         function.eval("http://service", 1,
-                "score", 0.5f,
-                "ints", Arrays.asList(1, "invalid", null),
-                "doubles", Arrays.asList(1.5f, "invalid", null),
-                "intArray", new Integer[]{2, null, 3},
-                "floatArray", new Float[]{null, 2.5f},
-                "names", new String[]{"a", "b"},
-                "empty", Collections.emptyList(),
-                "missing", null);
+                namedRow("score", 0.5f,
+                        "ints", Arrays.asList(1, "invalid", null),
+                        "doubles", Arrays.asList(1.5f, "invalid", null),
+                        "intArray", new Integer[]{2, null, 3},
+                        "floatArray", new Float[]{null, 2.5f},
+                        "names", new String[]{"a", "b"},
+                        "empty", Collections.emptyList(),
+                        "missing", null));
 
         Row row = output.get(0);
         assertEquals(Map.of("score", 0.5d), row.getField(1));
@@ -132,12 +150,12 @@ class BatchCallServiceUDTFTest {
         String[] strings = {"original"};
 
         function.eval("http://service", 1,
-                "longArray", longs, "doubleArray", doubles, "stringArray", strings,
-                "longList", Arrays.asList(longs[0], 2.5d),
-                "doubleList", Arrays.asList(doubles[0], 3L),
-                "stringList", List.of("first", 2, true),
-                "nullFirst", Arrays.asList(null, 1L),
-                "unsupportedFirst", List.of(true, 1L));
+                namedRow("longArray", longs, "doubleArray", doubles, "stringArray", strings,
+                        "longList", Arrays.asList(longs[0], 2.5d),
+                        "doubleList", Arrays.asList(doubles[0], 3L),
+                        "stringList", List.of("first", 2, true),
+                        "nullFirst", Arrays.asList(null, 1L),
+                        "unsupportedFirst", List.of(true, 1L)));
 
         Row row = output.get(0);
         Map<?, ?> longArrays = (Map<?, ?>) row.getField(3);
@@ -164,8 +182,8 @@ class BatchCallServiceUDTFTest {
         function.setCollector(new ListCollector(output));
         function.open(null);
 
-        function.eval("http://service", 2, "id", 1);
-        function.eval("http://service", 2, "id", 2);
+        function.eval("http://service", 2, namedRow("id", 1));
+        function.eval("http://service", 2, namedRow("id", 2));
 
         assertEquals(2, output.size());
         assertArrayEquals(new Double[]{1.0d, 0.25d, null},
@@ -187,7 +205,7 @@ class BatchCallServiceUDTFTest {
         function.open(null);
 
         for (int id = 1; id <= 4; id++) {
-            function.eval("http://service", 4, "id", id);
+            function.eval("http://service", 4, namedRow("id", id));
         }
 
         assertEquals(4, output.size());
@@ -217,7 +235,7 @@ class BatchCallServiceUDTFTest {
         function.setCollector(new ListCollector(output));
         function.open(null);
         for (int id = 1; id <= 5; id++) {
-            function.eval("http://service", 2, "id", id);
+            function.eval("http://service", 2, namedRow("id", id));
         }
         function.finish();
 
@@ -239,7 +257,7 @@ class BatchCallServiceUDTFTest {
         function.open(null);
 
         for (int id = 1; id <= 4; id++) {
-            function.eval("http://service", 4, "id", id);
+            function.eval("http://service", 4, namedRow("id", id));
         }
 
         assertEquals(4, output.size());
@@ -259,11 +277,21 @@ class BatchCallServiceUDTFTest {
         function.setCollector(new ListCollector(output));
         function.open(null);
 
-        function.eval("http://service", 2, "id", 1);
-        var failure = assertThrows(RuntimeException.class, () -> function.eval("http://service", 2, "id", 2));
+        function.eval("http://service", 2, namedRow("id", 1));
+        var failure = assertThrows(RuntimeException.class, () -> function.eval("http://service", 2, namedRow("id", 2)));
 
         assertTrue(failure.getMessage().contains("'embedding' has an integer that cannot be represented exactly"));
         assertTrue(output.isEmpty());
+    }
+
+    private static Row namedRow(Object... fields) {
+        LinkedHashMap<String, Integer> positions = new LinkedHashMap<>();
+        Object[] values = new Object[fields.length / 2];
+        for (int index = 0; index < values.length; index++) {
+            positions.put((String) fields[index * 2], index);
+            values[index] = fields[index * 2 + 1];
+        }
+        return RowUtils.createRowWithNamedPositions(RowKind.INSERT, values, positions);
     }
 
     private static final class ListCollector implements Collector<Row> {
