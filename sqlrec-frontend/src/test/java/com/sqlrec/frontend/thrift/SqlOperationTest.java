@@ -101,11 +101,14 @@ class SqlOperationTest {
 
         SqlOperation operation = new SqlOperation(SqlProcessResult.of(rows, DataTypeUtils.getStringTypeField("name")), "query");
         try (operation) {
+            assertThrows(UnsupportedOperationException.class, () -> operation.fetch(TFetchOrientation.FETCH_FIRST, 1));
+            verify(rows, never()).enumerator();
             SqlOperation.ResultPage first = operation.fetch(TFetchOrientation.FETCH_NEXT, 1);
             assertEquals(List.of("one"), first.rows().getColumns().get(0).getStringVal().getValues());
             assertTrue(first.hasMoreRows());
             verify(cursor, times(2)).moveNext();
 
+            assertThrows(UnsupportedOperationException.class, () -> operation.fetch(TFetchOrientation.FETCH_PRIOR, 1));
             SqlOperation.ResultPage second = operation.fetch(TFetchOrientation.FETCH_NEXT, 1);
             assertEquals(List.of("two"), second.rows().getColumns().get(0).getStringVal().getValues());
             assertTrue(second.hasMoreRows());

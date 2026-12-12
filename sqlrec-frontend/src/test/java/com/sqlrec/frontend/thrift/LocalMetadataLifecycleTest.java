@@ -80,7 +80,7 @@ class LocalMetadataLifecycleTest {
     }
 
     @Test
-    void ordinarySqlReturnsBoundedPages() throws Exception {
+    void ordinarySqlRejectsUnsupportedFetchesAndPreservesPagination() throws Exception {
         CalciteSchema root = CalciteSchema.createRootSchema(false);
         root.add("default", new AbstractSchema());
         CalciteSchemaFactory.setGlobalSchema(root);
@@ -97,6 +97,17 @@ class LocalMetadataLifecycleTest {
             assertEquals(List.of(1), first.getResults().getColumns().get(0).getI32Val().getValues());
             assertEquals(0, first.getResults().getStartRowOffset());
             assertTrue(first.isHasMoreRows());
+            for (TFetchOrientation direction : TFetchOrientation.values()) {
+                if (direction != TFetchOrientation.FETCH_NEXT) {
+                    var rejected = service.FetchResults(new TFetchResultsReq(handle, direction, 1));
+                    assertEquals(TStatusCode.ERROR_STATUS, rejected.getStatus().getStatusCode(), direction.name());
+                    assertEquals("0A000", rejected.getStatus().getSqlState());
+                    assertTrue(rejected.getStatus().getErrorMessage().contains("FETCH_NEXT"));
+                    assertFalse(rejected.isSetResults());
+                }
+            }
+            assertEquals(TOperationState.FINISHED_STATE,
+                    service.GetOperationStatus(new TGetOperationStatusReq(handle)).getOperationState());
             var second = service.FetchResults(new TFetchResultsReq(handle, TFetchOrientation.FETCH_NEXT, 1));
             assertEquals(List.of(2), second.getResults().getColumns().get(0).getI32Val().getValues());
             assertEquals(1, second.getResults().getStartRowOffset());

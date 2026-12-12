@@ -54,9 +54,13 @@ public class SqlOperation implements AutoCloseable {
         if (closed) {
             throw new IllegalStateException("Operation is closed");
         }
-        return metadataOperation
-                ? fetchMetadataPage(orientation, maxRows)
-                : fetchSqlPage(maxRows > 0 ? maxRows : Long.MAX_VALUE);
+        if (metadataOperation) {
+            return fetchMetadataPage(orientation, maxRows);
+        }
+        if (orientation != TFetchOrientation.FETCH_NEXT) {
+            throw new UnsupportedOperationException("Only FETCH_NEXT is supported for local SQL results");
+        }
+        return fetchSqlPage(maxRows > 0 ? maxRows : Long.MAX_VALUE);
     }
 
     private ResultPage fetchSqlPage(long maxRows) {
