@@ -88,9 +88,9 @@ class MongoCalciteTableTest {
         List<Object[]> oldRows = List.of(new Object[]{1, "Alice", 30}, new Object[]{2, "Bob", 25});
         List<Object[]> newRows = List.of(new Object[]{11, "Alice", 30}, new Object[]{12, "Bob", 25});
         var failure = new MongoException("ordered bulk update failed");
-        when(handler.updateBatch(oldRows, newRows)).thenThrow(failure);
+        when(handler.updateBatch(oldRows, newRows, List.of(0))).thenThrow(failure);
 
-        assertSame(failure, assertThrows(MongoException.class, () -> collection.replaceAll(oldRows, newRows)));
+        assertSame(failure, assertThrows(MongoException.class, () -> collection.replaceAll(oldRows, newRows, List.of(0))));
         assertEquals(0, collection.size());
         oldRows.forEach(row -> verify(table).invalidateCache(row));
         newRows.forEach(row -> verify(table).invalidateCache(row));

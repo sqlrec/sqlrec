@@ -305,11 +305,24 @@ class JdbcHandlerTest {
     }
 
     @Test
+    void updateBatchIgnoresUnselectedValuesInTheRowSnapshot() throws SQLException {
+        try (Connection connection = DriverManager.getConnection(JDBC_URL);
+             Statement statement = connection.createStatement()) {
+            statement.executeUpdate("UPDATE " + TABLE_NAME + " SET age = 99 WHERE id = 1");
+        }
+        assertEquals(1, jdbcHandler.updateBatch(
+                Collections.singletonList(new Object[]{1, "alice", 20}),
+                Collections.singletonList(new Object[]{1, "changed", 20}),
+                List.of(1)));
+        assertArrayEquals(new Object[]{1, "changed", 99}, jdbcHandler.getByPrimaryKey(Set.of(1)).get(1).get(0));
+    }
+
+    @Test
     void updateBatchCountsOnlyMatchedRows() {
-        assertEquals(0, jdbcHandler.updateBatch(List.of(), List.of()));
+        assertEquals(0, jdbcHandler.updateBatch(List.of(), List.of(), List.of(0, 2)));
         assertEquals(1, jdbcHandler.updateBatch(
                 List.of(new Object[]{99, "missing", 99}, new Object[]{1, "alice", 20}),
-                List.of(new Object[]{100, "missing", 99}, new Object[]{10, "alice", 21})));
+                List.of(new Object[]{100, "missing", 99}, new Object[]{10, "alice", 21}), List.of(0, 2)));
 
         var rows = jdbcHandler.getByPrimaryKey(Set.of(1, 10, 99, 100));
         assertEquals(Set.of(10), rows.keySet());
@@ -329,7 +342,7 @@ class JdbcHandlerTest {
             pools.when(() -> JdbcDataSourceUtils.getOrCreate(jdbcConfig)).thenReturn(dataSource);
             assertEquals(1, jdbcHandler.updateBatch(
                     List.of(new Object[]{1, "alice", 20}, new Object[]{99, "missing", 30}),
-                    List.of(new Object[]{10, "alice", 21}, new Object[]{100, "missing", 31})));
+                    List.of(new Object[]{10, "alice", 21}, new Object[]{100, "missing", 31}), List.of(0, 2)));
         }
     }
 
@@ -337,7 +350,7 @@ class JdbcHandlerTest {
     void updateBatchRollsBackIfNewKeysOverlapOldKeys() {
         var failure = assertThrows(RuntimeException.class, () -> jdbcHandler.updateBatch(
                 List.of(new Object[]{3, "charlie", 30}, new Object[]{1, "alice", 20}, new Object[]{2, "bob", 25}),
-                List.of(new Object[]{4, "charlie", 31}, new Object[]{2, "alice", 21}, new Object[]{1, "bob", 26})));
+                List.of(new Object[]{4, "charlie", 31}, new Object[]{2, "alice", 21}, new Object[]{1, "bob", 26}), List.of(0, 2)));
         assertEquals("23505", assertInstanceOf(SQLException.class, failure.getCause()).getSQLState());
 
         var rows = jdbcHandler.getByPrimaryKey(Set.of(1, 2, 3, 4));
@@ -351,7 +364,7 @@ class JdbcHandlerTest {
     void updateBatchRejectsNullPrimaryKeyAndRollsBackEarlierMove() {
         var failure = assertThrows(RuntimeException.class, () -> jdbcHandler.updateBatch(
                 List.of(new Object[]{1, "alice", 20}, new Object[]{2, "bob", 25}),
-                List.of(new Object[]{4, "alice", 21}, new Object[]{null, "bob", 26})));
+                List.of(new Object[]{4, "alice", 21}, new Object[]{null, "bob", 26}), List.of(0, 2)));
         assertEquals("23502", assertInstanceOf(SQLException.class, failure.getCause()).getSQLState());
 
         var rows = jdbcHandler.getByPrimaryKey(Set.of(1, 2, 4));

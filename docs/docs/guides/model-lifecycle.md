@@ -61,6 +61,8 @@ LIKE external_rank_output;
 {"score": [0.85, 0.72]}
 ```
 
+每个返回列都必须是与输入行数一致的数组，即使只有一行。标量、整列 `null` 或行数不符会使调用失败。数组中的 `null` 占一行，整个输出列缺失时仍补 NULL。User-Item 调用按 Item 行数校验。
+
 使用下方的 User-Item 调用形式时，请求为列式 JSON，User 字段为单元素数组，Item 字段按行排列：
 
 ```json

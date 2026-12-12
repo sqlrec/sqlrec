@@ -199,7 +199,7 @@ class MongoDbSqlTest {
         var rows = (MongoCalciteTable.MongoCollection) table.getModifiableCollection();
         var failure = assertThrows(MongoBulkWriteException.class, () -> rows.replaceAll(
                 List.of(new Object[]{11, "Alice2", 31}, new Object[]{12, "Bob", 25}),
-                List.of(new Object[]{13, "Alice2", 31}, new Object[]{13, "Bob", 25})));
+                List.of(new Object[]{13, "Alice2", 31}, new Object[]{13, "Bob", 25}), List.of(0)));
         assertEquals(11000, failure.getWriteErrors().get(0).getCode());
         assertTrue(table.getCachedByPrimaryKey(oldKeys).isEmpty());
         new SqlTestCase("select * from t1 where id = 11", Collections.emptyList()).test(schema);
@@ -358,7 +358,7 @@ class MongoDbSqlTest {
                 List.of(new Object[]{10L, "first", 100}, new Object[]{20L, "second", 200},
                         new Object[]{30L, "third", 300}),
                 List.of(new Object[]{11L, "moved", 100}, new Object[]{2L, "conflict", 200},
-                        new Object[]{31L, "not applied", 300})));
+                        new Object[]{31L, "not applied", 300}), List.of(0, 1)));
         assertEquals(11000, failure.getWriteErrors().getFirst().getCode());
         assertTrue(table.getCachedByPrimaryKey(oldKeys).isEmpty());
         ConnectorSqlMatrix.check(schema, "SELECT id FROM matrix_items ORDER BY id", 2L, 11L, 20L, 30L);

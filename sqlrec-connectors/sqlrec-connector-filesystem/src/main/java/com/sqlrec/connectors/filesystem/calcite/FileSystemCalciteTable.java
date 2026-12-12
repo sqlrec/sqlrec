@@ -109,7 +109,7 @@ public class FileSystemCalciteTable extends SqlRecKvTable {
         }
 
         @Override
-        protected int replaceAllImpl(List<Object[]> oldRows, List<Object[]> newRows) {
+        protected int replaceAllImpl(List<Object[]> oldRows, List<Object[]> newRows, List<Integer> updateIndexes) {
             return fileSystemHandler.replaceAll(oldRows, newRows);
         }
     }

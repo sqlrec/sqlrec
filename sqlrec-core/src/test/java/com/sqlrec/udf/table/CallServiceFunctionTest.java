@@ -48,7 +48,7 @@ public class CallServiceFunctionTest {
     }
 
     @Test
-    public void testMergePredictionsScalarPrediction() {
+    public void rejectsScalarPrediction() {
         List<Object[]> inputData = new ArrayList<>();
         inputData.add(new Object[]{1, "A"});
         inputData.add(new Object[]{2, "B"});
@@ -59,11 +59,8 @@ public class CallServiceFunctionTest {
         List<FieldSchema> outputFields = new ArrayList<>();
         outputFields.add(new FieldSchema("label", "VARCHAR"));
 
-        List<Object[]> result = CallServiceFunction.mergePredictions(inputData, predictions, outputFields);
-
-        assertEquals(2, result.size());
-        assertEquals("positive", result.get(0)[2]);
-        assertEquals("positive", result.get(1)[2]);
+        assertThrows(IllegalArgumentException.class,
+                () -> CallServiceFunction.mergePredictions(inputData, predictions, outputFields));
     }
 
     @Test
@@ -104,7 +101,7 @@ public class CallServiceFunctionTest {
     }
 
     @Test
-    public void testMergePredictionsPredictionListShorterThanInput() {
+    public void rejectsPredictionListShorterThanInput() {
         List<Object[]> inputData = new ArrayList<>();
         inputData.add(new Object[]{1, "A"});
         inputData.add(new Object[]{2, "B"});
@@ -116,12 +113,16 @@ public class CallServiceFunctionTest {
         List<FieldSchema> outputFields = new ArrayList<>();
         outputFields.add(new FieldSchema("score", "DOUBLE"));
 
-        List<Object[]> result = CallServiceFunction.mergePredictions(inputData, predictions, outputFields);
+        assertThrows(IllegalArgumentException.class,
+                () -> CallServiceFunction.mergePredictions(inputData, predictions, outputFields));
+    }
 
-        assertEquals(3, result.size());
-        assertEquals(0.9, result.get(0)[2]);
-        assertEquals(0.8, result.get(1)[2]);
-        assertNull(result.get(2)[2]);
+    @Test
+    void missingOutputColumnStillProducesNull() {
+        List<Object[]> input = Collections.singletonList(new Object[]{1});
+        var fields = List.of(new FieldSchema("score", "DOUBLE"), new FieldSchema("other", "DOUBLE"));
+        var rows = CallServiceFunction.mergePredictions(input, Map.of("score", List.of(0.8)), fields);
+        assertArrayEquals(new Object[]{1, 0.8, null}, rows.get(0));
     }
 
     @Test

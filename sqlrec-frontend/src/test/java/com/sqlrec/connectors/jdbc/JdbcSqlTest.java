@@ -464,6 +464,32 @@ class JdbcSqlTest {
     }
 
     @Test
+    void updateWritesOnlySetColumnsEvenWhenTheSelectedRowIsCached() throws Exception {
+        JdbcConfig config = itemsConfig("update_cached_snapshot");
+        config.fieldSchemas = List.of(new FieldSchema("id", "INTEGER"), new FieldSchema("category", "INTEGER"),
+                new FieldSchema("code", "VARCHAR"), new FieldSchema("score", "INTEGER"));
+        config.maxCacheSize = 10;
+        config.cacheTtl = 60;
+        try (var connection = DriverManager.getConnection(config.url);
+             var statement = connection.createStatement()) {
+            statement.execute("CREATE TABLE items (id INT PRIMARY KEY, category INT, code VARCHAR, score INT)");
+            statement.execute("INSERT INTO items VALUES (1, 7, 'OLD', 3)");
+            CalciteSchema schema = itemsSchema(config);
+            assertQuery(schema, "SELECT score FROM items WHERE id = 1", List.of(3));
+            statement.execute("UPDATE items SET score = 99 WHERE id = 1");
+            assertQuery(schema, "SELECT score FROM items WHERE id = 1", List.of(3));
+
+            assertQuery(schema, "UPDATE items SET code = 'DEF', category = NULL WHERE id = 1", List.of(1L));
+            try (var rows = statement.executeQuery("SELECT code, category, score FROM items WHERE id = 1")) {
+                assertTrue(rows.next());
+                assertEquals("DEF", rows.getString(1));
+                assertEquals(null, rows.getObject(2));
+                assertEquals(99, rows.getInt(3));
+            }
+        }
+    }
+
+    @Test
     void updateMovesMultipleStringKeysAndInvalidatesCachedRows() throws Exception {
         JdbcConfig config = itemsConfig("update_cached_keys");
         config.primaryKey = "name";

@@ -61,6 +61,8 @@ The response maps each output field to an array with the same row count and orde
 {"score": [0.85, 0.72]}
 ```
 
+Each returned column must be an array with one entry per input row, even for a single input. A scalar, a null column, or a row count mismatch fails the call. A `null` entry occupies one row. A declared output column that is absent is filled with NULL. User-Item calls expect one result per Item row.
+
 For the User-Item call below, the request is column-oriented. User fields are single-element arrays; Item fields follow item row order:
 
 ```json

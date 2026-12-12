@@ -163,13 +163,13 @@ public final class JdbcSqlBuilder {
     }
 
     /** Binds the new column values followed by the original primary key. */
-    public static JdbcStatement updateByPrimaryKey(String url, String tableName, List<FieldSchema> fieldSchemas,
+    public static JdbcStatement updateByPrimaryKey(String url, String tableName, List<FieldSchema> updateFields,
                                                    String primaryKey) {
-        validateFieldSchemas(fieldSchemas);
+        validateFieldSchemas(updateFields);
         Dialect dialect = Dialect.fromUrl(url);
         StringBuilder sql = new StringBuilder("UPDATE ")
                 .append(quoteQualifiedIdentifier(tableName, dialect)).append(" SET ");
-        appendAssignments(sql, fieldSchemas, dialect, column -> "?");
+        appendAssignments(sql, updateFields, dialect, column -> "?");
         sql.append(" WHERE ").append(quoteIdentifier(primaryKey, dialect)).append(" = ?");
         return new JdbcStatement(sql.toString(), Collections.emptyList());
     }

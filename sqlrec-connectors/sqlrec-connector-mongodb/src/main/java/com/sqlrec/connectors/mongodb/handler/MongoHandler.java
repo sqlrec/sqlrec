@@ -108,22 +108,33 @@ public class MongoHandler implements Serializable {
         return true;
     }
 
-    public int updateBatch(List<Object[]> oldRows, List<Object[]> newRows) {
+    public int updateBatch(List<Object[]> oldRows, List<Object[]> newRows, List<Integer> updateIndexes) {
         if (oldRows.isEmpty()) {
             return 0;
         }
         int keyIndex = mongoConfig.primaryKeyIndex;
         int idIndex = documentIdIndex();
+        List<RelDataType> types = columnTypes();
         List<WriteModel<Document>> writes = new ArrayList<>(oldRows.size());
         for (int i = 0; i < oldRows.size(); i++) {
             Object[] oldRow = oldRows.get(i);
             Object[] newRow = newRows.get(i);
-            if (idIndex >= 0 && !Objects.deepEquals(oldRow[idIndex], newRow[idIndex])) {
+            if (updateIndexes.contains(idIndex) && !Objects.deepEquals(oldRow[idIndex], newRow[idIndex])) {
                 throw new UnsupportedOperationException("MongoDB UPDATE cannot change _id");
             }
-            Document values = rowToDocument(newRow);
-            values.remove("_id");
-            writes.add(new UpdateOneModel<>(primaryKeyFilter(oldRow[keyIndex]), new Document("$set", values)));
+            Document values = new Document();
+            for (int index : updateIndexes) {
+                if (index != idIndex) {
+                    values.put(mongoConfig.fieldSchemas.get(index).getName(),
+                            adaptColumn(newRow[index], types.get(index), MongoHandler::toBson));
+                }
+            }
+            if (!values.isEmpty()) {
+                writes.add(new UpdateOneModel<>(primaryKeyFilter(oldRow[keyIndex]), new Document("$set", values)));
+            }
+        }
+        if (writes.isEmpty()) {
+            return 0;
         }
         BulkWriteResult result = getCollection().bulkWrite(writes);
         return result.wasAcknowledged() ? result.getMatchedCount() : writes.size();

@@ -1,5 +1,6 @@
 package com.sqlrec.connectors.jdbc.handler;
 
+import com.sqlrec.common.schema.FieldSchema;
 import com.sqlrec.common.utils.CalciteValueUtils;
 import com.sqlrec.common.utils.DataTypeUtils;
 import com.sqlrec.common.utils.RowTransformUtils;
@@ -108,15 +109,21 @@ public class JdbcHandler {
         return true;
     }
 
-    public int updateBatch(List<Object[]> oldRows, List<Object[]> newRows) {
+    public int updateBatch(List<Object[]> oldRows, List<Object[]> newRows, List<Integer> updateIndexes) {
         if (oldRows.isEmpty()) {
             return 0;
         }
+        List<FieldSchema> updateFields = updateIndexes.stream()
+                .map(jdbcConfig.fieldSchemas::get).collect(Collectors.toList());
         JdbcStatement template = JdbcSqlBuilder.updateByPrimaryKey(
-                jdbcConfig.url, jdbcConfig.tableName, jdbcConfig.fieldSchemas, jdbcConfig.primaryKey);
+                jdbcConfig.url, jdbcConfig.tableName, updateFields, jdbcConfig.primaryKey);
         List<List<Object>> parameters = new ArrayList<>(oldRows.size());
         for (int i = 0; i < oldRows.size(); i++) {
-            List<Object> values = storageValues(newRows.get(i));
+            Object[] newRow = newRows.get(i);
+            List<Object> values = new ArrayList<>(updateIndexes.size() + 1);
+            for (int index : updateIndexes) {
+                values.add(CalciteValueUtils.toJava(newRow[index], columnTypes.get(index)));
+            }
             values.add(storageKey(oldRows.get(i)[jdbcConfig.primaryKeyIndex]));
             parameters.add(values);
         }

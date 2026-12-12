@@ -34,22 +34,22 @@ public abstract class SqlRecCollection implements Collection<Object[]> {
 
     protected abstract boolean removeImpl(Object[] objects);
 
-    protected int replaceAllImpl(List<Object[]> oldRows, List<Object[]> newRows) {
+    protected int replaceAllImpl(List<Object[]> oldRows, List<Object[]> newRows, List<Integer> updateIndexes) {
         return addAllImpl(newRows) ? newRows.size() : 0;
     }
 
     /**
-     * Applies SQL UPDATE rows. Key-value connectors use their normal upsert path;
-     * list-backed connectors can override this to replace the selected old rows.
+     * Applies a SQL UPDATE. The row arrays use table column order, and updateIndexes
+     * identifies the columns assigned by SET, in statement order.
      */
-    public boolean replaceAll(List<Object[]> oldRows, List<Object[]> newRows) {
+    public boolean replaceAll(List<Object[]> oldRows, List<Object[]> newRows, List<Integer> updateIndexes) {
         if (oldRows.size() != newRows.size()) {
             throw new IllegalArgumentException("UPDATE row counts do not match");
         }
         long startTime = System.nanoTime();
         String status = "success";
         try {
-            int updated = replaceAllImpl(oldRows, newRows);
+            int updated = replaceAllImpl(oldRows, newRows, updateIndexes);
             size += updated;
             invalidateUpdateCache(oldRows, newRows);
             return updated > 0;

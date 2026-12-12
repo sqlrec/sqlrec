@@ -12,6 +12,8 @@ If you are new to creating and using data-source tables, start with [Connecting 
 
 Redis, JDBC, and MongoDB support primary-key query caching. `cache-ttl` controls expiration and `max-cache-size` controls capacity; setting either to 0 disables caching. Writes outside SQLRec become visible to an existing cache after TTL expiry. Shorten the TTL or disable caching when freshness is more important.
 
+For tables updated or deleted through SQLRec, and tables read to supply rows for a write, set either `cache-ttl` or `max-cache-size` to `0`. Writes follow the usual lookup rules, so cached rows can affect WHERE matching and SET expressions. A concurrent lookup can also repopulate the cache with an older value after a write invalidates it. With caching disabled, concurrent changes can still occur between row selection and the write.
+
 Query caching reuses storage query results, unlike `CACHE TABLE` results in the current execution scope. With `id` as the primary key, common query paths are:
 
 | Query condition | Redis | JDBC / MongoDB |
@@ -229,7 +231,7 @@ CREATE TABLE user_profile (
 - H2 upserts use declared column names, allowing a different physical column order or a subset of columns
 - The JDBC connector does not currently support mapping `ARRAY` columns
 - Supports upsert operations, automatically determining insert or update based on primary key
-- JDBC commits writes one batch at a time and rolls back the batch on failure. `UPDATE` matches the original primary key and can change it, subject to the database's uniqueness and foreign key constraints
+- JDBC commits writes one batch at a time and rolls back the batch on failure. `UPDATE` matches the original primary key and writes the columns named in SET. It can change the primary key, subject to the database's uniqueness and foreign key constraints
 - Custom JDBC properties can be passed via the `jdbc.properties.*` prefix
 
 ### 5. MongoDB Connector
@@ -271,7 +273,7 @@ CREATE TABLE user_behavior (
 - Filter conditions that cannot be pushed down will be handled by Calcite in memory
 - MongoClient instances are shared for the same URI
 - Upsert operations automatically determine insert or update based on primary key
-- `UPDATE` matches documents by their original primary key and can change a lookup key stored in an ordinary field. MongoDB's native `_id` is immutable. If a batch fails, earlier successful writes may already have taken effect
+- `UPDATE` matches documents by their original primary key and uses `$set` on the fields named in SQL SET. It can change a lookup key stored in an ordinary field. MongoDB's native `_id` is immutable. If a batch fails, earlier successful writes may already have taken effect
 - Behavior records use `event_id` as the primary key; using `user_id` would make later writes for the same user replace an existing record
 
 ### 6. Filesystem Connector

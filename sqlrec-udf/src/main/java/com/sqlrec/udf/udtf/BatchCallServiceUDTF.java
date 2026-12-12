@@ -203,7 +203,7 @@ public class BatchCallServiceUDTF extends TableFunction<Row> {
     }
 
     private void outputResults(Map<String, Object> predictions) {
-        PredictionResult result = new PredictionResult(predictions);
+        PredictionResult result = new PredictionResult(predictions, buffer.size());
         // Only numeric arrays participate in promotion. Other rows keep their own conversion rules.
         Map<String, ArrayType> numericArrayTypes = new LinkedHashMap<>();
         for (int i = 0; i < buffer.size(); i++) {

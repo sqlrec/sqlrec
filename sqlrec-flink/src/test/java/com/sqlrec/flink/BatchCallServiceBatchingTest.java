@@ -158,9 +158,11 @@ class BatchCallServiceBatchingTest {
         List<JsonArray> requests = new CopyOnWriteArrayList<>();
         HttpServer server = startPredictionServer(requests, request -> {
             JsonArray scores = new JsonArray();
+            JsonArray versions = new JsonArray();
             JsonArray embeddings = new JsonArray();
             for (long id : requestIds(request)) {
                 scores.add(id == 13 ? null : id / 8d);
+                versions.add("v1");
                 JsonArray embedding = new JsonArray();
                 embedding.add(id + .25d);
                 embedding.add(id == 13 ? null : -id - .5d);
@@ -169,7 +171,7 @@ class BatchCallServiceBatchingTest {
             JsonObject response = new JsonObject();
             response.add("score", scores);
             response.add("embedding", embeddings);
-            response.addProperty("model_version", "v1");
+            response.add("model_version", versions);
             return response;
         });
         try {

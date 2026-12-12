@@ -108,7 +108,7 @@ public class CallServiceFunction {
             Map<String, Object> predictions,
             List<FieldSchema> outputFields) {
         List<Object[]> newData = new ArrayList<>();
-        PredictionResult result = new PredictionResult(predictions);
+        PredictionResult result = new PredictionResult(predictions, inputData.size());
 
         for (int i = 0; i < inputData.size(); i++) {
             Object[] inputRow = inputData.get(i);

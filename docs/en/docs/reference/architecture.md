@@ -367,7 +367,7 @@ An API publishes a recommendation flow; a Service provides model predictions.
 | --- | --- |
 | Resolve inputs and outputs | `CallServiceFunction` reads Service configuration and model fields |
 | Request | Select input columns according to the Model, encode row-based or User-Item JSON, and send HTTP through `PredictionClient` |
-| Response | Append declared prediction fields by input position to form a new `CacheTable`; missing or short output columns are filled with NULL |
+| Response | Validate the row count of each returned column, then append predictions by input position to form a new `CacheTable`. Missing columns are filled with NULL |
 
 The service provider must still preserve response row count and order. Inference services run and scale independently. Hugging Face can deploy a downloaded origin directly; `external` connects to an existing endpoint. **An API publishes the flow; a Service provides predictions.** See the [Model Guide](../guides/model-lifecycle.md) for backend differences.
 

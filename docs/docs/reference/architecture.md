@@ -365,7 +365,7 @@ API 发布推荐流程；Service 提供模型预测。
 | --- | --- |
 | 解析输入输出 | `CallServiceFunction` 读取 Service 配置及模型字段 |
 | 请求 | 按 Model 选输入列，编码行式或 User-Item JSON；`PredictionClient` 发 HTTP 请求 |
-| 响应 | 按输入位置追加声明的预测字段，形成新 `CacheTable`；缺失或过短列补 NULL |
+| 响应 | 校验已返回列的行数，再按输入位置追加预测字段，形成新 `CacheTable`。整列缺失仍补 NULL |
 
 服务提供方仍须保证响应行数和顺序。推理服务独立运行并扩缩容；Hugging Face 可用下载的 origin 直接部署，`external` 连接已有端点。**API 发布流程，Service 提供预测**。后端差异见[模型指南](../guides/model-lifecycle.md)。
 

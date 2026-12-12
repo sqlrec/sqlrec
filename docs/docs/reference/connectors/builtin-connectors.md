@@ -12,6 +12,8 @@ SQLRec 提供了多种内置连接器，用于连接不同的数据存储系统�
 
 Redis、JDBC、MongoDB 支持主键查询缓存，`cache-ttl` 控制过期时间，`max-cache-size` 控制容量；任一参数设为 0 即关闭。SQLRec 之外的写入要等 TTL 才会被当前缓存看到，需要更及时的数据时可缩短 TTL 或关闭缓存。
 
+对需要执行 UPDATE、DELETE，或为写语句提供源数据的表，建议在表定义中将 `cache-ttl` 或 `max-cache-size` 设为 `0`。写语句会按通常的规则读取缓存，因此缓存中的旧行可能影响 WHERE 选行和 SET 表达式取值。并发读取也可能在一次写入清理缓存后重新放入旧值。关闭缓存后，选行到写回之间仍可能遇到并发变化。
+
 查询缓存用于复用存储查询结果，与当前执行过程的 `CACHE TABLE` 不同。以 `id` 为主键，常见查询路径如下：
 
 | 查询条件 | Redis | JDBC / MongoDB |
@@ -229,7 +231,7 @@ CREATE TABLE user_profile (
 - H2 Upsert 按声明列名写入，支持声明列与物理列顺序不同、只声明部分列
 - JDBC 连接器暂不支持映射 `ARRAY` 列
 - 支持 Upsert 操作，根据主键自动判断插入或更新
-- JDBC 批量写入按批提交，批内失败会回滚。`UPDATE` 按旧主键定位原行，可以修改主键，数据库会检查唯一约束及外键
+- JDBC 批量写入按批提交，批内失败会回滚。`UPDATE` 按旧主键定位原行，写入 SET 指定的列。可以修改主键，数据库会检查唯一约束及外键
 - 可通过 `jdbc.properties.*` 前缀传递自定义 JDBC 属性
 
 ### 5. MongoDB Connector
@@ -270,7 +272,7 @@ CREATE TABLE user_behavior (
 - MongoDB 连接器支持复杂过滤条件，包括 AND、OR、等于、不等于、大于、小于等
 - 无法下推的过滤条件将由 Calcite 在内存中处理
 - Upsert 操作基于主键自动判断插入或更新
-- `UPDATE` 按旧主键匹配文档，可以修改普通字段上的查找键。MongoDB 原生 `_id` 保持不变。批内失败时，之前成功的写入可能已经生效
+- `UPDATE` 按旧主键匹配文档，`$set` 只包含 SQL SET 指定的字段。可以修改普通字段上的查找键。MongoDB 原生 `_id` 保持不变。批内失败时，之前成功的写入可能已经生效
 - 行为记录使用 `event_id` 作为主键；若改用 `user_id`，同一用户的后续写入会替换已有记录
 
 ### 6. Filesystem Connector

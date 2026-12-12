@@ -32,7 +32,7 @@ class RedisCalciteTableTest {
         when(handler.replaceListRows(oldRows, newRows)).thenReturn(1);
 
         RedisCalciteTable.RedisCollection collection = new RedisCalciteTable.RedisCollection(table, handler);
-        assertTrue(collection.replaceAll(oldRows, newRows));
+        assertTrue(collection.replaceAll(oldRows, newRows, List.of(1)));
         assertEquals(1, collection.size());
         verify(handler).replaceListRows(oldRows, newRows);
         verify(handler, never()).batchInsert(any());
@@ -51,7 +51,7 @@ class RedisCalciteTableTest {
         when(handler.replaceSingleValueRows(oldRows, newRows)).thenReturn(1);
         RedisCalciteTable.RedisCollection collection = new RedisCalciteTable.RedisCollection(table, handler);
 
-        assertTrue(collection.replaceAll(oldRows, newRows));
+        assertTrue(collection.replaceAll(oldRows, newRows, List.of(0, 1)));
         assertEquals(1, collection.size());
         verify(handler).replaceSingleValueRows(oldRows, newRows);
         verify(handler, never()).replaceListRows(any(), any());
@@ -70,7 +70,7 @@ class RedisCalciteTableTest {
         var failure = new IllegalStateException("destination key already exists");
         when(handler.replaceSingleValueRows(oldRows, newRows)).thenThrow(failure);
 
-        assertSame(failure, assertThrows(IllegalStateException.class, () -> collection.replaceAll(oldRows, newRows)));
+        assertSame(failure, assertThrows(IllegalStateException.class, () -> collection.replaceAll(oldRows, newRows, List.of(0, 1))));
 
         assertEquals(0, collection.size());
         oldRows.forEach(row -> verify(table).invalidateCache(row));
@@ -105,7 +105,7 @@ class RedisCalciteTableTest {
         assertEquals(1, table.getByPrimaryKey(keys).get("source").size());
         assertEquals(keys, table.getCachedByPrimaryKey(keys).keySet());
 
-        assertSame(failure, assertThrows(IllegalStateException.class, () -> collection.replaceAll(oldRows, newRows)));
+        assertSame(failure, assertThrows(IllegalStateException.class, () -> collection.replaceAll(oldRows, newRows, List.of(0, 1))));
 
         assertEquals(0, collection.size());
         assertTrue(table.getCachedByPrimaryKey(keys).isEmpty());

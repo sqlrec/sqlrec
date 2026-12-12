@@ -920,7 +920,7 @@ class RedisSqlTest {
                     List.of(new Object[]{10L, "first", 100}, new Object[]{20L, "second", 200},
                             new Object[]{30L, "third", 300}),
                     List.of(new Object[]{11L, "moved", 100}, new Object[]{2L, "conflict", 200},
-                            new Object[]{31L, "not applied", 300})));
+                            new Object[]{31L, "not applied", 300}), List.of(0, 1)));
             assertTrue(failure.getMessage().contains("destination key already exists"), failure::toString);
             assertTrue(table.getCachedByPrimaryKey(oldKeys).isEmpty());
             var stored = table.getByPrimaryKeyImpl(Set.of(2L, 10L, 11L, 20L, 30L, 31L));

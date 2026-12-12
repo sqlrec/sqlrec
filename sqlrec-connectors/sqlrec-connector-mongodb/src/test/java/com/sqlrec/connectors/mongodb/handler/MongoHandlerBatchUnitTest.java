@@ -88,7 +88,7 @@ class MongoHandlerBatchUnitTest {
         var rows = new MongoCalciteTable.MongoCollection(new MongoCalciteTable(config), handler);
         assertTrue(rows.replaceAll(
                 List.of(new Object[]{"k1", "one"}, new Object[]{"k2", "two"}, new Object[]{"missing", "three"}),
-                List.of(new Object[]{"new1", "changed"}, new Object[]{"k2", "two"}, new Object[]{"new3", "three"})));
+                List.of(new Object[]{"new1", "changed"}, new Object[]{"k2", "two"}, new Object[]{"new3", "three"}), List.of(0, 1)));
         assertEquals(2, rows.size());
 
         verify(mockCollection, never()).find(any(Bson.class));
@@ -102,8 +102,26 @@ class MongoHandlerBatchUnitTest {
     }
 
     @Test
+    @SuppressWarnings("unchecked")
+    void updatesOnlySelectedFieldsIncludingExplicitNull() {
+        when(mockCollection.bulkWrite(anyList()))
+                .thenReturn(BulkWriteResult.acknowledged(0, 1, 0, 1, List.of(), List.of()));
+
+        assertEquals(1, handler.updateBatch(
+                Collections.singletonList(new Object[]{"old-key", "stale"}),
+                Collections.singletonList(new Object[]{"old-key", null}), List.of(1)));
+
+        ArgumentCaptor<List<WriteModel<Document>>> captor = ArgumentCaptor.forClass((Class) List.class);
+        verify(mockCollection).bulkWrite(captor.capture());
+        var write = (UpdateOneModel<Document>) captor.getValue().get(0);
+        assertEquals(new Document("id", "old-key").toBsonDocument(), write.getFilter().toBsonDocument());
+        assertEquals(new Document("name", null).toBsonDocument(),
+                write.getUpdate().toBsonDocument().getDocument("$set"));
+    }
+
+    @Test
     void emptyUpdateDoesNotSendWrites() {
-        assertEquals(0, handler.updateBatch(List.of(), List.of()));
+        assertEquals(0, handler.updateBatch(List.of(), List.of(), List.of(0)));
         verify(mockCollection, never()).bulkWrite(anyList());
     }
 
@@ -123,7 +141,7 @@ class MongoHandlerBatchUnitTest {
         assertEquals(keys, table.getCachedByPrimaryKey(keys).keySet());
 
         assertFalse(rows.replaceAll(Collections.singletonList(new Object[]{"missing", "value"}),
-                Collections.singletonList(new Object[]{"new-key", "value"})));
+                Collections.singletonList(new Object[]{"new-key", "value"}), List.of(0)));
 
         assertEquals(0, rows.size());
         assertEquals(Set.of("unrelated"), table.getCachedByPrimaryKey(keys).keySet());
@@ -134,7 +152,17 @@ class MongoHandlerBatchUnitTest {
         when(mockCollection.bulkWrite(anyList())).thenReturn(BulkWriteResult.unacknowledged());
         assertEquals(2, handler.updateBatch(
                 List.of(new Object[]{"old1", "one"}, new Object[]{"old2", "two"}),
-                List.of(new Object[]{"new1", "one"}, new Object[]{"new2", "two"})));
+                List.of(new Object[]{"new1", "one"}, new Object[]{"new2", "two"}), List.of(0)));
+    }
+
+    @Test
+    void updateOnlySettingNativeIdToItselfSendsNoWrite() {
+        config.primaryKey = "_id";
+        config.fieldSchemas = List.of(new FieldSchema("_id", "VARCHAR"), new FieldSchema("name", "VARCHAR"));
+        assertEquals(0, handler.updateBatch(
+                Collections.singletonList(new Object[]{"key", "name"}),
+                Collections.singletonList(new Object[]{"key", "name"}), List.of(0)));
+        verify(mockCollection, never()).bulkWrite(anyList());
     }
 
     @Test
@@ -144,7 +172,7 @@ class MongoHandlerBatchUnitTest {
 
         var failure = assertThrows(UnsupportedOperationException.class, () -> handler.updateBatch(
                 List.of(new Object[]{"native1", "old1"}, new Object[]{"native2", "old2"}),
-                List.of(new Object[]{"native1", "new1"}, new Object[]{"changed", "new2"})));
+                List.of(new Object[]{"native1", "new1"}, new Object[]{"changed", "new2"}), List.of(0, 1)));
         assertTrue(failure.getMessage().contains("cannot change _id"));
         verify(mockCollection, never()).bulkWrite(anyList());
     }
@@ -159,7 +187,7 @@ class MongoHandlerBatchUnitTest {
 
         assertEquals(1, handler.updateBatch(
                 List.<Object[]>of(new Object[]{"key", "old"}),
-                List.<Object[]>of(new Object[]{"key", "new"})));
+                List.<Object[]>of(new Object[]{"key", "new"}), List.of(1)));
 
         verify(mockCollection, never()).find(any(Bson.class));
         ArgumentCaptor<List<WriteModel<Document>>> captor = ArgumentCaptor.forClass((Class) List.class);

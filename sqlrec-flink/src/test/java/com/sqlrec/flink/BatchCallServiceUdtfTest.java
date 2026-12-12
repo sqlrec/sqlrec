@@ -208,8 +208,7 @@ class BatchCallServiceUdtfTest {
 
     /**
      * Columnar predictions of different value types are routed to the right
-     * output map: decimals -> double_map, integers -> long_map, scalars are
-     * broadcast to every row -> string_map.
+     * output map. Decimals use double_map, integers use long_map, and strings use string_map.
      */
     @Test
     void testPredictionTypesAcrossMaps() throws Exception {
@@ -222,7 +221,10 @@ class BatchCallServiceUdtfTest {
         categories.add(new JsonPrimitive(102));
         extra.add("score", scores);
         extra.add("category", categories);
-        extra.addProperty("model_version", "v1.2");
+        JsonArray versions = new JsonArray();
+        versions.add("v1.2");
+        versions.add("v1.2");
+        extra.add("model_version", versions);
         extraPredictions = extra;
 
         StreamTableEnvironment tEnv = createTableEnv();
@@ -253,7 +255,6 @@ class BatchCallServiceUdtfTest {
         assertEquals(0.8, (Double) byId.get(2L).getField(1), 1e-9);
         assertEquals(101L, byId.get(1L).getField(2));
         assertEquals(102L, byId.get(2L).getField(2));
-        // Scalar value is broadcast to every row.
         assertEquals("v1.2", byId.get(1L).getField(3));
         assertEquals("v1.2", byId.get(2L).getField(3));
     }

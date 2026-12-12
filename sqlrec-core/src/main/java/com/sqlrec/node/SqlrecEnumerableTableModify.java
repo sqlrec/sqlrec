@@ -21,12 +21,13 @@ import java.util.List;
 
 public class SqlrecEnumerableTableModify extends EnumerableTableModify {
     public static void replaceRows(Collection<Object[]> collection,
-                                   Collection<Object[]> oldRows, Collection<Object[]> newRows) {
+                                   Collection<Object[]> oldRows, Collection<Object[]> newRows,
+                                   List<Integer> updateIndexes) {
         if (oldRows.size() != newRows.size()) {
             throw new IllegalArgumentException("UPDATE row counts do not match");
         }
         if (collection instanceof SqlRecCollection tableRows) {
-            tableRows.replaceAll(new ArrayList<>(oldRows), new ArrayList<>(newRows));
+            tableRows.replaceAll(new ArrayList<>(oldRows), new ArrayList<>(newRows), updateIndexes);
         } else {
             collection.addAll(newRows);
         }
@@ -76,7 +77,7 @@ public class SqlrecEnumerableTableModify extends EnumerableTableModify {
         Expression collection = declareCollection(builder);
         Expression sizeBefore = builder.append("sizeBefore", Expressions.call(collection, "size"), false);
 
-        Expression modification = modifyRows(builder, collection, inputRows, input.physType);
+        Expression modification = modifyRows(implementor, builder, collection, inputRows, input.physType);
         builder.add(Expressions.statement(modification));
 
         Expression sizeChange = Expressions.subtract(Expressions.call(collection, "size"), sizeBefore);
@@ -105,7 +106,8 @@ public class SqlrecEnumerableTableModify extends EnumerableTableModify {
     }
 
     private Expression modifyRows(
-            BlockBuilder builder, Expression collection, Expression inputRows, PhysType inputType) {
+            EnumerableRelImplementor implementor, BlockBuilder builder, Expression collection,
+            Expression inputRows, PhysType inputType) {
         JavaTypeFactory typeFactory = (JavaTypeFactory) getCluster().getTypeFactory();
         JavaRowFormat format = EnumerableTableScan.deduceFormat(table);
         // Tables backed by Object[] require an array even when the row has a single field.
@@ -114,18 +116,28 @@ public class SqlrecEnumerableTableModify extends EnumerableTableModify {
         int fieldCount = inputType.getRowType().getFieldCount();
         if (getOperation() == Operation.UPDATE) {
             List<String> updateColumns = getUpdateColumnList();
-            if (updateColumns == null) {
+            if (updateColumns == null || updateColumns.isEmpty()) {
                 throw new IllegalStateException("UPDATE columns are missing");
             }
             // UPDATE input contains the original row followed by SET values.
-            int tableFieldCount = fieldCount - updateColumns.size();
+            List<String> fieldNames = table.getRowType().getFieldNames();
+            int tableFieldCount = fieldNames.size();
+            List<Integer> updateIndexes = new ArrayList<>(updateColumns.size());
+            for (String column : updateColumns) {
+                int index = fieldNames.indexOf(column);
+                if (index < 0 || updateIndexes.contains(index)) {
+                    throw new IllegalArgumentException("Invalid UPDATE column: " + column);
+                }
+                updateIndexes.add(index);
+            }
             // Materialize the input once so both projections see the same rows and SET values.
             Expression inputList = builder.append("updateInputRows", collectRows(inputRows));
             Expression source = Expressions.call(Linq4j.class, "asEnumerable", inputList);
             Expression oldRows = projectRows(source, inputType, tableType, tableFieldCount, List.of());
-            Expression newRows = projectRows(source, inputType, tableType, tableFieldCount, updateColumns);
+            Expression newRows = projectRows(source, inputType, tableType, tableFieldCount, updateIndexes);
             return Expressions.call(SqlrecEnumerableTableModify.class, "replaceRows",
-                    collection, collectRows(oldRows), collectRows(newRows));
+                    collection, collectRows(oldRows), collectRows(newRows),
+                    implementor.stash(List.copyOf(updateIndexes), List.class));
         }
 
         Expression rows = projectRows(inputRows, inputType, tableType, fieldCount, List.of());
@@ -137,12 +149,11 @@ public class SqlrecEnumerableTableModify extends EnumerableTableModify {
     }
 
     private Expression projectRows(Expression source, PhysType inputType, PhysType tableType,
-                                   int fieldCount, List<String> updateColumns) {
+                                   int fieldCount, List<Integer> updateIndexes) {
         ParameterExpression row = Expressions.parameter(inputType.getJavaRowType(), "row");
-        var inputFields = getInput().getRowType().getFieldList();
         List<Expression> fields = new ArrayList<>(fieldCount);
         for (int i = 0; i < fieldCount; i++) {
-            int updateIndex = updateColumns.isEmpty() ? -1 : updateColumns.indexOf(inputFields.get(i).getName());
+            int updateIndex = updateIndexes.indexOf(i);
             int inputIndex = updateIndex < 0 ? i : fieldCount + updateIndex;
             fields.add(inputType.fieldReference(row, inputIndex, tableType.getJavaFieldType(i)));
         }

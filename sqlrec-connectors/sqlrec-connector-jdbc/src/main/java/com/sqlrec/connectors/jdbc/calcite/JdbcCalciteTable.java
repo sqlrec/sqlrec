@@ -94,8 +94,8 @@ public class JdbcCalciteTable extends SqlRecKvTable {
         }
 
         @Override
-        protected int replaceAllImpl(List<Object[]> oldRows, List<Object[]> newRows) {
-            return jdbcHandler.updateBatch(oldRows, newRows);
+        protected int replaceAllImpl(List<Object[]> oldRows, List<Object[]> newRows, List<Integer> updateIndexes) {
+            return jdbcHandler.updateBatch(oldRows, newRows, updateIndexes);
         }
 
         @Override

@@ -469,7 +469,7 @@ public class CalciteRuleRegressionTest {
                 }
 
                 @Override
-                protected int replaceAllImpl(List<Object[]> oldRows, List<Object[]> newRows) {
+                protected int replaceAllImpl(List<Object[]> oldRows, List<Object[]> newRows, List<Integer> updateIndexes) {
                     replacedRows = new ArrayList<>(oldRows);
                     oldRows.forEach(this::removeImpl);
                     newRows.forEach(this::addImpl);

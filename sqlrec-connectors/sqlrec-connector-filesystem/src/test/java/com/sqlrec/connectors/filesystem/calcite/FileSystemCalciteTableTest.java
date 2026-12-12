@@ -144,7 +144,7 @@ class FileSystemCalciteTableTest {
 
         assertTrue(update.replaceAll(
                 List.of(new Object[]{1, "alice", 20}, new Object[]{1, "missing", 30}),
-                List.of(new Object[]{1, "alice", 21}, new Object[]{1, "missing", 31})));
+                List.of(new Object[]{1, "alice", 21}, new Object[]{1, "missing", 31}), List.of(2)));
         assertEquals(1, update.size());
         List<Object[]> rows = table.getByPrimaryKeyImpl(java.util.Set.of(1)).get(1);
         assertEquals(1, rows.size());

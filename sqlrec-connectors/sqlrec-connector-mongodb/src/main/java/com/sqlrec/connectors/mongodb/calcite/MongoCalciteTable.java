@@ -95,9 +95,9 @@ public class MongoCalciteTable extends SqlRecKvTable {
         }
 
         @Override
-        protected int replaceAllImpl(List<Object[]> oldRows, List<Object[]> newRows) {
+        protected int replaceAllImpl(List<Object[]> oldRows, List<Object[]> newRows, List<Integer> updateIndexes) {
             try {
-                return mongoHandler.updateBatch(oldRows, newRows);
+                return mongoHandler.updateBatch(oldRows, newRows, updateIndexes);
             } catch (MongoException failure) {
                 // An ordered bulk write can fail after moving some of the keys.
                 invalidateUpdateCache(oldRows, newRows);

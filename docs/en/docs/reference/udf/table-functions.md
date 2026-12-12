@@ -270,6 +270,8 @@ Model service should return a JSON object where each field's value is an array w
 }
 ```
 
+Every returned column must be an array with one entry per input row, including in the trailing batch. A scalar or incorrect row count fails the batch before any rows are emitted. Services must preserve request row order.
+
 **Notes**:
 - This function can only be used in Flink SQL and requires the `LATERAL TABLE` syntax
 - `batchSize` should be adjusted based on model service performance and network latency, typically set to 64-256

@@ -85,10 +85,10 @@ class BatchCallServiceUDTFTest {
     }
 
     @Test
-    void predictionsOverrideInputsAndBroadcastWithoutDroppingShortListRows() throws Exception {
+    void predictionsOverrideInputsAtTheMatchingPosition() throws Exception {
         Map<String, Object> predictions = new LinkedHashMap<>();
-        predictions.put("id", List.of(99L));
-        predictions.put("label", "recommended");
+        predictions.put("id", List.of(99L, 100L));
+        predictions.put("label", List.of("recommended", "recommended"));
         BatchCallServiceUDTF function = new BatchCallServiceUDTF((url, body) -> predictions);
         List<Row> output = new ArrayList<>();
         function.setCollector(new ListCollector(output));
@@ -101,7 +101,7 @@ class BatchCallServiceUDTFTest {
         assertEquals(Map.of("id", 99L, "count", 3L), output.get(0).getField(0));
         assertEquals(List.of("id", "count"),
                 new ArrayList<>(((Map<?, ?>) output.get(0).getField(0)).keySet()));
-        assertEquals(Map.of("id", 2L, "count", 4L), output.get(1).getField(0));
+        assertEquals(Map.of("id", 100L, "count", 4L), output.get(1).getField(0));
         for (Row row : output) {
             assertEquals(Map.of("label", "recommended"), row.getField(2));
         }
@@ -267,6 +267,21 @@ class BatchCallServiceUDTFTest {
         }
         assertArrayEquals(new String[]{"label"}, (String[]) ((Map<?, ?>) output.get(2).getField(5)).get("values"));
         assertArrayEquals(new Double[]{0.25d}, (Double[]) ((Map<?, ?>) output.get(3).getField(4)).get("values"));
+    }
+
+    @Test
+    void rejectsInvalidColumnLengthsBeforeCollectingAnyRows() throws Exception {
+        for (String json : List.of("{\"score\":[0.9]}", "{\"score\":0.9}",
+                "{\"score\":[0.8,0.9,1.0]}", "{\"score\":[0.8,0.9],\"embedding\":[[1]]}")) {
+            BatchCallServiceUDTF function = new BatchCallServiceUDTF((url, body) -> JsonUtils.parseJsonToMap(json));
+            List<Row> output = new ArrayList<>();
+            function.setCollector(new ListCollector(output));
+            function.open(null);
+
+            function.eval("http://service", 2, namedRow("id", 1));
+            assertThrows(RuntimeException.class, () -> function.eval("http://service", 2, namedRow("id", 2)), json);
+            assertTrue(output.isEmpty(), json);
+        }
     }
 
     @Test
