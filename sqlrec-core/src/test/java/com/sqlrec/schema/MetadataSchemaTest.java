@@ -1,10 +1,20 @@
 package com.sqlrec.schema;
 
-import com.sqlrec.common.utils.SilenceLoggers;
+import com.sqlrec.common.config.Consts;
+import com.sqlrec.common.schema.CacheTable;
 import com.sqlrec.common.schema.HmsTableFactory;
+import com.sqlrec.common.utils.DataTypeUtils;
+import com.sqlrec.common.utils.SilenceLoggers;
+import com.sqlrec.compiler.CompileManager;
+import com.sqlrec.compiler.SqlFunctionCache;
 import com.sqlrec.db.MetadataAccess;
+import com.sqlrec.db.MetadataAccessFactory;
+import com.sqlrec.entity.SqlFunction;
+import com.sqlrec.runtime.ExecuteContextImpl;
 import com.sqlrec.udf.UdfManager;
+import com.sqlrec.utils.ExecutorServiceUtils;
 import com.sqlrec.utils.TableFactoryUtils;
+import org.apache.calcite.linq4j.Linq4j;
 import org.apache.calcite.schema.ScalarFunction;
 import org.apache.calcite.schema.Table;
 import org.junit.jupiter.api.Test;
@@ -81,6 +91,71 @@ class MetadataSchemaTest {
             assertSame(other, schema.getTable("other"));
             factories.verify(() -> TableFactoryUtils.getTableFromHmsTable(unaffected), times(1));
         }
+    }
+
+    @Test
+    void externalColumnReorderInvalidatesCachedSqlFunctionPlans() throws Exception {
+        MetadataAccess metadata = mock(MetadataAccess.class);
+        var original = table("items");
+        original.putToParameters("flink.schema.0.name", "clicks");
+        original.putToParameters("flink.schema.1.name", "views");
+        var reordered = original.deepCopy();
+        reordered.putToParameters("flink.schema.0.name", "views");
+        reordered.putToParameters("flink.schema.1.name", "clicks");
+        String database = Consts.DEFAULT_SCHEMA_NAME;
+        when(metadata.getTables(database)).thenReturn(List.of(original));
+        String functionName = "metadata_refresh_clicks";
+        when(metadata.getSqlFunction(functionName)).thenReturn(SqlFunction.create(functionName, List.of(
+                "CREATE SQL FUNCTION " + functionName, "RETURN SELECT clicks FROM items")));
+        var schema = new HmsSchema(database, metadata);
+        var root = ConcurrentCalciteSchema.createRootSchema();
+        root.add(database, schema);
+        CalciteSchemaFactory.setGlobalSchema(root);
+        SqlFunctionCache.invalidateAll();
+        try (var factories = mockStatic(TableFactoryUtils.class);
+             var access = mockStatic(MetadataAccessFactory.class)) {
+            access.when(MetadataAccessFactory::getInstance).thenReturn(metadata);
+            factories.when(() -> TableFactoryUtils.getTableFromHmsTable(original))
+                    .thenReturn(clicksTable("clicks", "views", 5, 100));
+            var newTable = clicksTable("views", "clicks", 100, 5);
+            factories.when(() -> TableFactoryUtils.getTableFromHmsTable(reordered)).thenReturn(newTable);
+
+            var compiler = new CompileManager();
+            var cached = compiler.getSqlFunction(functionName);
+            schema.invalidateMetadata();
+            schema.getTable("items");
+            awaitCacheRefresh();
+            assertSame(cached, compiler.getSqlFunction(functionName));
+
+            when(metadata.getTables(database)).thenReturn(List.of(reordered));
+            schema.invalidateMetadata();
+            assertSame(newTable, schema.getTable("items"));
+            awaitCacheRefresh();
+
+            var recompiled = compiler.getSqlFunction(functionName);
+            assertNotSame(cached, recompiled);
+            assertArrayEquals(new Object[]{5}, recompiled.bind(root, new ExecuteContextImpl(root)).single());
+
+            when(metadata.getTables(database)).thenReturn(List.of());
+            schema.invalidateMetadata();
+            assertNull(schema.getTable("items"));
+            awaitCacheRefresh();
+            assertThrows(Exception.class, () -> compiler.getSqlFunction(functionName));
+            verify(metadata, times(3)).getSqlFunction(functionName);
+        } finally {
+            SqlFunctionCache.invalidateAll();
+            CalciteSchemaFactory.setGlobalSchema(null);
+        }
+    }
+
+    private static CacheTable clicksTable(String firstField, String secondField, int firstValue, int secondValue) {
+        return new CacheTable("items", Linq4j.singletonEnumerable(new Object[]{firstValue, secondValue}),
+                List.of(DataTypeUtils.getRelDataTypeField(firstField, 0, "INT"),
+                        DataTypeUtils.getRelDataTypeField(secondField, 1, "INT")));
+    }
+
+    private static void awaitCacheRefresh() throws Exception {
+        ExecutorServiceUtils.getCacheRefreshExecutorService().submit(() -> {}).get(10, TimeUnit.SECONDS);
     }
 
     @Test

@@ -9,6 +9,7 @@ import com.sqlrec.db.MetadataAccess;
 import com.sqlrec.udf.UdfManager;
 import com.sqlrec.udf.config.FunctionConfigs;
 import com.sqlrec.utils.CacheUtils;
+import com.sqlrec.utils.ExecutorServiceUtils;
 import com.sqlrec.utils.SchemaUtils;
 import com.sqlrec.utils.TableFactoryUtils;
 import org.apache.calcite.schema.Function;
@@ -114,7 +115,12 @@ public class HmsSchema extends AbstractSchema {
                 if (!updated.containsKey(oldTableName)) unregisterTableMetrics(oldTableName);
             }
             Map<String, Table> result = Map.copyOf(tableMap);
+            boolean existingDefinitionChanged = !updated.entrySet().containsAll(tableEntries.entrySet());
             tableEntries = updated;
+            if (existingDefinitionChanged) {
+                // A function cache loader can read this schema. Queue invalidation to avoid nested cache locks.
+                ExecutorServiceUtils.getCacheRefreshExecutorService().execute(CacheManager::invalidateSqlFunctionPlans);
+            }
             return result;
         } catch (Exception e) {
             log.error("Error while computing table map for schema {}", databaseName, e);

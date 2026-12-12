@@ -24,6 +24,10 @@ public class CacheManager {
 
     private static void invalidateFunctions() {
         invalidate("JavaFunctionUtils", JavaFunctionUtils::invalidateCache);
+        invalidateSqlFunctionPlans();
+    }
+
+    static void invalidateSqlFunctionPlans() {
         invalidate("SQL function", SqlFunctionCache::invalidateAll);
     }
 
