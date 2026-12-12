@@ -2,16 +2,13 @@ package com.sqlrec.udf.table;
 
 import com.sqlrec.common.schema.CacheTable;
 import com.sqlrec.common.utils.DataTypeUtils;
-import com.sqlrec.udf.table.WindowDiversify;
 import org.apache.calcite.linq4j.Linq4j;
 import org.apache.calcite.rel.type.RelDataTypeField;
 import org.apache.calcite.sql.type.SqlTypeName;
 import org.junit.jupiter.api.Test;
 
 import java.util.ArrayList;
-import java.util.HashSet;
 import java.util.List;
-import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -37,7 +34,8 @@ public class WindowDiversifyTest {
         CacheTable output = function.evaluate(input, "category", 3, 2, 6);
 
         List<Object[]> result = collectRows(output);
-        assertEquals(6, result.size());
+        // The first two A's fit. The third must wait until a B enters the window.
+        assertEquals(List.of(1, 2, 4, 3, 5, 6), result.stream().map(row -> row[0]).toList());
     }
 
     @Test
@@ -54,37 +52,24 @@ public class WindowDiversifyTest {
     }
 
     @Test
-    public void testDiversityInWindow() {
-        // All "A" items first, then "B" items. Window=3, max 1 per category in window.
-        // Should interleave to avoid putting 2 "A"s in any window of 3.
+    public void testOneOccurrenceAllowedInEachSlidingWindow() {
         CacheTable input = createTable(new Object[][]{
-                {1, "A"}, {2, "A"}, {3, "A"}, {4, "B"}, {5, "B"}, {6, "B"}
+                {1, "A"}, {2, "A"}, {3, "B"}, {4, "B"}, {5, "C"}, {6, "C"}
         });
 
-        WindowDiversify function = new WindowDiversify();
-        CacheTable output = function.evaluate(input, "category", 3, 1, 6);
+        List<Object[]> result = collectRows(new WindowDiversify().evaluate(input, "category", 3, 1, 6));
 
-        List<Object[]> result = collectRows(output);
-        assertEquals(6, result.size());
+        assertEquals(List.of(1, 3, 5, 2, 4, 6), result.stream().map(row -> row[0]).toList());
+    }
 
-        // In any window of 3 consecutive positions, no category should appear more than 1
-        for (int i = 0; i <= result.size() - 3; i++) {
-            Set<String> categories = new HashSet<>();
-            for (int j = i; j < i + 3; j++) {
-                categories.add((String) result.get(j)[1]);
-            }
-            // With max 1 per category in window of 3, all 3 should be different
-            // But we only have 2 categories, so some windows may have 2 of one category
-            // Check that no category exceeds 1 in any window (maxCategoryNumInWindow=1)
-            for (int j = i; j < i + 3; j++) {
-                String cat = (String) result.get(j)[1];
-                int count = 0;
-                for (int k = i; k < i + 3; k++) {
-                    if (cat.equals(result.get(k)[1])) count++;
-                }
-                assertTrue(count <= 2, "Category " + cat + " appears " + count + " times in window starting at " + i);
-            }
-        }
+    @Test
+    public void testInclusiveLimitAtMaximumInteger() {
+        CacheTable input = createTable(new Object[][]{{1, "A"}, {2, "A"}, {3, "B"}});
+
+        List<Object[]> result = collectRows(
+                new WindowDiversify().evaluate(input, "category", 2, Integer.MAX_VALUE, 2));
+
+        assertEquals(List.of(1, 2), result.stream().map(row -> row[0]).toList());
     }
 
     @Test

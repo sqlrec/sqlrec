@@ -29,7 +29,7 @@ public class WindowDiversify {
                 windowNum,                  // window_num (sliding)
                 categoryColumnName,         // diversity_column
                 null,                       // diversity_value (null = each distinct value)
-                "<",                        // op (count < maxCategoryNumInWindow)
+                RuleDiversity.OP_LTE,        // op
                 maxCategoryNumInWindow,      // diversity_num
                 1.0                         // weight
         };

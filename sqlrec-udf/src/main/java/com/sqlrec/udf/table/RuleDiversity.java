@@ -25,7 +25,7 @@ import java.util.stream.Collectors;
  * - window_num: number of sliding windows (1 = no sliding)
  * - diversity_column: column name in target table to diversify on
  * - diversity_value: value to match (null/empty = constraint applies to each distinct value)
- * - op: comparison operator (">", "=", "<")
+ * - op: comparison operator (">", "=", "<", "<=")
  * - diversity_num: threshold for the constraint
  * - weight: rule weight (float), higher weight = higher priority
  * <p>
@@ -40,6 +40,8 @@ import java.util.stream.Collectors;
  * that minimizes violation penalty. If no violation, use original rank as tie-breaker.
  */
 public final class RuleDiversity {
+
+    static final String OP_LTE = "<=";
 
     private static final String COL_WINDOW_SIZE = "window_size";
     private static final String COL_WINDOW_START = "window_start";
@@ -292,6 +294,8 @@ public final class RuleDiversity {
             case "le":
             case "less":
                 return Rule.OP_LT;
+            case "<=":
+                return OP_LTE;
             default:
                 return op;
         }
@@ -422,7 +426,7 @@ public final class RuleDiversity {
         }
 
         boolean isValidOp() {
-            return OP_GT.equals(op) || OP_LT.equals(op) || OP_EQ.equals(op);
+            return OP_GT.equals(op) || OP_LT.equals(op) || OP_LTE.equals(op) || OP_EQ.equals(op);
         }
 
         double calcViolation(int count) {
@@ -431,6 +435,8 @@ public final class RuleDiversity {
                     return Math.max(0, diversityNum + 1 - count);
                 case OP_LT:
                     return Math.max(0, count - Math.max(0, diversityNum - 1));
+                case OP_LTE:
+                    return Math.max(0, count - diversityNum);
                 case OP_EQ:
                     return Math.abs(count - diversityNum);
                 default:

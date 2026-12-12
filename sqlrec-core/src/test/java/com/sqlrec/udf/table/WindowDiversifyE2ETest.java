@@ -32,6 +32,23 @@ public class WindowDiversifyE2ETest {
     }
 
     @Test
+    void sqlCallKeepsTopRankedRowsThatMeetTheLimit() throws Exception {
+        CalciteSchema schema = CalciteSchema.createRootSchema(false);
+        schema.add(Consts.DEFAULT_SCHEMA_NAME, new AbstractSchema());
+        CalciteSchemaFactory.setGlobalSchema(schema);
+        ExecuteContext context = new ExecuteContextImpl(schema);
+        new SqlTestCase("""
+                CACHE TABLE ranked AS
+                SELECT id, category
+                FROM (VALUES (1, 'A'), (2, 'B'), (3, CAST(NULL AS VARCHAR))) AS candidates(id, category)
+                ORDER BY id
+                """).test(schema, context);
+
+        new SqlTestCase("CALL window_diversify(ranked, 'category', 2, 1, 2) LIKE ranked",
+                List.of(new Object[]{1, "A"}, new Object[]{2, "B"})).test(schema, context);
+    }
+
+    @Test
     public void testTableFunction() throws Exception {
         CalciteSchema schema = CalciteSchema.createRootSchema(false);
         ExecuteContext executeContext = new ExecuteContextImpl(schema);
