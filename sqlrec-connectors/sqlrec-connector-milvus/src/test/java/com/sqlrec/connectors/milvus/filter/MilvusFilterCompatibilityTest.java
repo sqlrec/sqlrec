@@ -776,6 +776,25 @@ public class MilvusFilterCompatibilityTest {
                 1));
     }
 
+    @Test
+    void excludesStringsWithEscapingAndSqlNullSemantics() {
+        var stringType = typeFactory.createSqlType(SqlTypeName.VARCHAR);
+        var arrayType = typeFactory.createArrayType(stringType, -1);
+        var leftValues = rexBuilder.makeInputRef(arrayType, 0);
+        var rightCategory = rexBuilder.makeInputRef(stringType, 2);
+        var condition = rexBuilder.makeCall(SqlStdOperatorTable.NOT,
+                rexBuilder.makeCall(ARRAY_CONTAINS, leftValues, rightCategory));
+        var rightFields = List.of("id", "category");
+
+        assertTrue(MilvusFilterBuilder.supportsJoinFilter(condition, 1, 2));
+        assertFalse(MilvusFilterBuilder.supportsJoinFilter(condition, 1, 1));
+        assertEquals("category NOT IN [\"a\\\"b\", \"c\\\\d\"]", MilvusFilterBuilder.buildJoinFilter(condition,
+                new Object[]{Arrays.asList("a\"b", null, "c\\d", "a\"b")}, rightFields));
+        assertEquals("category IS NOT NULL", MilvusFilterBuilder.buildJoinFilter(
+                condition, new Object[]{List.of()}, rightFields));
+        assertNull(MilvusFilterBuilder.buildJoinFilter(condition, new Object[]{null}, rightFields));
+    }
+
     /** Stand-in for the sqlrec-udf array_contains function operator. */
     private static final SqlOperator ARRAY_CONTAINS = new SqlFunction(
             "ARRAY_CONTAINS",

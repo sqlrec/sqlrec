@@ -18,6 +18,7 @@ import java.util.Arrays;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Objects;
 import java.util.Set;
 import java.util.function.Function;
 import java.util.regex.Pattern;
@@ -216,6 +217,9 @@ public final class MilvusFilterBuilder {
             }
             return parenthesize(String.join(and ? " and " : " or ", expressions));
         }
+        if (call.isA(SqlKind.NOT)) {
+            return renderArrayExclusion((RexCall) call.getOperands().get(0), leftRow, leftSize, rightFields);
+        }
         if (isArrayOperator(call.getOperator().getName())) {
             return renderJoinArray(call, leftRow, leftSize, rightFields);
         }
@@ -277,6 +281,20 @@ public final class MilvusFilterBuilder {
                 + rightField(rightFields, arrayIndex - leftSize) + ", " + value + ")";
     }
 
+    private static String renderArrayExclusion(
+            RexCall contains, Object[] leftRow, int leftSize, List<String> rightFields) {
+        List<?> excludedValues = (List<?>) resolveJoinValue(contains.getOperands().get(0), leftRow);
+        if (excludedValues == null) {
+            return null;
+        }
+        String field = joinOperand(contains.getOperands().get(1), leftRow, leftSize, rightFields);
+        // SQLRec ignores NULL array elements. A NULL field value still yields UNKNOWN,
+        // even for an empty array, so both forms must filter out NULL field values.
+        String values = excludedValues.stream().filter(Objects::nonNull).distinct()
+                .map(MilvusFilterBuilder::formatValue).collect(Collectors.joining(", "));
+        return values.isEmpty() ? field + " IS NOT NULL" : field + " NOT IN [" + values + "]";
+    }
+
     private static String joinOperand(RexNode node, Object[] leftRow, int leftSize, List<String> rightFields) {
         if (node instanceof RexInputRef) {
             int field = ((RexInputRef) node).getIndex();
@@ -305,6 +323,9 @@ public final class MilvusFilterBuilder {
             return !call.getOperands().isEmpty() && call.getOperands().stream().allMatch(
                     operand -> supportsJoinFilter(operand, leftFieldCount, rightFieldCount));
         }
+        if (call.isA(SqlKind.NOT)) {
+            return supportsArrayExclusion(call, leftFieldCount, rightFieldCount);
+        }
         if (isArrayOperator(call.getOperator().getName())) {
             return supportsJoinArray(call, leftFieldCount, rightFieldCount);
         }
@@ -325,6 +346,30 @@ public final class MilvusFilterBuilder {
         }
         return first instanceof RexLiteral && second instanceof RexInputRef
                 && rightInput(((RexInputRef) second).getIndex(), leftFieldCount, rightFieldCount);
+    }
+
+    private static boolean supportsArrayExclusion(RexCall not, int leftFieldCount, int rightFieldCount) {
+        if (not.getOperands().size() != 1 || !(not.getOperands().get(0) instanceof RexCall)) {
+            return false;
+        }
+        RexCall contains = (RexCall) not.getOperands().get(0);
+        if (!"array_contains".equalsIgnoreCase(contains.getOperator().getName())
+                || contains.getOperands().size() != 2
+                || !(contains.getOperands().get(0) instanceof RexInputRef)
+                || !(contains.getOperands().get(1) instanceof RexInputRef)) {
+            return false;
+        }
+        RexInputRef array = (RexInputRef) contains.getOperands().get(0);
+        RexInputRef field = (RexInputRef) contains.getOperands().get(1);
+        if (array.getIndex() < 0 || array.getIndex() >= leftFieldCount
+                || !rightInput(field.getIndex(), leftFieldCount, rightFieldCount)
+                || array.getType().getSqlTypeName() != SqlTypeName.ARRAY) {
+            return false;
+        }
+        SqlTypeName elementType = array.getType().getComponentType().getSqlTypeName();
+        SqlTypeName fieldType = field.getType().getSqlTypeName();
+        return (SqlTypeName.INT_TYPES.contains(elementType) && SqlTypeName.INT_TYPES.contains(fieldType))
+                || (SqlTypeName.CHAR_TYPES.contains(elementType) && SqlTypeName.CHAR_TYPES.contains(fieldType));
     }
 
     private static boolean supportsJoinArray(

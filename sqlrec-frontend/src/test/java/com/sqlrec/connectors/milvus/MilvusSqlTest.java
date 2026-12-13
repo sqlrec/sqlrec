@@ -491,6 +491,7 @@ class MilvusSqlTest {
                         "top_k_queries", new QueryTable(TOP_K_QUERIES.stream().map(VectorQuery::row)
                                 .toArray(Object[][]::new)),
                         "nullable_tag_queries", nullableTagQueries(),
+                        "excluded_id_queries", excludedIdQueries(),
                         "unmatched_queries", new QueryTable(new Object[]{3L, "missing", X}),
                         "empty_queries", new QueryTable());
             }
@@ -607,6 +608,27 @@ class MilvusSqlTest {
 
         // Candidate 101 has the highest score and only matches the tag branch.
         assertMatches(rows, Map.of(1L, List.of(101L, 102L), 2L, List.of(102L, 202L)));
+    }
+
+    @Test
+    void excludesIdsBeforeTopKAndStillAppliesOtherFilters() throws Exception {
+        var rows = lookup("excluded_id_queries", "NOT array_contains(q.excluded_ids, c.id) AND c.id <> 102",
+                "AND(NOT(array_contains($3, $4)), <>($4, 102))", 2);
+
+        assertMatches(rows, Map.of(1L, List.of(202L, 201L), 2L, List.of(202L, 101L),
+                3L, List.of(101L, 202L)));
+    }
+
+    private static CacheTable excludedIdQueries() {
+        return new CacheTable("excluded_id_queries", Linq4j.asEnumerable(new Object[][]{
+                {1L, "book", X, List.of(101L)},
+                {2L, "movie", Y, List.of(201L)},
+                {3L, "book", X, List.of()},
+                {4L, "movie", Y, null}
+        }), List.of(DataTypeUtils.getRelDataTypeField("id", 0, "BIGINT"),
+                DataTypeUtils.getRelDataTypeField("category", 1, "VARCHAR"),
+                DataTypeUtils.getRelDataTypeField("embedding", 2, "ARRAY<FLOAT>"),
+                DataTypeUtils.getRelDataTypeField("excluded_ids", 3, "ARRAY<BIGINT>")));
     }
 
     private static CacheTable nullableTagQueries() {
@@ -789,6 +811,47 @@ class MilvusSqlTest {
                 ConnectorSqlMatrix.assertFilters(schema, false);
             }
             ConnectorSqlMatrix.assertJoins(schema, keyType, false);
+        } finally {
+            dropCollection(client, config.collection);
+        }
+    }
+
+    @Test
+    void excludesValuesOnNullableNonKeyFieldsBeforeTopK() throws Exception {
+        var config = matrixConfig(KeyType.BIGINT);
+        var client = connect();
+        try {
+            createMatrixCollection(client, config, KeyType.BIGINT);
+            var schema = ConnectorSqlMatrix.schema(new MilvusCalciteTable(config));
+            registerVectorFunctions(schema);
+            ConnectorSqlMatrix.check(schema, """
+                    INSERT INTO matrix_items VALUES
+                        (1, NULL, NULL, ARRAY[1, 0]),
+                        (2, 'blocked', 10, ARRAY[0.96, 0.28]),
+                        (3, 'blocked', 10, ARRAY[0.8, 0.6]),
+                        (4, 'keep', 20, ARRAY[0.6, 0.8]),
+                        (5, 'other', 30, ARRAY[0, 1])
+                    """, 5L);
+
+            var fields = List.of(new FieldSchema("id", "BIGINT"), new FieldSchema("embedding", "ARRAY<FLOAT>"),
+                    new FieldSchema("excluded_score", "ARRAY<BIGINT>"),
+                    new FieldSchema("excluded_label", "ARRAY<VARCHAR>"));
+            var queries = new CacheTable("exclusion_queries", Linq4j.asEnumerable(new Object[][]{
+                    {1L, List.of(1f, 0f), List.of(10L, 4_294_967_316L), List.of("blocked")},
+                    {2L, List.of(1f, 0f), List.of(), List.of()},
+                    {3L, List.of(1f, 0f), null, null}
+            }), DataTypeUtils.getRelDataType(new JavaTypeFactoryImpl(), fields).getFieldList());
+            schema.getSubSchema(Consts.DEFAULT_SCHEMA_NAME, false).add("exclusion_queries", queries);
+
+            for (String field : List.of("score", "label")) {
+                String sql = """
+                        SELECT q.id, i.id AS item_id
+                        FROM exclusion_queries q JOIN matrix_items i ON TRUE
+                        WHERE NOT array_contains(q.excluded_%1$s, i.%1$s)
+                        ORDER BY ip(q.embedding, i.embedding) DESC LIMIT 2
+                        """.formatted(field);
+                awaitRowsVisible(schema, sql, rows(row(1L, 4L), row(1L, 5L), row(2L, 2L), row(2L, 3L)));
+            }
         } finally {
             dropCollection(client, config.collection);
         }

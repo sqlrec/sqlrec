@@ -99,15 +99,38 @@ class MilvusVectorSqlTest {
         assertEquals("(ARRAY_CONTAINS_ANY(tags, [\"book\"]) and id > 100)", request.getValue().getFilter());
     }
 
+    @Test
+    void sendsEachProfilesExcludedIdsWithTheVectorSearch() throws Exception {
+        var client = mock(MilvusClientV2.class);
+        var matchingItem = searchResult(103, "book");
+        when(client.search(any(SearchReq.class))).thenReturn(matchingItem);
+
+        String sql = """
+                SELECT p.id AS user_id, i.id AS item_id
+                FROM profiles p JOIN items i ON TRUE
+                WHERE NOT array_contains(p.excluded_ids, i.id) AND i.id > 100
+                ORDER BY ip(p.embedding, i.embedding) DESC LIMIT 2
+                """;
+        assertEquals(List.of(List.of(1, 103), List.of(2, 103)), executeQuery(sql, client));
+
+        var requests = ArgumentCaptor.forClass(SearchReq.class);
+        verify(client, times(2)).search(requests.capture());
+        assertEquals(List.of("(id NOT IN [101] and id > 100)", "(id NOT IN [102] and id > 100)"),
+                requests.getAllValues().stream().map(SearchReq::getFilter).toList());
+        assertEquals(List.of(2, 2), requests.getAllValues().stream().map(SearchReq::getTopK).toList());
+    }
+
     private static List<List<Object>> executeQuery(String sql, MilvusClientV2 client) throws Exception {
         var schema = CalciteSchema.createRootSchema(false);
         var database = schema.add(Consts.DEFAULT_SCHEMA_NAME, new AbstractSchema());
         var columns = List.of(new FieldSchema("id", "INT"),
                 new FieldSchema("tags", "ARRAY<STRING>"), new FieldSchema("embedding", "ARRAY<FLOAT>"));
-        var fields = DataTypeUtils.getRelDataType(new JavaTypeFactoryImpl(), columns).getFieldList();
+        var profileColumns = List.of(columns.get(0), columns.get(1), columns.get(2),
+                new FieldSchema("excluded_ids", "ARRAY<INT>"));
+        var fields = DataTypeUtils.getRelDataType(new JavaTypeFactoryImpl(), profileColumns).getFieldList();
         database.add("profiles", new CacheTable("profiles", Linq4j.asEnumerable(new Object[][]{
-                {1, List.of("book"), EMBEDDING},
-                {2, null, EMBEDDING}
+                {1, List.of("book"), EMBEDDING, List.of(101)},
+                {2, null, EMBEDDING, List.of(102)}
         }), fields));
 
         var config = new MilvusConfig();
@@ -119,7 +142,7 @@ class MilvusVectorSqlTest {
         var items = new MilvusCalciteTable(config);
         items.setTableName("items");
         database.add("items", items);
-        for (String name : List.of("array_contains_any", "ip", "cosine", "l2")) {
+        for (String name : List.of("array_contains", "array_contains_any", "ip", "cosine", "l2")) {
             UdfManager.addFunction(database, name, FunctionConfigs.DEFAULT_SCALAR_FUNCTION_CONFIGS.get(name));
         }
 
