@@ -1,17 +1,26 @@
 package com.sqlrec.udf;
 
 import com.sqlrec.common.config.Consts;
+import com.sqlrec.common.schema.CacheTable;
+import com.sqlrec.common.utils.DataTypeUtils;
+import com.sqlrec.compiler.CompileManager;
 import com.sqlrec.runtime.ExecuteContextImpl;
 import com.sqlrec.schema.CalciteSchemaFactory;
 import com.sqlrec.utils.SqlTestCase;
 import org.apache.calcite.jdbc.CalciteSchema;
+import org.apache.calcite.linq4j.Linq4j;
 import org.apache.calcite.schema.impl.AbstractSchema;
+import org.apache.calcite.sql.type.SqlTypeName;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
 import java.util.Arrays;
 import java.util.List;
+import java.util.Map;
+import java.util.stream.Collectors;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
 
 /**
  * Verifies the Calcite built-in functions exposed by
@@ -187,6 +196,58 @@ public class CalciteBuiltInFunctionSupportTest {
                         + "from (values (MULTISET[1, 2]), (MULTISET[2, 3])) as t(ms)",
                 row(Arrays.asList(1, 2, 2, 3), Arrays.asList(2))
         );
+    }
+
+    @Test
+    void testCastGroupedCollectToBigintArray() throws Exception {
+        String sql = """
+                SELECT user_id, CAST(COLLECT(item_id) AS BIGINT ARRAY) AS excluded_ids
+                FROM (VALUES (1, CAST(9007199254740993 AS BIGINT)), (2, CAST(10 AS BIGINT)),
+                             (1, CAST(5 AS BIGINT)), (1, CAST(5 AS BIGINT))) AS cached_exposures(user_id, item_id)
+                GROUP BY user_id
+                ORDER BY user_id
+                """;
+        var plan = new CompileManager().compileSql(CompileManager.parseSql(sql), schema, Consts.DEFAULT_SCHEMA_NAME, sql);
+        var arrayType = plan.getReturnDataFields().get(1).getType();
+        assertEquals(SqlTypeName.ARRAY, arrayType.getSqlTypeName());
+        assertEquals(SqlTypeName.BIGINT, arrayType.getComponentType().getSqlTypeName());
+
+        var rows = plan.bind(schema, executeContext).toList();
+        assertEquals(List.of(1, 2), rows.stream().map(row -> row[0]).toList());
+        var firstUserIds = (List<?>) rows.get(0)[1];
+        assertEquals(List.of(5L, 5L, 9_007_199_254_740_993L),
+                firstUserIds.stream().map(Long.class::cast).sorted().toList());
+        assertEquals(List.of(10L), rows.get(1)[1]);
+    }
+
+    @Test
+    void testArrayFromCorrelatedExposureSubquery() throws Exception {
+        var database = schema.getSubSchema(Consts.DEFAULT_SCHEMA_NAME, false);
+        var userId = DataTypeUtils.getRelDataTypeField("user_id", 0, "BIGINT");
+        var itemId = DataTypeUtils.getRelDataTypeField("item_id", 1, "BIGINT");
+        database.add("query_users", new CacheTable("query_users",
+                Linq4j.asEnumerable(List.of(row(1L), row(2L), row(3L))), List.of(userId)));
+        database.add("cached_exposures", new CacheTable("cached_exposures",
+                Linq4j.asEnumerable(List.of(row(2L, 30L), row(1L, 20L), row(1L, 10L), row(4L, 40L))),
+                List.of(userId, itemId)));
+
+        String sql = """
+                SELECT u.user_id,
+                       ARRAY(
+                           SELECT e.item_id
+                           FROM cached_exposures e
+                           WHERE e.user_id = u.user_id
+                       ) AS excluded_ids
+                FROM query_users u
+                """;
+        var plan = new CompileManager().compileSql(CompileManager.parseSql(sql), schema, Consts.DEFAULT_SCHEMA_NAME, sql);
+        var arrayType = plan.getReturnDataFields().get(1).getType();
+        assertEquals(SqlTypeName.ARRAY, arrayType.getSqlTypeName());
+        assertEquals(SqlTypeName.BIGINT, arrayType.getComponentType().getSqlTypeName());
+
+        var excludedIdsByUser = plan.bind(schema, executeContext).toList().stream().collect(Collectors.toMap(
+                row -> (Long) row[0], row -> ((List<?>) row[1]).stream().map(Long.class::cast).sorted().toList()));
+        assertEquals(Map.of(1L, List.of(10L, 20L), 2L, List.of(30L), 3L, List.of()), excludedIdsByUser);
     }
 
     @Test
