@@ -67,15 +67,13 @@ public class SqlrecEnumerableKvJoin extends EnumerableNestedLoopJoin {
     public Result implement(EnumerableRelImplementor implementor, Prefer pref) {
         RelOptTable rightTable = NodeUtils.getScanTable(right);
         SqlRecKvTable kvTable = rightTable == null ? null : rightTable.unwrap(SqlRecKvTable.class);
-        // Key lookups cannot discover unmatched right rows. Use Calcite's general
-        // join implementation for every join type other than INNER and LEFT.
-        if ((joinType != JoinRelType.INNER && joinType != JoinRelType.LEFT) || kvTable == null) {
+        // Key lookups cannot discover unmatched right rows.
+        if (kvTable == null || (joinType != JoinRelType.INNER && joinType != JoinRelType.LEFT)) {
             return super.implement(implementor, pref);
         }
         int leftFieldCount = left.getRowType().getFieldCount();
-        int rightJoinKey = NodeUtils.getJoinKeyColIndex(condition).getValue() - leftFieldCount;
-        // A primary-key-only scan drops non-key filters. Let Calcite evaluate the join condition.
-        if (kvTable.onlyFilterByPrimaryKey() && rightJoinKey != kvTable.getPrimaryKeyIndex()) {
+        var keys = NodeUtils.getJoinKeyColIndex(condition, leftFieldCount);
+        if (keys == null || (kvTable.onlyFilterByPrimaryKey() && keys.getValue() != kvTable.getPrimaryKeyIndex())) {
             return super.implement(implementor, pref);
         }
 

@@ -259,10 +259,7 @@ class MilvusSqlTest {
                               EnumerableTableScan(table=[[default, t2]])
                               EnumerableTableScan(table=[[default, t1]])""",
                 null).test(schema);
-        // An unsupported right-side predicate must prevent the vector lookup rule
-        // from firing, so the original Calcite plan keeps the complete condition.
-        // The remaining cross join has no Enumerable conversion; Calcite reports
-        // that planning failure rather than a connector-specific filter error.
+        // The vector lookup must apply all right-side filters before selecting top-K for each input.
         new SqlTestCase("select * from t2 join t1 on 1=1 " +
                 "where t2.title = t1.title and t1.id + 1 > 1 " +
                 "order by ip(t2.embedding, t1.embedding) limit 10", null,
@@ -648,6 +645,7 @@ class MilvusSqlTest {
         var error = assertThrows(RelOptPlanner.CannotPlanException.class,
                 () -> new CompileManager().compileSql(CompileManager.parseSql(sql), schema, Consts.DEFAULT_SCHEMA_NAME, sql));
         assertTrue(error.getMessage().contains("Missing conversion is LogicalJoin"), error::getMessage);
+        ConnectorSqlMatrix.assertCannotPlan(schema, "SELECT q.id FROM queries q WHERE q.id IN (" + sql + ")");
     }
 
     @Test

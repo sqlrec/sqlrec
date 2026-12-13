@@ -4,6 +4,7 @@ import com.sqlrec.common.config.Consts;
 import com.sqlrec.common.schema.FieldSchema;
 import com.sqlrec.common.schema.SqlRecTable;
 import com.sqlrec.compiler.NormalSqlCompiler;
+import com.sqlrec.connectors.ConnectorSqlMatrix;
 import com.sqlrec.connectors.JsonColumnTypes;
 import com.sqlrec.connectors.filesystem.calcite.FileSystemCalciteTable;
 import com.sqlrec.connectors.filesystem.config.FileSystemConfig;
@@ -157,6 +158,22 @@ class FileSystemSqlTest {
         new SqlTestCase(from + "left join users on ages.age = users.age" + orderBy,
                 Arrays.asList(new Object[]{25, 2}, new Object[]{30, 1}, new Object[]{30, 4},
                         new Object[]{99, null}, new Object[]{null, null})).test(schema);
+    }
+
+    @Test
+    void rejectsCompositeJoinAgainstFileTables() throws Exception {
+        ConnectorSqlMatrix.assertCannotPlan(csvSchema(), """
+                select a.id, t1.id from (values (1, 30), (2, 25)) as a(id, age)
+                left join t1 on a.id = t1.id and a.age = t1.age
+                """);
+    }
+
+    @Test
+    void rejectsFileTableInANotInSubquery() throws Exception {
+        ConnectorSqlMatrix.assertCannotPlan(csvSchema(), """
+                select a.age from (values (25), (99), (cast(null as integer))) as a(age)
+                where a.age not in (select age from t1)
+                """);
     }
 
     @Test

@@ -22,6 +22,7 @@ import org.apache.calcite.sql.*;
 import org.apache.calcite.sql.util.SqlBasicVisitor;
 import org.apache.calcite.sql.validate.SqlValidatorUtil;
 import org.apache.calcite.util.BuiltInMethod;
+import org.checkerframework.checker.nullness.qual.Nullable;
 
 import java.math.BigDecimal;
 import java.util.ArrayList;
@@ -84,30 +85,18 @@ public class NodeUtils {
         return Expressions.convert_(lookup, tableType);
     }
 
-    public static Map.Entry<Integer, Integer> getJoinKeyColIndex(RexNode condition) {
-        List<Integer> indexList = new ArrayList<>();
-        if (condition instanceof RexCall call) {
-            if (call.getOperator().getKind() == SqlKind.EQUALS) {
-                for (RexNode operand : call.getOperands()) {
-                    if (operand instanceof RexInputRef inputRef) {
-                        indexList.add(inputRef.getIndex());
-                    } else {
-                        throw new UnsupportedOperationException("Join condition operand must be RexInputRef");
-                    }
-                }
-            } else {
-                throw new UnsupportedOperationException("Join condition must be RexCall of kind EQUALS");
-            }
-        } else {
-            throw new UnsupportedOperationException("Join condition must be RexCall");
+    /** Returns the column index in each input for a single cross-input equality. */
+    public static Map.@Nullable Entry<Integer, Integer> getJoinKeyColIndex(RexNode condition, int leftFieldCount) {
+        if (!(condition instanceof RexCall call) || call.getKind() != SqlKind.EQUALS
+                || call.getOperands().size() != 2
+                || !(call.getOperands().get(0) instanceof RexInputRef first)
+                || !(call.getOperands().get(1) instanceof RexInputRef second)) {
+            return null;
         }
 
-        if (indexList.size() != 2) {
-            throw new UnsupportedOperationException("Join condition must be RexCall of kind EQUALS with 2 operands");
-        }
-
-        indexList.sort(Integer::compareTo);
-        return Map.entry(indexList.get(0), indexList.get(1));
+        int leftKey = Math.min(first.getIndex(), second.getIndex());
+        int rightKey = Math.max(first.getIndex(), second.getIndex()) - leftFieldCount;
+        return leftKey < leftFieldCount && rightKey >= 0 ? Map.entry(leftKey, rightKey) : null;
     }
 
     public static boolean isTrueCondition(LogicalJoin join) {

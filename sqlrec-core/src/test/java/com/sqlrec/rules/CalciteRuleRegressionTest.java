@@ -9,6 +9,7 @@ import com.sqlrec.runtime.BindableInterface;
 import com.sqlrec.runtime.ExecuteContextImpl;
 import org.apache.calcite.DataContext;
 import org.apache.calcite.adapter.enumerable.EnumerableInterpreter;
+import org.apache.calcite.adapter.enumerable.EnumerableRules;
 import org.apache.calcite.jdbc.CalciteSchema;
 import org.apache.calcite.linq4j.Enumerable;
 import org.apache.calcite.linq4j.Linq4j;
@@ -115,9 +116,13 @@ public class CalciteRuleRegressionTest {
     }
 
     @Test
-    void kvPlannerDisablesLeftJoinPushThrough() {
-        assertTrue(RuleManager.createPlanner(false).getRules().contains(JoinPushThroughJoinRule.LEFT));
-        assertEquals(List.of(JoinPushThroughJoinRule.RIGHT), RuleManager.createPlanner(true).getRules().stream()
+    void kvPlannerDisablesGeneralJoinAndLeftJoinPushThrough() {
+        var generalRules = RuleManager.createPlanner(false).getRules();
+        var kvRules = RuleManager.createPlanner(true).getRules();
+        assertTrue(generalRules.contains(EnumerableRules.ENUMERABLE_JOIN_RULE));
+        assertFalse(kvRules.contains(EnumerableRules.ENUMERABLE_JOIN_RULE));
+        assertTrue(generalRules.contains(JoinPushThroughJoinRule.LEFT));
+        assertEquals(List.of(JoinPushThroughJoinRule.RIGHT), kvRules.stream()
                 .filter(JoinPushThroughJoinRule.class::isInstance).toList());
     }
 
@@ -238,6 +243,16 @@ public class CalciteRuleRegressionTest {
         List<Object[]> rows = execute(bindable);
         assertEquals(1, rows.size());
         assertArrayEquals(new Object[]{1, "Alice", 1, "One"}, rows.get(0));
+    }
+
+    @Test
+    void kvTableInAnotherUnionBranchKeepsSingleKeyJoin() throws Exception {
+        var bindable = compile("""
+                SELECT l.id FROM left_table l JOIN right_table r ON l.id = r.id WHERE l.id = 1
+                UNION ALL SELECT id FROM kv_table
+                ORDER BY id
+                """);
+        assertEquals(List.of(1, 1, 2, 3), execute(bindable).stream().map(row -> row[0]).toList());
     }
 
     @Test

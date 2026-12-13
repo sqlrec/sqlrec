@@ -51,11 +51,14 @@ public class KvJoinUtils {
             return Linq4j.emptyEnumerable();
         }
 
-        Map.Entry<Integer, Integer> joinKeyColIndex = NodeUtils.getJoinKeyColIndex(condition);
-        int leftJoinKeyColIndex = joinKeyColIndex.getKey();
         // SQL functions may accept extra trailing columns. The predicate and
         // result layout both use the declared width of the left input.
-        int rightJoinKeyColIndex = joinKeyColIndex.getValue() - leftFieldCount;
+        Map.Entry<Integer, Integer> joinKeyColIndex = NodeUtils.getJoinKeyColIndex(condition, leftFieldCount);
+        if (joinKeyColIndex == null) {
+            throw new IllegalArgumentException("KV join requires one equality key from each input");
+        }
+        int leftJoinKeyColIndex = joinKeyColIndex.getKey();
+        int rightJoinKeyColIndex = joinKeyColIndex.getValue();
         RelDataType rightRowType = rightTable.getRowType(new JavaTypeFactoryImpl());
         int rightSize = rightRowType.getFieldCount();
 

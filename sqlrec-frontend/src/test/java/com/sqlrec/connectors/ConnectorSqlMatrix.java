@@ -11,6 +11,7 @@ import com.sqlrec.utils.SqlTestCase;
 import org.apache.calcite.jdbc.CalciteSchema;
 import org.apache.calcite.jdbc.JavaTypeFactoryImpl;
 import org.apache.calcite.linq4j.Linq4j;
+import org.apache.calcite.plan.RelOptPlanner;
 import org.apache.calcite.schema.Table;
 import org.apache.calcite.schema.impl.AbstractSchema;
 
@@ -87,19 +88,38 @@ public final class ConnectorSqlMatrix {
         Object third = keyType == KeyType.BIGINT ? (Object) 3 : keyType.key(3);
         Object missing = keyType == KeyType.BIGINT ? (Object) 99 : keyType.key(99);
         addTable(schema, "matrix_probes", List.of(new FieldSchema("seq", "INTEGER"),
-                new FieldSchema("key_value", keyType == KeyType.BIGINT ? "INTEGER" : "VARCHAR")), List.of(
-                new Object[]{1, first}, new Object[]{2, first}, new Object[]{3, missing},
-                new Object[]{4, null}, new Object[]{5, third}));
+                new FieldSchema("key_value", keyType == KeyType.BIGINT ? "INTEGER" : "VARCHAR"),
+                new FieldSchema("score", "INTEGER")), List.of(
+                new Object[]{1, first, 10}, new Object[]{2, first, 20}, new Object[]{3, missing, 3},
+                new Object[]{4, null, null}, new Object[]{5, third, 30}));
 
         for (String join : List.of("INNER JOIN", "LEFT JOIN")) {
             String sql = "SELECT p.seq, r.id, r.label FROM matrix_probes p " + join
                     + " %s r ON p.key_value = r.id";
             assertSameRows(schema, sql + " ORDER BY p.seq");
-            if (!lookupOnly) {
-                assertSameRows(schema, sql + " AND r.score > 10 ORDER BY p.seq");
+            assertCannotPlan(schema, sql.replace("%s", ITEMS) + " AND p.score = r.score");
+
+            String rightFilterInOn = sql + " AND r.score > 10 ORDER BY p.seq";
+            if (lookupOnly) {
+                new SqlTestCase(rightFilterInOn.replace("%s", ITEMS))
+                        .setExpectedRootCause(new UnsupportedOperationException())
+                        .setDebugOutput(false).test(schema);
+            } else {
+                assertSameRows(schema, rightFilterInOn);
             }
             assertSameRows(schema, sql + " WHERE r.score > 10 ORDER BY p.seq");
         }
+
+        assertCannotPlan(schema, """
+                SELECT p.seq, r.id FROM matrix_probes p LEFT JOIN matrix_items r ON p.seq = p.score
+                """);
+        assertCannotPlan(schema, """
+                SELECT p.seq FROM matrix_probes p WHERE p.score NOT IN (SELECT score FROM matrix_items)
+                """);
+    }
+
+    public static void assertCannotPlan(CalciteSchema schema, String sql) throws Exception {
+        new SqlTestCase(sql, null, new RelOptPlanner.CannotPlanException(null)).setDebugOutput(false).test(schema);
     }
 
     public static void assertCachedWrites(CalciteSchema schema, SqlRecKvTable table, boolean cacheEnabled)

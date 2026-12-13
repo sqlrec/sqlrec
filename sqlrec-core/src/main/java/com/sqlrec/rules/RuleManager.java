@@ -61,7 +61,12 @@ public class RuleManager {
         planner.removeRule(CoreRules.FILTER_INTO_JOIN);
         planner.addRule(FILTER_INTO_JOIN);
 
+        // Keep general join conversion disabled for the whole statement in KV mode.
+        // Single-key equalities are handled by KV_JOIN, including its nested-loop fallback.
+        // Vector lookups use their own rules to preserve per-input Top-K.
         planner.removeRule(Bindables.BINDABLE_JOIN_RULE);
+        planner.removeRule(EnumerableRules.ENUMERABLE_JOIN_RULE);
+        planner.removeRule(EnumerableRules.ENUMERABLE_MERGE_JOIN_RULE);
         planner.addRule(KV_JOIN);
         planner.addRule(VECTOR_JOIN_WITH_FILTER);
         planner.addRule(VECTOR_JOIN_NO_FILTER);
@@ -70,7 +75,5 @@ public class RuleManager {
         planner.removeRule(CoreRules.JOIN_COMMUTE);
         // This rewrite can move a KV lookup table ahead of the input supplying its key.
         planner.removeRule(JoinPushThroughJoinRule.LEFT);
-        planner.removeRule(EnumerableRules.ENUMERABLE_MERGE_JOIN_RULE);
-        planner.removeRule(EnumerableRules.ENUMERABLE_JOIN_RULE);
     }
 }

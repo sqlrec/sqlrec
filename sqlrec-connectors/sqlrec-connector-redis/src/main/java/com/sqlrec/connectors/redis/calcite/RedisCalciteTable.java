@@ -56,7 +56,7 @@ public class RedisCalciteTable extends SqlRecKvTable {
 
     @Override
     protected Enumerable<Object[]> scanImpl(List<RexNode> filters) {
-        throw new UnsupportedOperationException("scan is not support by redis");
+        throw new UnsupportedOperationException("Redis scan requires a primary key equality predicate");
     }
 
     @Override

@@ -72,7 +72,7 @@ class RedisSqlTest {
     void rejectsUnboundedScans() throws Exception {
         CalciteSchema schema = sqlSchema(Map.of("t1", rowTable(Mode.SINGLE, "t1", "json")));
         new SqlTestCase("select * from t1")
-                .setExpectedRootCause(new UnsupportedOperationException("scan is not support by redis"))
+                .setExpectedRootCause(new UnsupportedOperationException("Redis scan requires a primary key equality predicate"))
                 .test(schema);
     }
 
@@ -879,7 +879,7 @@ class RedisSqlTest {
                 "select name from items where cnt >= 200", schema, Consts.DEFAULT_SCHEMA_NAME);
         var failure = assertThrows(UnsupportedOperationException.class,
                 () -> bindable.bind(schema, new ExecuteContextImpl(schema)).toList());
-        assertEquals("scan is not support by redis", failure.getMessage());
+        assertEquals("Redis scan requires a primary key equality predicate", failure.getMessage());
     }
 
     @Test
@@ -922,12 +922,6 @@ class RedisSqlTest {
                 ConnectorSqlMatrix.assertFilters(schema, true);
             }
             ConnectorSqlMatrix.assertJoins(schema, keyType, true);
-            // A right-only ON filter selects a plan that requires an unbounded Redis scan.
-            new SqlTestCase("""
-                    SELECT p.seq, r.id FROM matrix_probes p INNER JOIN matrix_items r
-                    ON p.key_value = r.id AND r.score > 10
-                    """).setExpectedRootCause(new UnsupportedOperationException("scan is not support by redis"))
-                    .setDebugOutput(false).test(schema);
         }
     }
 

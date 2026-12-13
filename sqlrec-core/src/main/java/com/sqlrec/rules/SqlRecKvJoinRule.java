@@ -22,9 +22,7 @@ public class SqlRecKvJoinRule extends ConverterRule {
     @Override
     public @Nullable RelNode convert(RelNode rel) {
         LogicalJoin join = (LogicalJoin) rel;
-        try {
-            NodeUtils.getJoinKeyColIndex(join.getCondition());
-        } catch (Exception e) {
+        if (NodeUtils.getJoinKeyColIndex(join.getCondition(), join.getLeft().getRowType().getFieldCount()) == null) {
             return null;
         }
 

@@ -355,6 +355,46 @@ class JdbcSqlTest {
     }
 
     @Test
+    void preservesSingleKeyFullJoinAndCorrelatedExists() throws Exception {
+        JdbcConfig config = itemsConfig("join_semantics");
+        try (var connection = DriverManager.getConnection(config.url);
+             var statement = connection.createStatement()) {
+            statement.execute("CREATE TABLE items (id INT PRIMARY KEY, category INT)");
+            statement.execute("INSERT INTO items VALUES (1,10), (2,10), (4,NULL), (5,30)");
+            CalciteSchema schema = itemsSchema(config);
+            new SqlTestCase("""
+                    CACHE TABLE probes AS SELECT *
+                    FROM (VALUES (1,10), (2,10), (3,20), (4,CAST(NULL AS INTEGER))) AS p(id, category)
+                    """).test(schema);
+
+            ConnectorSqlMatrix.assertCannotPlan(schema, """
+                    SELECT p.id, i.id FROM probes p LEFT JOIN items i ON p.category < i.category
+                    """);
+            ConnectorSqlMatrix.assertCannotPlan(schema, """
+                    SELECT p.id, i.id FROM probes p LEFT JOIN items i
+                    ON p.category = i.category AND p.id < i.id
+                    """);
+            new SqlTestCase("""
+                    SELECT p.id, i.id FROM probes p FULL JOIN items i ON p.category = i.category
+                    ORDER BY p.id NULLS LAST, i.id
+                    """, List.of(new Object[]{1, 1}, new Object[]{1, 2}, new Object[]{2, 1}, new Object[]{2, 2},
+                    new Object[]{3, null}, new Object[]{4, null}, new Object[]{null, 4}, new Object[]{null, 5}))
+                    .test(schema);
+            ConnectorSqlMatrix.assertCannotPlan(schema, """
+                    SELECT p.id FROM probes p WHERE p.category NOT IN (SELECT i.category FROM items i WHERE i.id = -1)
+                    """);
+            assertQuery(schema, """
+                    SELECT p.id FROM probes p WHERE EXISTS (SELECT 1 FROM items i WHERE i.category = p.category)
+                    ORDER BY p.id
+                    """, List.of(1, 2));
+            assertQuery(schema, """
+                    SELECT p.id FROM probes p WHERE NOT EXISTS (SELECT 1 FROM items i WHERE i.category = p.category)
+                    ORDER BY p.id
+                    """, List.of(3, 4));
+        }
+    }
+
+    @Test
     void insertsUpdatesAndDeletesSingleColumnRows() throws Exception {
         JdbcConfig config = itemsConfig("single_column_dml");
         config.fieldSchemas = List.of(new FieldSchema("id", "INTEGER"));
