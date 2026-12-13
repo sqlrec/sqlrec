@@ -161,6 +161,10 @@ public final class LlmClient {
                 .header("Content-Type", "application/json; charset=utf-8")
                 .header("Accept", "application/json")
                 .POST(HttpRequest.BodyPublishers.ofString(body.toString(), StandardCharsets.UTF_8));
+        if ("http".equalsIgnoreCase(uri.getScheme())) {
+            // Uvicorn's httptools parser can discard the POST body on an h2c upgrade.
+            builder.version(HttpClient.Version.HTTP_1_1);
+        }
         if (!apiKey.isEmpty()) {
             builder.header("Authorization", "Bearer " + apiKey);
         }

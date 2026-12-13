@@ -33,6 +33,7 @@ class RemoteLlmFunctionTest {
     private final AtomicInteger requests = new AtomicInteger();
     private final AtomicReference<JsonObject> request = new AtomicReference<>();
     private final AtomicReference<String> authorization = new AtomicReference<>();
+    private final AtomicReference<String> upgrade = new AtomicReference<>();
     private String response = "{\"data\":[{\"embedding\":[3,4]}]}";
     private int status = 200;
     private final LlmEmbedTextFunction embed = new LlmEmbedTextFunction();
@@ -45,6 +46,7 @@ class RemoteLlmFunctionTest {
         server.createContext("/api", exchange -> {
             requests.incrementAndGet();
             authorization.set(exchange.getRequestHeaders().getFirst("Authorization"));
+            upgrade.set(exchange.getRequestHeaders().getFirst("Upgrade"));
             request.set(JsonParser.parseString(new String(exchange.getRequestBody().readAllBytes(),
                     StandardCharsets.UTF_8)).getAsJsonObject());
             respond(exchange, response, status);
@@ -98,6 +100,7 @@ class RemoteLlmFunctionTest {
     void completionUsesSingleNonStreamingUserMessageWithoutModelSpecificDefaults() {
         response = "{\"choices\":[{\"message\":{\"content\":\"摘要\",\"refusal\":null},\"finish_reason\":\"stop\"}]}";
         assertEquals("摘要", complete.evaluate(endpoint, "key", "model", "总结这段文字", "{}"));
+        assertNull(upgrade.get(), "Plain HTTP requests must not attempt an h2c upgrade");
         JsonObject body = request.get();
         assertEquals("user", body.getAsJsonArray("messages").get(0).getAsJsonObject().get("role").getAsString());
         assertEquals("总结这段文字", body.getAsJsonArray("messages").get(0).getAsJsonObject().get("content").getAsString());
