@@ -255,13 +255,17 @@ SELECT
     ip(user_embedding, item_embedding) AS similarity
 FROM user_item_pairs;
 
--- Vector recall: sort by inner product
+-- Retrieve vectors using the Milvus index metric
 CACHE TABLE vector_recall AS
 SELECT item_embedding.id AS item_id
 FROM user_embedding JOIN item_embedding ON 1=1
 ORDER BY ip(user_embedding.embedding, item_embedding.embedding) DESC
 LIMIT 300;
 ```
+
+`cosine(emb1, emb2)` returns cosine similarity, and `l2(emb1, emb2)` returns squared L2 distance. Each takes two numeric arrays and returns a `DOUBLE`.
+
+Use `cosine(...)` or `l2(...)` in the example's `ORDER BY` to search Milvus with `COSINE` or `L2`. The vector field's index must use the matching metric. `LIMIT` still selects Top‑K per left row. A search triggered by `ip(...)` continues to use the Milvus index metric.
 
 ---
 

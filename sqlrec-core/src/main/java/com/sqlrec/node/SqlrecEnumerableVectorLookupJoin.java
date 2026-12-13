@@ -1,5 +1,6 @@
 package com.sqlrec.node;
 
+import com.sqlrec.common.schema.VectorSearchMetric;
 import com.sqlrec.common.schema.VectorSearchable;
 import com.sqlrec.utils.VectorJoinExecutor;
 import org.apache.calcite.adapter.enumerable.EnumerableConvention;
@@ -35,6 +36,7 @@ public final class SqlrecEnumerableVectorLookupJoin extends BiRel implements Enu
     private final int leftEmbeddingIndex;
     private final String rightEmbeddingField;
     private final int topKPerLeftRow;
+    private final VectorSearchMetric metric;
     private final RelDataType lookupRowType;
 
     private SqlrecEnumerableVectorLookupJoin(
@@ -46,12 +48,14 @@ public final class SqlrecEnumerableVectorLookupJoin extends BiRel implements Enu
             int leftEmbeddingIndex,
             String rightEmbeddingField,
             int topKPerLeftRow,
+            VectorSearchMetric metric,
             RelDataType lookupRowType) {
         super(cluster, traitSet, left, right);
         this.pushedFilter = pushedFilter;
         this.leftEmbeddingIndex = leftEmbeddingIndex;
         this.rightEmbeddingField = rightEmbeddingField;
         this.topKPerLeftRow = topKPerLeftRow;
+        this.metric = metric;
         this.lookupRowType = lookupRowType;
     }
 
@@ -62,6 +66,7 @@ public final class SqlrecEnumerableVectorLookupJoin extends BiRel implements Enu
             int leftEmbeddingIndex,
             String rightEmbeddingField,
             int topKPerLeftRow,
+            VectorSearchMetric metric,
             RelDataType scoreType) {
         RelDataType rowType = left.getCluster().getTypeFactory().builder()
                 .addAll(left.getRowType().getFieldList())
@@ -80,6 +85,7 @@ public final class SqlrecEnumerableVectorLookupJoin extends BiRel implements Enu
                 leftEmbeddingIndex,
                 rightEmbeddingField,
                 topKPerLeftRow,
+                metric,
                 rowType);
     }
 
@@ -102,6 +108,7 @@ public final class SqlrecEnumerableVectorLookupJoin extends BiRel implements Enu
                 leftEmbeddingIndex,
                 rightEmbeddingField,
                 topKPerLeftRow,
+                metric,
                 lookupRowType);
     }
 
@@ -111,7 +118,8 @@ public final class SqlrecEnumerableVectorLookupJoin extends BiRel implements Enu
                 .itemIf("pushedFilter", pushedFilter, pushedFilter != null)
                 .item("leftEmbeddingIndex", leftEmbeddingIndex)
                 .item("rightEmbeddingField", rightEmbeddingField)
-                .itemIf("topKPerLeftRow", topKPerLeftRow, topKPerLeftRow > 0);
+                .itemIf("topKPerLeftRow", topKPerLeftRow, topKPerLeftRow > 0)
+                .itemIf("metric", metric, metric != VectorSearchMetric.INDEX_DEFAULT);
     }
 
     @Override
@@ -153,6 +161,7 @@ public final class SqlrecEnumerableVectorLookupJoin extends BiRel implements Enu
                 Expressions.constant(leftEmbeddingIndex),
                 Expressions.constant(rightEmbeddingField),
                 Expressions.constant(topKPerLeftRow),
+                Expressions.constant(metric),
                 implementor.getRootExpression());
         builder.add(Expressions.return_(null, lookup));
         return implementor.result(physType, builder.toBlock());

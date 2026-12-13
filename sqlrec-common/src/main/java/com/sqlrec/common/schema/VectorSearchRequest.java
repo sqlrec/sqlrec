@@ -12,6 +12,7 @@ public final class VectorSearchRequest {
     private final String vectorField;
     private final RexNode filterCondition;
     private final int topK;
+    private final VectorSearchMetric metric;
 
     public VectorSearchRequest(
             Object[] leftRow,
@@ -19,6 +20,16 @@ public final class VectorSearchRequest {
             String vectorField,
             RexNode filterCondition,
             int topK) {
+        this(leftRow, embedding, vectorField, filterCondition, topK, VectorSearchMetric.INDEX_DEFAULT);
+    }
+
+    public VectorSearchRequest(
+            Object[] leftRow,
+            List<Float> embedding,
+            String vectorField,
+            RexNode filterCondition,
+            int topK,
+            VectorSearchMetric metric) {
         this.leftRow = Objects.requireNonNull(leftRow, "leftRow");
         this.embedding = Objects.requireNonNull(embedding, "embedding");
         this.vectorField = Objects.requireNonNull(vectorField, "vectorField");
@@ -27,6 +38,7 @@ public final class VectorSearchRequest {
             throw new IllegalArgumentException("topK must be greater than zero");
         }
         this.topK = topK;
+        this.metric = Objects.requireNonNull(metric, "metric");
     }
 
     public Object[] getLeftRow() {
@@ -47,5 +59,9 @@ public final class VectorSearchRequest {
 
     public int getTopK() {
         return topK;
+    }
+
+    public VectorSearchMetric getMetric() {
+        return metric;
     }
 }

@@ -1,5 +1,6 @@
 package com.sqlrec.utils;
 
+import com.sqlrec.common.schema.VectorSearchMetric;
 import com.sqlrec.common.schema.VectorSearchable;
 import org.apache.calcite.plan.RelOptTable;
 import org.apache.calcite.plan.RelOptUtil;
@@ -26,12 +27,11 @@ import org.apache.calcite.util.ImmutableBitSet;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
+import java.util.Locale;
 import java.util.Optional;
 
 /** Extracts the supported vector lookup shape from a Calcite logical plan. */
 public final class VectorJoinPlanExtractor {
-    private static final String INNER_PRODUCT_FUNCTION = "ip";
-
     private VectorJoinPlanExtractor() {
     }
 
@@ -66,11 +66,18 @@ public final class VectorJoinPlanExtractor {
         }
 
         RexNode sortedExpression = project.getProjects().get(sortedProjectIndex);
-        if (!(sortedExpression instanceof RexCall) || !isInnerProductCall((RexCall) sortedExpression)) {
+        if (!(sortedExpression instanceof RexCall scoreCall)) {
             return Optional.empty();
         }
-
-        RexCall scoreCall = (RexCall) sortedExpression;
+        VectorSearchMetric metric = switch (scoreCall.getOperator().getName().toLowerCase(Locale.ROOT)) {
+            case "ip" -> VectorSearchMetric.INDEX_DEFAULT;
+            case "cosine" -> VectorSearchMetric.COSINE;
+            case "l2" -> VectorSearchMetric.L2;
+            default -> null;
+        };
+        if (metric == null) {
+            return Optional.empty();
+        }
         EmbeddingColumns embeddingColumns = extractEmbeddingColumns(scoreCall, join);
         if (embeddingColumns == null) {
             return Optional.empty();
@@ -101,6 +108,7 @@ public final class VectorJoinPlanExtractor {
                 embeddingColumns.leftIndex,
                 embeddingColumns.rightName,
                 topKPerLeftRow,
+                metric,
                 filterSplit.getLeftFilter(),
                 filterSplit.getPushedFilter(),
                 scoreCall,
@@ -195,10 +203,6 @@ public final class VectorJoinPlanExtractor {
         return new EmbeddingColumns(leftIndex, rightName);
     }
 
-    private static boolean isInnerProductCall(RexCall call) {
-        return call.getOperator().getName().equalsIgnoreCase(INNER_PRODUCT_FUNCTION);
-    }
-
     private static final class EmbeddingColumns {
         private final int leftIndex;
         private final String rightName;
@@ -246,6 +250,7 @@ public final class VectorJoinPlanExtractor {
         private final int leftEmbeddingIndex;
         private final String rightEmbeddingField;
         private final int topKPerLeftRow;
+        private final VectorSearchMetric metric;
         private final RexNode leftFilter;
         private final RexNode pushedFilter;
         private final RexCall scoreCall;
@@ -258,6 +263,7 @@ public final class VectorJoinPlanExtractor {
                 int leftEmbeddingIndex,
                 String rightEmbeddingField,
                 int topKPerLeftRow,
+                VectorSearchMetric metric,
                 RexNode leftFilter,
                 RexNode pushedFilter,
                 RexCall scoreCall,
@@ -268,6 +274,7 @@ public final class VectorJoinPlanExtractor {
             this.leftEmbeddingIndex = leftEmbeddingIndex;
             this.rightEmbeddingField = rightEmbeddingField;
             this.topKPerLeftRow = topKPerLeftRow;
+            this.metric = metric;
             this.leftFilter = leftFilter;
             this.pushedFilter = pushedFilter;
             this.scoreCall = scoreCall;
@@ -306,6 +313,10 @@ public final class VectorJoinPlanExtractor {
 
         public int getTopKPerLeftRow() {
             return topKPerLeftRow;
+        }
+
+        public VectorSearchMetric getMetric() {
+            return metric;
         }
 
         public RexNode getLeftFilter() {

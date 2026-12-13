@@ -12,9 +12,9 @@ import com.sqlrec.db.MetadataAccessFactory;
 import com.sqlrec.executor.SqlExecutor;
 import com.sqlrec.schema.CalciteSchemaFactory;
 import com.sqlrec.udf.UdfManager;
-import com.sqlrec.udf.scalar.ArrayContainsAnyFunction;
-import com.sqlrec.udf.scalar.IpFunction;
+import com.sqlrec.udf.config.FunctionConfigs;
 import io.milvus.v2.client.MilvusClientV2;
+import io.milvus.v2.common.IndexParam;
 import io.milvus.v2.service.vector.request.SearchReq;
 import io.milvus.v2.service.vector.response.SearchResp;
 import org.apache.calcite.jdbc.CalciteSchema;
@@ -22,6 +22,8 @@ import org.apache.calcite.jdbc.JavaTypeFactoryImpl;
 import org.apache.calcite.linq4j.Linq4j;
 import org.apache.calcite.schema.impl.AbstractSchema;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.mockito.ArgumentCaptor;
 
 import java.util.List;
@@ -80,6 +82,23 @@ class MilvusVectorSqlTest {
                 requests.getAllValues().stream().map(SearchReq::getFilter).toList());
     }
 
+    @ParameterizedTest
+    @CsvSource({"cosine, COSINE", "l2, L2"})
+    void sendsRequestedMetricWithTopKAndFilter(String function, IndexParam.MetricType metric) throws Exception {
+        var client = mock(MilvusClientV2.class);
+        var matchingItem = searchResult(101, "book");
+        when(client.search(any(SearchReq.class))).thenReturn(matchingItem);
+
+        String sql = QUERY.formatted("AND").replace("ip(", function + "(");
+        assertEquals(List.of(List.of(1, 101)), executeQuery(sql, client));
+
+        var request = ArgumentCaptor.forClass(SearchReq.class);
+        verify(client).search(request.capture());
+        assertEquals(metric, request.getValue().getMetricType());
+        assertEquals(2, request.getValue().getTopK());
+        assertEquals("(ARRAY_CONTAINS_ANY(tags, [\"book\"]) and id > 100)", request.getValue().getFilter());
+    }
+
     private static List<List<Object>> executeQuery(String sql, MilvusClientV2 client) throws Exception {
         var schema = CalciteSchema.createRootSchema(false);
         var database = schema.add(Consts.DEFAULT_SCHEMA_NAME, new AbstractSchema());
@@ -100,8 +119,9 @@ class MilvusVectorSqlTest {
         var items = new MilvusCalciteTable(config);
         items.setTableName("items");
         database.add("items", items);
-        UdfManager.addFunction(database, "array_contains_any", ArrayContainsAnyFunction.class.getName());
-        UdfManager.addFunction(database, "ip", IpFunction.class.getName());
+        for (String name : List.of("array_contains_any", "ip", "cosine", "l2")) {
+            UdfManager.addFunction(database, name, FunctionConfigs.DEFAULT_SCALAR_FUNCTION_CONFIGS.get(name));
+        }
 
         try (var schemas = mockStatic(CalciteSchemaFactory.class);
              var metadata = mockStatic(MetadataAccessFactory.class);

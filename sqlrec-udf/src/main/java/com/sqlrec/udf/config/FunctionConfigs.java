@@ -4,8 +4,10 @@ import com.sqlrec.udf.scalar.ArrayContainsAllFunction;
 import com.sqlrec.udf.scalar.ArrayContainsAnyFunction;
 import com.sqlrec.udf.scalar.ArrayContainsFunction;
 import com.sqlrec.udf.scalar.ArkEmbedImageFunction;
+import com.sqlrec.udf.scalar.CosineFunction;
 import com.sqlrec.udf.scalar.GetFunction;
 import com.sqlrec.udf.scalar.IpFunction;
+import com.sqlrec.udf.scalar.L2Function;
 import com.sqlrec.udf.scalar.L2NormFunction;
 import com.sqlrec.udf.scalar.LlmCompleteFunction;
 import com.sqlrec.udf.scalar.LlmEmbedTextFunction;
@@ -29,6 +31,8 @@ public final class FunctionConfigs {
     private static Map<String, String> createScalarFunctionConfigs() {
         Map<String, String> configs = new LinkedHashMap<>();
         configs.put("ip", IpFunction.class.getName());
+        configs.put("cosine", CosineFunction.class.getName());
+        configs.put("l2", L2Function.class.getName());
         configs.put("l2_norm", L2NormFunction.class.getName());
         configs.put("random_vec", RandomVecFunction.class.getName());
         configs.put("uuid", UuidFunction.class.getName());

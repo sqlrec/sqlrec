@@ -13,6 +13,7 @@ import com.sqlrec.connectors.milvus.calcite.MilvusCalciteTable;
 import com.sqlrec.connectors.milvus.config.MilvusConfig;
 import com.sqlrec.runtime.ExecuteContextImpl;
 import com.sqlrec.udf.UdfManager;
+import com.sqlrec.udf.config.FunctionConfigs;
 import com.sqlrec.utils.SqlTestCase;
 import io.milvus.v2.client.ConnectConfig;
 import io.milvus.v2.client.MilvusClientV2;
@@ -793,6 +794,34 @@ class MilvusSqlTest {
         }
     }
 
+    @ParameterizedTest
+    @CsvSource({"cosine, COSINE, 1, 1.0", "l2, L2, 2, 4.0"})
+    void searchesMatchingVectorIndexAndReturnsItsScore(String function, IndexParam.MetricType metric,
+            long expectedId, double expectedScore) throws Exception {
+        var config = matrixConfig(KeyType.BIGINT);
+        var client = connect();
+        try {
+            createMatrixCollection(client, config, KeyType.BIGINT, metric);
+            var schema = ConnectorSqlMatrix.schema(new MilvusCalciteTable(config));
+            registerVectorFunctions(schema);
+            ConnectorSqlMatrix.check(schema, """
+                    INSERT INTO matrix_items VALUES
+                        (1, 'same direction', 10, ARRAY[CAST(4 AS FLOAT), CAST(0 AS FLOAT)]),
+                        (2, 'closer distance', 20, ARRAY[CAST(1 AS FLOAT), CAST(2 AS FLOAT)])
+                    """, 2L);
+            String sql = """
+                    SELECT i.id, %s(q.embedding, i.embedding) AS similarity
+                    FROM (SELECT ARRAY[CAST(1 AS FLOAT), CAST(0 AS FLOAT)] AS embedding) q
+                    JOIN matrix_items i ON 1 = 1
+                    WHERE i.id > 0
+                    ORDER BY similarity LIMIT 1
+                    """.formatted(function);
+            awaitRowsVisible(schema, sql, rows(row(expectedId, expectedScore)));
+        } finally {
+            dropCollection(client, config.collection);
+        }
+    }
+
     @Test
     void checksMilvusWriteVisibilityAndCompletedBatchBeforeFailure() throws Exception {
         var config = matrixConfig(KeyType.BIGINT);
@@ -842,6 +871,11 @@ class MilvusSqlTest {
     }
 
     private static void createMatrixCollection(MilvusClientV2 client, MilvusConfig config, KeyType keyType) {
+        createMatrixCollection(client, config, keyType, IndexParam.MetricType.COSINE);
+    }
+
+    private static void createMatrixCollection(MilvusClientV2 client, MilvusConfig config, KeyType keyType,
+            IndexParam.MetricType metric) {
         var key = CreateCollectionReq.FieldSchema.builder().name("id").isPrimaryKey(true).autoID(false);
         if (keyType == KeyType.BIGINT) {
             key.dataType(DataType.Int64);
@@ -860,7 +894,7 @@ class MilvusSqlTest {
                 .collectionSchema(CreateCollectionReq.CollectionSchema.builder().fieldSchemaList(fields).build())
                 .consistencyLevel(ConsistencyLevel.STRONG)
                 .indexParams(List.of(IndexParam.builder().fieldName("embedding").indexName("embedding")
-                        .indexType(IndexParam.IndexType.FLAT).metricType(IndexParam.MetricType.COSINE).build()))
+                        .indexType(IndexParam.IndexType.FLAT).metricType(metric).build()))
                 .build());
     }
 
@@ -959,8 +993,10 @@ class MilvusSqlTest {
     }
 
     private static void registerVectorFunctions(CalciteSchema schema) throws Exception {
-        UdfManager.addFunction(schema.getSubSchema(Consts.DEFAULT_SCHEMA_NAME, false), "ip",
-                "com.sqlrec.udf.scalar.IpFunction");
+        var database = schema.getSubSchema(Consts.DEFAULT_SCHEMA_NAME, false);
+        for (String name : List.of("ip", "cosine", "l2")) {
+            UdfManager.addFunction(database, name, FunctionConfigs.DEFAULT_SCALAR_FUNCTION_CONFIGS.get(name));
+        }
         UdfManager.addFunction(schema.getSubSchema(Consts.DEFAULT_SCHEMA_NAME, false), "array_contains",
                 "com.sqlrec.udf.scalar.ArrayContainsFunction");
         UdfManager.addFunction(schema.getSubSchema(Consts.DEFAULT_SCHEMA_NAME, false), "array_contains_all",

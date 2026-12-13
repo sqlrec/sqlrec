@@ -1,6 +1,7 @@
 package com.sqlrec.utils;
 
 import com.sqlrec.common.config.SqlRecConfigs;
+import com.sqlrec.common.schema.VectorSearchMetric;
 import com.sqlrec.common.schema.VectorSearchRequest;
 import com.sqlrec.common.schema.VectorSearchResult;
 import com.sqlrec.common.schema.VectorSearchable;
@@ -29,6 +30,19 @@ public final class VectorJoinExecutor {
             String rightEmbeddingField,
             int topKPerLeftRow,
             DataContext dataContext) {
+        return execute(left, rightTable, pushedFilterObject, leftEmbeddingIndex, rightEmbeddingField,
+                topKPerLeftRow, VectorSearchMetric.INDEX_DEFAULT, dataContext);
+    }
+
+    public static <T> Enumerable<Object[]> execute(
+            Enumerable<T> left,
+            VectorSearchable rightTable,
+            Object pushedFilterObject,
+            int leftEmbeddingIndex,
+            String rightEmbeddingField,
+            int topKPerLeftRow,
+            VectorSearchMetric metric,
+            DataContext dataContext) {
         if (left == null) {
             throw new IllegalArgumentException("left input is null");
         }
@@ -47,6 +61,7 @@ public final class VectorJoinExecutor {
                 leftEmbeddingIndex,
                 rightEmbeddingField,
                 effectiveTopK,
+                metric,
                 dataContext));
     }
 
@@ -57,6 +72,7 @@ public final class VectorJoinExecutor {
             int leftEmbeddingIndex,
             String rightEmbeddingField,
             int topK,
+            VectorSearchMetric metric,
             DataContext dataContext) {
         Object[] leftRow = value instanceof Object[] ? (Object[]) value : new Object[]{value};
         if (leftEmbeddingIndex < 0 || leftEmbeddingIndex >= leftRow.length) {
@@ -73,7 +89,8 @@ public final class VectorJoinExecutor {
                 VectorMathUtils.convertToFloatVec(rawEmbedding),
                 rightEmbeddingField,
                 pushedFilter,
-                topK);
+                topK,
+                metric);
         try {
             List<VectorSearchResult> matches = rightTable.searchByEmbedding(request);
             if (matches == null || matches.isEmpty()) {

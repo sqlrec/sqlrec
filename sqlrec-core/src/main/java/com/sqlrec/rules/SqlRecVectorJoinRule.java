@@ -66,6 +66,7 @@ public class SqlRecVectorJoinRule extends RelRule<SqlRecVectorJoinRule.VectorJoi
                         plan.getLeftEmbeddingIndex(),
                         plan.getRightEmbeddingField(),
                         plan.getTopKPerLeftRow(),
+                        plan.getMetric(),
                         plan.getScoreType());
 
         List<RexNode> rewrittenProjects =

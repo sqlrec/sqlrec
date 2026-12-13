@@ -115,6 +115,22 @@ public final class VectorMathUtils {
         return ip;
     }
 
+    public static double cosineSimilarity(List<?> list1, List<?> list2) {
+        return innerProduct(l2NormalizeList(list1), l2NormalizeList(list2));
+    }
+
+    public static double squaredL2Distance(List<?> list1, List<?> list2) {
+        if (list1.size() != list2.size()) {
+            throw new IllegalArgumentException("vectors must have same length");
+        }
+        double distance = 0.0;
+        for (int i = 0; i < list1.size(); i++) {
+            double delta = toDouble(list1.get(i)) - toDouble(list2.get(i));
+            distance += delta * delta;
+        }
+        return distance;
+    }
+
     /**
      * Converts an object to double, handling Number, Hadoop Writable, and String types.
      */

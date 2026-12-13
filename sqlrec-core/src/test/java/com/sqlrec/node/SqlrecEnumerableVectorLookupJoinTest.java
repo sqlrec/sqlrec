@@ -1,5 +1,6 @@
 package com.sqlrec.node;
 
+import com.sqlrec.common.schema.VectorSearchMetric;
 import org.apache.calcite.adapter.enumerable.EnumerableConvention;
 import org.apache.calcite.jdbc.JavaTypeFactoryImpl;
 import org.apache.calcite.plan.RelOptCluster;
@@ -45,6 +46,7 @@ public class SqlrecEnumerableVectorLookupJoinTest {
                         1,
                         "embedding",
                         10,
+                        VectorSearchMetric.INDEX_DEFAULT,
                         typeFactory.createSqlType(SqlTypeName.DOUBLE));
 
         assertEquals(2, join.getInputs().size());
@@ -72,6 +74,7 @@ public class SqlrecEnumerableVectorLookupJoinTest {
                         0,
                         "embedding",
                         1,
+                        VectorSearchMetric.L2,
                         typeFactory.createSqlType(SqlTypeName.DOUBLE));
         RelNode newLeft = input(cluster, rowType);
         RelNode newRight = input(cluster, rowType);

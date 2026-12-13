@@ -11,6 +11,7 @@ import com.sqlrec.connectors.milvus.config.MilvusConfig;
 import com.sqlrec.connectors.milvus.filter.MilvusFilterBuilder;
 import com.sqlrec.connectors.milvus.utils.MilvusClientPoolUtils;
 import io.milvus.v2.client.MilvusClientV2;
+import io.milvus.v2.common.IndexParam;
 import io.milvus.v2.service.vector.request.DeleteReq;
 import io.milvus.v2.service.vector.request.QueryReq;
 import io.milvus.v2.service.vector.request.SearchReq;
@@ -81,6 +82,16 @@ public class MilvusHandler {
                 .data(Collections.singletonList(new FloatVec(request.getEmbedding())))
                 .outputFields(fieldNames)
                 .topK(request.getTopK());
+        switch (request.getMetric()) {
+            case COSINE:
+                builder.metricType(IndexParam.MetricType.COSINE);
+                break;
+            case L2:
+                builder.metricType(IndexParam.MetricType.L2);
+                break;
+            case INDEX_DEFAULT:
+                break;
+        }
         RexNode condition = request.getFilterCondition();
         if (condition != null) {
             String filterExpression = MilvusFilterBuilder.buildJoinFilter(

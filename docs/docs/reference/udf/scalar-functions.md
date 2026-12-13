@@ -255,13 +255,17 @@ SELECT
     ip(user_embedding, item_embedding) AS similarity
 FROM user_item_pairs;
 
--- 向量召回：按内积排序
+-- 使用 Milvus 索引的度量进行向量召回
 CACHE TABLE vector_recall AS
 SELECT item_embedding.id AS item_id
 FROM user_embedding JOIN item_embedding ON 1=1
 ORDER BY ip(user_embedding.embedding, item_embedding.embedding) DESC
 LIMIT 300;
 ```
+
+`cosine(emb1, emb2)` 返回余弦相似度，`l2(emb1, emb2)` 返回平方 L2 距离。两者都接收两个数值数组并返回 `DOUBLE`。
+
+在上例的 `ORDER BY` 中使用 `cosine(...)` 或 `l2(...)`，会分别用 `COSINE` 或 `L2` 检索 Milvus，向量字段的索引度量需要与函数匹配。`LIMIT` 仍按每条左表记录取 Top‑K。使用 `ip(...)` 触发检索时，继续沿用 Milvus 索引的度量。
 
 ---
 

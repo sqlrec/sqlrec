@@ -34,7 +34,7 @@ class SqlConvenienceTest {
         CalciteSchemaFactory.setGlobalSchema(root);
         JavaFunctionUtils.registerTableFunction("default", "typed_arguments_test", TypedArguments.class);
         JavaFunctionUtils.registerTableFunction("default", "numeric_varargs_test", NumericVarargs.class);
-        for (String name : List.of("array_contains", "array_contains_all", "array_contains_any")) {
+        for (String name : List.of("array_contains", "array_contains_all", "array_contains_any", "ip", "cosine", "l2")) {
             UdfManager.addFunction(schema, name, FunctionConfigs.DEFAULT_SCALAR_FUNCTION_CONFIGS.get(name));
         }
         var fields = List.of(DataTypeUtils.getRelDataTypeField("id", 0, SqlTypeName.INTEGER));
@@ -56,6 +56,17 @@ class SqlConvenienceTest {
                 + "array_contains_any(ARRAY[CAST(1 AS BIGINT)], ARRAY[1]), "
                 + "array_contains(ARRAY[CAST(9007199254740993 AS BIGINT)], "
                 + "CAST(9007199254740992 AS DOUBLE))").get(0));
+    }
+
+    @Test
+    void computesVectorMetricsInOrdinarySqlExpressions() throws Exception {
+        Object[] result = execute("""
+                SELECT ip(ARRAY[3, 4], ARRAY[3, 0]), cosine(ARRAY[3, 4], ARRAY[3, 0]),
+                       l2(ARRAY[3, 4], ARRAY[3, 0])
+                """).getFirst();
+        assertEquals(9d, result[0]);
+        assertEquals(.6d, ((Number) result[1]).doubleValue(), 1e-12);
+        assertEquals(16d, result[2]);
     }
 
     @Test
