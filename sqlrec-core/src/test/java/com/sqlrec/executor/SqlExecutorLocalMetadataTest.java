@@ -12,6 +12,9 @@ import com.sqlrec.db.MetadataAccessFactory;
 import com.sqlrec.db.local.InMemoryStoreAccess;
 import com.sqlrec.db.remote.FlinkHiveDdlAdapter;
 import com.sqlrec.entity.Checkpoint;
+import com.sqlrec.entity.Model;
+import com.sqlrec.entity.Service;
+import com.sqlrec.k8s.K8sManager;
 import com.sqlrec.schema.CacheManager;
 import com.sqlrec.schema.CalciteSchemaFactory;
 import com.sqlrec.utils.TableFactoryUtils;
@@ -132,15 +135,74 @@ class SqlExecutorLocalMetadataTest {
             operation.awaitCompletion(0);
             assertEquals("http://rank-endpoint:8080", metadata.getService("rank-endpoint").getUrl());
 
-            var blocked = assertThrows(IllegalArgumentException.class, () -> executor.executeSql("DROP MODEL ranking"));
-            assertTrue(blocked.getMessage().contains("rank-endpoint"));
+            for (String sql : List.of("DROP MODEL ranking", "DROP MODEL IF EXISTS ranking")) {
+                var blocked = assertThrows(IllegalArgumentException.class, () -> executor.executeSql(sql));
+                assertTrue(blocked.getMessage().contains("rank-endpoint"));
+            }
             verify(hdfs, never()).deletePath(anyString());
 
-            executor.executeSql("DROP SERVICE `rank-endpoint`");
-            executor.executeSql("DROP MODEL ranking");
+            for (int attempt = 0; attempt < 2; attempt++) {
+                executor.executeSql("DROP SERVICE IF EXISTS `rank-endpoint`");
+                executor.executeSql("DROP MODEL IF EXISTS ranking");
+            }
             assertNull(metadata.getService("rank-endpoint"));
             assertNull(metadata.getModel("ranking"));
             verify(hdfs).deletePath("/models/ranking");
+        }
+    }
+
+    @Test
+    void dropMissingModelOrServiceHonorsIfExistsWithoutInvalidatingCaches() throws Exception {
+        MetadataAccess metadata = mock(MetadataAccess.class);
+        try (var factory = mockStatic(MetadataAccessFactory.class);
+             var configs = mockStatic(SqlRecConfigs.class, CALLS_REAL_METHODS);
+             var caches = mockStatic(CacheManager.class)) {
+            factory.when(MetadataAccessFactory::getInstance).thenReturn(metadata);
+            configs.when(SqlRecConfigs::isFileSystemMetadata).thenReturn(false);
+            var executor = new SqlExecutor();
+
+            var model = executor.executeSqlAsync("DROP MODEL IF EXISTS missing_model");
+            var service = executor.executeSqlAsync("DROP SERVICE IF EXISTS missing_service");
+            assertEquals("drop model success", model.getEnumerable().single()[0]);
+            assertEquals("drop service success", service.getEnumerable().single()[0]);
+            assertEquals("model not exists: missing_model", assertThrows(IllegalArgumentException.class,
+                    () -> executor.executeSqlAsync("DROP MODEL missing_model")).getMessage());
+            assertEquals("service not exists: missing_service", assertThrows(IllegalArgumentException.class,
+                    () -> executor.executeSqlAsync("DROP SERVICE missing_service")).getMessage());
+
+            verify(metadata, times(2)).getModel("missing_model");
+            verify(metadata, times(2)).getService("missing_service");
+            verifyNoMoreInteractions(metadata);
+            caches.verifyNoInteractions();
+        }
+    }
+
+    @Test
+    void dropIfExistsPropagatesModelAndServiceCleanupFailures() throws Exception {
+        MetadataAccess metadata = mock(MetadataAccess.class);
+        when(metadata.getModel("model_a")).thenReturn(Model.create("model_a",
+                "CREATE MODEL model_a (x FLOAT) WITH ('MODEL_PATH'='/models/model_a')"));
+        var service = new Service();
+        service.setYaml("service deployment");
+        when(metadata.getService("service_a")).thenReturn(service);
+        var storageFailure = new IllegalStateException("storage unavailable");
+        var deploymentFailure = new IllegalStateException("Kubernetes unavailable");
+        doThrow(storageFailure).when(metadata).hdfsDeletePath("/models/model_a");
+
+        try (var factory = mockStatic(MetadataAccessFactory.class);
+             var configs = mockStatic(SqlRecConfigs.class, CALLS_REAL_METHODS);
+             var k8s = mockStatic(K8sManager.class)) {
+            factory.when(MetadataAccessFactory::getInstance).thenReturn(metadata);
+            configs.when(SqlRecConfigs::isFileSystemMetadata).thenReturn(false);
+            k8s.when(() -> K8sManager.deleteYaml(service.getYaml())).thenThrow(deploymentFailure);
+            var executor = new SqlExecutor();
+
+            assertSame(storageFailure, assertThrows(IllegalStateException.class,
+                    () -> executor.executeSqlAsync("DROP MODEL IF EXISTS model_a")));
+            assertSame(deploymentFailure, assertThrows(IllegalStateException.class,
+                    () -> executor.executeSqlAsync("DROP SERVICE IF EXISTS service_a")));
+            verify(metadata, never()).deleteModel(anyString());
+            verify(metadata, never()).deleteService(anyString());
         }
     }
 

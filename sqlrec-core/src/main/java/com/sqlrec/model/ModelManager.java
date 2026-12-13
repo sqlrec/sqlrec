@@ -444,8 +444,19 @@ public class ModelManager {
     }
 
     public static void deleteModel(String modelName) throws Exception {
+        deleteModel(modelName, false);
+    }
+
+    /** Returns whether a model was deleted. */
+    public static boolean deleteModel(String modelName, boolean ifExists) throws Exception {
         MetadataAccess db = MetadataAccessFactory.getInstance();
-        Model model = getRequiredModel(db, modelName);
+        Model model = db.getModel(modelName);
+        if (model == null) {
+            if (ifExists) {
+                return false;
+            }
+            throw new IllegalArgumentException("model not exists: " + modelName);
+        }
 
         List<Service> services = db.getServiceListByModelName(modelName);
         if (!services.isEmpty()) {
@@ -463,6 +474,7 @@ public class ModelManager {
         db.hdfsDeletePath(modelConfig.getPath());
 
         db.deleteModel(modelName);
+        return true;
     }
 
     public static CompletableFuture<Void> watchCheckpointCompletion(List<CheckpointInfo> checkpointInfos) {

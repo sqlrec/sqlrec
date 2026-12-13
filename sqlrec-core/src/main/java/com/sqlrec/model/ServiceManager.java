@@ -181,10 +181,18 @@ public class ServiceManager {
     }
 
     public static void deleteService(String serviceName) {
+        deleteService(serviceName, false);
+    }
+
+    /** Returns whether a service was deleted. */
+    public static boolean deleteService(String serviceName, boolean ifExists) {
         serviceName = ResourceNames.normalize(serviceName);
         MetadataAccess db = MetadataAccessFactory.getInstance();
         Service service = db.getService(serviceName);
         if (service == null) {
+            if (ifExists) {
+                return false;
+            }
             throw new IllegalArgumentException("service not exists: " + serviceName);
         }
         if (!StringUtils.isEmpty(service.getYaml())) {
@@ -192,5 +200,6 @@ public class ServiceManager {
         }
         db.deleteService(serviceName);
         serviceConfigCache.invalidate(serviceName);
+        return true;
     }
 }

@@ -44,6 +44,18 @@ final class ResourceCommandExecutor {
             SqlFunctionCache.invalidateAll();
             return message("drop sql function success");
         }
+        if (node instanceof SqlDropModel command) {
+            if (ModelManager.deleteModel(command.getModelName().getSimple(), command.isIfExists())) {
+                CacheManager.invalidateAll();
+            }
+            return message("drop model success");
+        }
+        if (node instanceof SqlDropService command) {
+            if (ServiceManager.deleteService(command.getServiceName().getSimple(), command.isIfExists())) {
+                CacheManager.invalidateAll();
+            }
+            return message("drop service success");
+        }
 
         SqlProcessResult result = executeModelOrServiceCommand(node, defaultSchema);
         if (result != null) {
@@ -65,10 +77,6 @@ final class ResourceCommandExecutor {
             List<CheckpointInfo> checkpoints = ModelManager.exportModel(command, defaultSchema);
             return ModelSqlProcessResult.msg("export model success", MESSAGE_FIELD, checkpoints);
         }
-        if (node instanceof SqlDropModel command) {
-            ModelManager.deleteModel(command.getModelName().getSimple());
-            return message("drop model success");
-        }
         if (node instanceof SqlAlterModelDropCheckpoint command) {
             return dropCheckpoint(command);
         }
@@ -76,10 +84,6 @@ final class ResourceCommandExecutor {
             String serviceName = ServiceManager.createService(command);
             return ServiceSqlProcessResult.msg(
                     "create service success", MESSAGE_FIELD, serviceName);
-        }
-        if (node instanceof SqlDropService command) {
-            ServiceManager.deleteService(command.getServiceName().getSimple());
-            return message("drop service success");
         }
         return null;
     }
