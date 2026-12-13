@@ -4,8 +4,10 @@ import com.sqlrec.common.config.Consts;
 import com.sqlrec.common.config.SqlRecConfigs;
 import com.sqlrec.common.utils.MetricsUtils;
 import com.sqlrec.common.utils.SilenceLoggers;
+import com.sqlrec.executor.ModelSqlProcessResult;
 import com.sqlrec.executor.SqlExecutor;
 import com.sqlrec.executor.SqlProcessResult;
+import com.sqlrec.model.ModelManager;
 import com.sqlrec.schema.CalciteSchemaFactory;
 import com.sqlrec.frontend.utils.ThriftUtils;
 import com.sqlrec.sql.parser.SqlRecSqlParser;
@@ -17,7 +19,9 @@ import org.apache.thrift.TException;
 import org.junit.jupiter.api.Test;
 import org.mockito.MockedConstruction;
 
+import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
@@ -76,6 +80,56 @@ class SessionManagerRoutingTest {
             assertTrue(operationStatus.getErrorMessage().contains(fetchStatus.getErrorMessage()));
             verify(session.executor).parseStatement("SELECT FROM");
             verifyNoMoreInteractions(session.executor, session.proxy);
+        }
+    }
+
+    @Test
+    void fetchingModelResultWhileRunningLeavesTheSuccessRowForRetry() throws Exception {
+        try (Session session = new Session(); var models = mockStatic(ModelManager.class)) {
+            CompletableFuture<Void> completion = new CompletableFuture<>();
+            models.when(() -> ModelManager.watchCheckpointCompletion(anyList())).thenReturn(completion);
+            String sql = "TRAIN MODEL rank_model CHECKPOINT='v1'";
+            var modelResult = ModelSqlProcessResult.msg("train model success", "msg", List.of());
+            when(session.executor.executeSqlAsync(any(SqlNode.class), eq(sql))).thenReturn(modelResult);
+            var operation = session.manager.executeStatement(new TExecuteStatementReq(session.handle, sql))
+                    .getOperationHandle();
+            var fetch = new TFetchResultsReq(operation, TFetchOrientation.FETCH_NEXT, 1);
+
+            var pending = session.manager.fetchResults(fetch);
+            assertEquals(TStatusCode.ERROR_STATUS, pending.getStatus().getStatusCode());
+            assertTrue(pending.getStatus().getErrorMessage().contains("still running"));
+            assertFalse(pending.isSetResults());
+            assertEquals(TOperationState.RUNNING_STATE, session.manager.getOperationStatus(
+                    new TGetOperationStatusReq(operation)).getOperationState());
+
+            completion.complete(null);
+            var result = session.manager.fetchResults(fetch);
+            assertEquals(TStatusCode.SUCCESS_STATUS, result.getStatus().getStatusCode());
+            assertEquals(0, result.getResults().getStartRowOffset());
+            assertEquals(List.of("train model success"), result.getResults().getColumns().get(0).getStringVal().getValues());
+            assertFalse(result.isHasMoreRows());
+        }
+    }
+
+    @Test
+    void fetchingFailedModelResultBeforePollingReturnsTheTaskError() throws Exception {
+        try (Session session = new Session(); var models = mockStatic(ModelManager.class)) {
+            CompletableFuture<Void> completion = new CompletableFuture<>();
+            models.when(() -> ModelManager.watchCheckpointCompletion(anyList())).thenReturn(completion);
+            String sql = "EXPORT MODEL rank_model CHECKPOINT='v1'";
+            var modelResult = ModelSqlProcessResult.msg("export model success", "msg", List.of());
+            when(session.executor.executeSqlAsync(any(SqlNode.class), eq(sql))).thenReturn(modelResult);
+            var operation = session.manager.executeStatement(new TExecuteStatementReq(session.handle, sql))
+                    .getOperationHandle();
+            completion.completeExceptionally(new IllegalStateException("export job failed"));
+
+            var result = session.manager.fetchResults(new TFetchResultsReq(operation, TFetchOrientation.FETCH_NEXT, 1));
+            assertEquals(TStatusCode.ERROR_STATUS, result.getStatus().getStatusCode());
+            assertFalse(result.isSetResults());
+            assertTrue(result.getStatus().getErrorMessage().contains("export job failed"));
+            var status = session.manager.getOperationStatus(new TGetOperationStatusReq(operation));
+            assertEquals(TOperationState.ERROR_STATE, status.getOperationState());
+            assertTrue(status.getErrorMessage().contains("export job failed"));
         }
     }
 

@@ -60,6 +60,9 @@ public class SqlOperation implements AutoCloseable {
         if (orientation != TFetchOrientation.FETCH_NEXT) {
             throw new UnsupportedOperationException("Only FETCH_NEXT is supported for local SQL results");
         }
+        if (!checkCompletion()) {
+            throw new IllegalStateException("Operation is still running. Check operation status before fetching results.");
+        }
         return fetchSqlPage(maxRows > 0 ? maxRows : Long.MAX_VALUE);
     }
 
@@ -144,10 +147,18 @@ public class SqlOperation implements AutoCloseable {
             return TOperationState.ERROR_STATE;
         }
         try {
-            return coreResult.isCompleted() ? TOperationState.FINISHED_STATE : TOperationState.RUNNING_STATE;
-        } catch (Exception e) {
-            fail(e);
+            return checkCompletion() ? TOperationState.FINISHED_STATE : TOperationState.RUNNING_STATE;
+        } catch (Exception failure) {
             return TOperationState.ERROR_STATE;
+        }
+    }
+
+    private boolean checkCompletion() throws Exception {
+        try {
+            return coreResult.isCompleted();
+        } catch (Exception failure) {
+            fail(failure);
+            throw failure;
         }
     }
 
