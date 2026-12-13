@@ -7,6 +7,7 @@ import org.apache.calcite.sql.type.SqlTypeName;
 import org.apache.calcite.util.TimestampString;
 import org.apache.hadoop.hive.common.type.TimestampTZ;
 
+import java.lang.reflect.Array;
 import java.sql.Timestamp;
 import java.time.Instant;
 import java.time.LocalDateTime;
@@ -18,6 +19,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.stream.IntStream;
 
 public final class ResultValueFormatter {
     private static final ZoneId UTC = ZoneId.of("UTC");
@@ -25,6 +27,8 @@ public final class ResultValueFormatter {
             .appendPattern("uuuu-MM-dd HH:mm:ss")
             .appendFraction(ChronoField.NANO_OF_SECOND, 0, 9, true)
             .toFormatter(Locale.ROOT);
+
+    private enum Format { REST, CLI, THRIFT }
 
     private ResultValueFormatter() {
     }
@@ -45,52 +49,61 @@ public final class ResultValueFormatter {
         return new TimestampTZ(Instant.ofEpochMilli(millis).atZone(UTC)).toString();
     }
 
+    static String formatTime(Object value) {
+        int millis = (Integer) CalciteValueUtils.toCalcite(value, SqlTypeName.TIME);
+        return DateTimeUtils.unixTimeToString(millis, millis % 1_000 == 0 ? 0 : 3);
+    }
+
     static Object forRest(Object value, RelDataType type) {
-        return format(value, type, true);
+        return format(value, type, Format.REST);
     }
 
     public static Object forCli(Object value, RelDataType type) {
-        return format(value, type, false);
+        return format(value, type, Format.CLI);
     }
 
-    private static Object format(Object value, RelDataType type, boolean formatDateAndTime) {
+    static Object forThrift(Object value, RelDataType type) {
+        return format(value, type, Format.THRIFT);
+    }
+
+    private static Object format(Object value, RelDataType type, Format format) {
         if (value == null || type == null) {
             return value;
         }
         switch (type.getSqlTypeName()) {
             case TIMESTAMP:
                 String timestamp = formatTimestamp(value);
-                // Hive JDBC renders whole seconds with a .0 suffix, like java.sql.Timestamp.
-                return timestamp.indexOf('.') < 0 ? timestamp + ".0" : timestamp;
+                // Hive JDBC renders whole seconds with .0 after decoding the Thrift timestamp text.
+                return format != Format.THRIFT && timestamp.indexOf('.') < 0 ? timestamp + ".0" : timestamp;
             case TIMESTAMP_WITH_LOCAL_TIME_ZONE:
                 return formatTimestampInstant(value);
             case DATE:
-                if (!formatDateAndTime) {
+                if (format == Format.CLI) {
                     return value;
                 }
                 return value instanceof Number days
                         ? DateTimeUtils.unixDateToString(days.intValue()) : value.toString();
             case TIME:
-                if (!formatDateAndTime) {
+                if (format == Format.CLI) {
                     return value;
                 }
-                if (value instanceof Number millis) {
-                    int time = millis.intValue();
-                    return DateTimeUtils.unixTimeToString(time, time % 1_000 == 0 ? 0 : 3);
-                }
-                return value.toString();
+                return format == Format.THRIFT || value instanceof Number ? formatTime(value) : value.toString();
             case ARRAY:
                 if (value instanceof List<?> elements) {
                     return elements.stream()
-                            .map(element -> format(element, type.getComponentType(), formatDateAndTime)).toList();
+                            .map(element -> format(element, type.getComponentType(), format)).toList();
+                }
+                if (format == Format.THRIFT && value.getClass().isArray()) {
+                    return IntStream.range(0, Array.getLength(value))
+                            .mapToObj(index -> format(Array.get(value, index), type.getComponentType(), format)).toList();
                 }
                 return value;
             case MAP:
                 if (value instanceof Map<?, ?> entries) {
                     Map<Object, Object> formatted = new LinkedHashMap<>();
                     entries.forEach((key, element) -> formatted.put(
-                            format(key, type.getKeyType(), formatDateAndTime),
-                            format(element, type.getValueType(), formatDateAndTime)));
+                            format(key, type.getKeyType(), format),
+                            format(element, type.getValueType(), format)));
                     return formatted;
                 }
                 return value;

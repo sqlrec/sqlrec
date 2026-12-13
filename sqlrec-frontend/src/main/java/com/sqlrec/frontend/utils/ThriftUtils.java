@@ -1,8 +1,10 @@
 package com.sqlrec.frontend.utils;
 
+import com.google.gson.Gson;
 import com.sqlrec.common.utils.JsonUtils;
 import org.apache.calcite.linq4j.Enumerable;
 import org.apache.calcite.linq4j.Enumerator;
+import org.apache.calcite.rel.type.RelDataType;
 import org.apache.calcite.rel.type.RelDataTypeField;
 import org.apache.calcite.sql.type.SqlTypeName;
 import org.apache.calcite.util.DateString;
@@ -28,10 +30,12 @@ public class ThriftUtils {
     private static final ColumnType FLOAT_COLUMN_TYPE = new ColumnType(TTypeId.FLOAT_TYPE, DOUBLE_COLUMN);
     private static final ColumnType JSON_COLUMN_TYPE =
             new ColumnType(TTypeId.STRING_TYPE, stringColumn(JsonUtils::toJson));
+    private static final Gson COLLECTION_JSON = JsonUtils.getGson().newBuilder().serializeNulls().create();
     private static final Map<SqlTypeName, ColumnType> COLUMN_TYPES = Map.ofEntries(
             Map.entry(SqlTypeName.VARCHAR, new ColumnType(TTypeId.STRING_TYPE, STRING_COLUMN)),
             Map.entry(SqlTypeName.CHAR, new ColumnType(TTypeId.CHAR_TYPE, STRING_COLUMN)),
             Map.entry(SqlTypeName.DATE, new ColumnType(TTypeId.DATE_TYPE, stringColumn(ThriftUtils::formatDate))),
+            Map.entry(SqlTypeName.TIME, new ColumnType(TTypeId.STRING_TYPE, stringColumn(ResultValueFormatter::formatTime))),
             Map.entry(SqlTypeName.TIMESTAMP,
                     new ColumnType(TTypeId.TIMESTAMP_TYPE, stringColumn(ResultValueFormatter::formatTimestamp))),
             Map.entry(SqlTypeName.TIMESTAMP_WITH_LOCAL_TIME_ZONE,
@@ -97,7 +101,17 @@ public class ThriftUtils {
     }
 
     private static ColumnType columnType(RelDataTypeField field) {
-        return COLUMN_TYPES.getOrDefault(field.getType().getSqlTypeName(), JSON_COLUMN_TYPE);
+        RelDataType type = field.getType();
+        return switch (type.getSqlTypeName()) {
+            case ARRAY -> collectionColumn(TTypeId.ARRAY_TYPE, type);
+            case MAP -> collectionColumn(TTypeId.MAP_TYPE, type);
+            default -> COLUMN_TYPES.getOrDefault(type.getSqlTypeName(), JSON_COLUMN_TYPE);
+        };
+    }
+
+    private static ColumnType collectionColumn(TTypeId typeId, RelDataType type) {
+        // Hive's collection metadata describes values transmitted as JSON text.
+        return new ColumnType(typeId, stringColumn(value -> COLLECTION_JSON.toJson(ResultValueFormatter.forThrift(value, type))));
     }
 
     private static IntFunction<ResultColumn<?>> stringColumn(Function<Object, String> converter) {

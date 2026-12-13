@@ -118,7 +118,7 @@ class JdbcResultTypesTest {
 
     @Test
     @Timeout(30)
-    void hiveJdbcReadsTypedMetadataValuesAndJsonFallbacks() throws Exception {
+    void hiveJdbcReadsTypedMetadataAndJsonCollections() throws Exception {
         CalciteSchema schema = CalciteSchema.createRootSchema(false);
         schema.add(Consts.DEFAULT_SCHEMA_NAME, new AbstractSchema());
         CalciteSchemaFactory.setGlobalSchema(schema);
@@ -139,9 +139,8 @@ class JdbcResultTypesTest {
                     assertEquals(4, metadata.getScale(2));
                     assertEquals(Types.DATE, metadata.getColumnType(3));
                     assertEquals(Types.TIMESTAMP, metadata.getColumnType(4));
-                    for (int index : List.of(5, 6)) {
-                        assertEquals(Types.VARCHAR, metadata.getColumnType(index));
-                    }
+                    assertEquals(Types.ARRAY, metadata.getColumnType(5));
+                    assertEquals(Types.JAVA_OBJECT, metadata.getColumnType(6));
                     assertEquals(Types.BIGINT, metadata.getColumnType(7));
 
                     assertTrue(rows.next());
@@ -152,6 +151,52 @@ class JdbcResultTypesTest {
                     assertEquals("[7,null]", rows.getString(5));
                     assertEquals(Map.of("count", 3L), JsonUtils.parseJsonToMap(rows.getString(6)));
                     assertEquals(0, rows.getLong(7));
+                    assertTrue(rows.wasNull());
+                    assertFalse(rows.next());
+                }
+            });
+        } finally {
+            CalciteSchemaFactory.setGlobalSchema(null);
+        }
+    }
+
+    @Test
+    @Timeout(30)
+    void hiveJdbcReadsClockTimesAndNestedTemporalValuesAsText() throws Exception {
+        CalciteSchema schema = CalciteSchema.createRootSchema(false);
+        schema.add(Consts.DEFAULT_SCHEMA_NAME, new AbstractSchema());
+        CalciteSchemaFactory.setGlobalSchema(schema);
+        try {
+            withHiveConnection(connection -> {
+                try (var statement = connection.createStatement();
+                     var rows = statement.executeQuery("""
+                             SELECT TIME '00:00:00' AS midnight, TIME '23:59:59.999' AS late_time,
+                                    CAST(NULL AS TIME) AS missing_time,
+                                    ARRAY[DATE '1969-12-31', DATE '2020-01-01', CAST(NULL AS DATE)] AS days,
+                                    MAP[DATE '2020-01-01', ARRAY[TIMESTAMP '2020-01-01 12:34:56', CAST(NULL AS TIMESTAMP)],
+                                        DATE '2020-01-02', CAST(NULL AS TIMESTAMP ARRAY)] AS times_by_day,
+                                    ARRAY[TIME '01:02:03.040', CAST(NULL AS TIME(3))] AS clock_times,
+                                    CAST(NULL AS DATE ARRAY) AS missing_days
+                             """)) {
+                    var metadata = rows.getMetaData();
+                    assertEquals(Types.VARCHAR, metadata.getColumnType(1));
+                    assertEquals(Types.VARCHAR, metadata.getColumnType(2));
+                    assertEquals(Types.ARRAY, metadata.getColumnType(4));
+                    assertEquals(Types.JAVA_OBJECT, metadata.getColumnType(5));
+                    assertEquals(Types.ARRAY, metadata.getColumnType(6));
+
+                    assertTrue(rows.next());
+                    assertEquals("00:00:00", rows.getString("midnight"));
+                    assertEquals("23:59:59.999", rows.getString("late_time"));
+                    assertNull(rows.getString("missing_time"));
+                    assertTrue(rows.wasNull());
+                    assertEquals("[\"1969-12-31\",\"2020-01-01\",null]", rows.getObject("days"));
+                    assertEquals(JsonParser.parseString("""
+                                    {"2020-01-01":["2020-01-01 12:34:56",null],"2020-01-02":null}
+                                    """),
+                            JsonParser.parseString(rows.getString("times_by_day")));
+                    assertEquals("[\"01:02:03.040\",null]", rows.getString("clock_times"));
+                    assertNull(rows.getObject("missing_days"));
                     assertTrue(rows.wasNull());
                     assertFalse(rows.next());
                 }
@@ -243,7 +288,7 @@ class JdbcResultTypesTest {
                     assertTrue(rows.next());
                     assertEquals(9007199254740993L, rows.getLong("id"));
                     assertEquals(Date.valueOf("2024-02-29"), rows.getDate("day_value"));
-                    assertEquals("45296123", rows.getString("clock_value"));
+                    assertEquals(restRow.get("clock_value").getAsString(), rows.getString("clock_value"));
                     assertEquals(Timestamp.valueOf("2024-02-29 12:34:56.123"), rows.getTimestamp("event_time"));
                     var zonedTime = assertInstanceOf(TimestampTZ.class, rows.getObject("zoned_time"));
                     assertEquals(Instant.ofEpochMilli(-877), zonedTime.getZonedDateTime().toInstant());
