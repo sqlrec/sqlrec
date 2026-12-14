@@ -56,7 +56,11 @@ public class PipelineConfigUtils {
 
         List<String> labelColumns = FieldTypeUtils.parseCsvList(
                 model.getParams() == null ? null : model.getParams().get(Config.LABEL_COLUMNS.getKey()));
-        config.add("feature_columns", toJsonArray(getFeatureNames(model, modelType, labelColumns)));
+        List<String> featureColumns = getFeatureNames(model, modelType, labelColumns);
+        if (featureColumns.isEmpty()) {
+            throw new IllegalArgumentException(GbdtModelBase.MISSING_FEATURE_COLUMNS);
+        }
+        config.add("feature_columns", toJsonArray(featureColumns));
         config.add("categorical_features", toJsonArray(resolveCategoricalFeatures(model, modelType, labelColumns)));
 
         config.add("params", buildParams(params, modelType));

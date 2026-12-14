@@ -73,7 +73,7 @@ def train(config: dict) -> None:
     model_dir = config["model_dir"]
     base_model_dir = config.get("base_model_dir", "")
     label_col = config["label_columns"]
-    feature_cols = list(config.get("feature_columns", []))
+    feature_cols = config.get("feature_columns")
     categorical_features = list(config.get("categorical_features", []))
     params_block = config.get("params", {})
 

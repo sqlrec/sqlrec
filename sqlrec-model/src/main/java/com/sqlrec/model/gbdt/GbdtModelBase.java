@@ -23,6 +23,8 @@ import java.util.Map;
  */
 public abstract class GbdtModelBase implements ModelController {
 
+    static final String MISSING_FEATURE_COLUMNS = "GBDT model must declare at least one feature column besides the label";
+
     private final ModelType modelType;
 
     protected GbdtModelBase(ModelType modelType) {
@@ -62,13 +64,16 @@ public abstract class GbdtModelBase implements ModelController {
         if (model.getInputFields().stream().noneMatch(field -> labelCol.equals(field.getName()))) {
             return "Label column '" + labelCol + "' not found in input_fields";
         }
+        List<FieldSchema> features = model.getInputFields().stream()
+                .filter(field -> !labelCol.equals(field.getName()))
+                .toList();
+        if (features.isEmpty()) {
+            return MISSING_FEATURE_COLUMNS;
+        }
 
         // Validate feature field types.
         List<String> unsupported = new ArrayList<>();
-        for (FieldSchema f : model.getInputFields()) {
-            if (labelCol.equals(f.getName())) {
-                continue;
-            }
+        for (FieldSchema f : features) {
             String error = validateFeatureType(f.getName(), f.getType());
             if (error != null) {
                 unsupported.add(error);

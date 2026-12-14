@@ -45,6 +45,19 @@ class GbdtValidationTest {
     }
 
     @Test
+    void allBackendsRequireAFeatureBeyondTheLabelForCreationAndTraining() {
+        ModelConf model = model("y1", "binary");
+        model.setInputFields(List.of(new FieldSchema("y1", "INT")));
+        ModelTrainConf train = new ModelTrainConf();
+        String message = "GBDT model must declare at least one feature column besides the label";
+        for (GbdtModelBase backend : List.of(new LightGBMModel(), new XGBoostModel(), new CatBoostModel())) {
+            assertEquals(message, backend.checkModel(model));
+            assertEquals(message, assertThrows(IllegalArgumentException.class,
+                    () -> backend.genModelTrainK8sYaml(model, train)).getMessage());
+        }
+    }
+
+    @Test
     void allOperationsRejectChangesToLabelsAndModelType() {
         for (GbdtModelBase backend : List.of(new LightGBMModel(), new XGBoostModel(), new CatBoostModel())) {
             ModelConf model = model("y1", "binary");

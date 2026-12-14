@@ -1,6 +1,7 @@
 """GBDT training data loading and feature validation tests."""
 
 from pathlib import Path
+import logging
 import runpy
 import sys
 import tempfile
@@ -13,7 +14,7 @@ import pyarrow as pa
 import pyarrow.parquet as pq
 
 from common import filesystem
-from common.training_data import validate_float_features
+from common.training_data import load_float_training_data, validate_float_features
 
 
 class TrainingInputsCaptured(Exception):
@@ -21,6 +22,14 @@ class TrainingInputsCaptured(Exception):
 
 
 class ParquetTrainingDataTest(unittest.TestCase):
+    def test_missing_or_empty_feature_config_is_rejected_before_reading_data(self):
+        for feature_config in ({}, {"feature_columns": []}, {"feature_columns": None}):
+            with self.subTest(feature_config=feature_config), patch.object(filesystem, "read_parquet_table") as read:
+                config = {"train_input_path": "/data", **feature_config}
+                with self.assertRaisesRegex(ValueError, "feature_columns must be a non-empty list"):
+                    load_float_training_data(config, "label", "LightGBM", logging.getLogger(__name__))
+                read.assert_not_called()
+
     def test_all_trainers_ignore_unused_columns_that_differ_between_files(self):
         old = pa.table({"ctr": [0.25], "trace_id": ["r1"], "price": [10.0], "label": [0]})
         new = pa.table({"label": [1], "price": [20.0], "ctr": [0.5], "trace_id": [2], "source": ["feed"]})

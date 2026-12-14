@@ -6,10 +6,10 @@ from logging import Logger
 from common import filesystem
 
 
-def load_training_table(path: str, label_col: str, feature_cols: list[str]):
-    """Project configured inputs before concatenation, or read all columns to infer features."""
-    if not feature_cols:
-        return filesystem.read_parquet_table(path)
+def load_training_table(path: str, label_col: str, feature_cols: list[str] | None):
+    """Read only the declared features and label from the training files."""
+    if not isinstance(feature_cols, list) or not feature_cols:
+        raise ValueError("feature_columns must be a non-empty list")
     columns = list(dict.fromkeys([*feature_cols, label_col]))
     return filesystem.read_parquet_table(path, columns=columns)
 
@@ -17,7 +17,7 @@ def load_training_table(path: str, label_col: str, feature_cols: list[str]):
 def load_float_training_data(config: dict, label_col: str, model_name: str, logger: Logger):
     """Load labeled training data and validate the selected float features."""
     path = config["train_input_path"]
-    feature_cols = list(config.get("feature_columns", []))
+    feature_cols = config.get("feature_columns")
     logger.info("Loading training data from %s", path)
     frame = filesystem.to_pandas(load_training_table(path, label_col, feature_cols))
     logger.info("Loaded %d rows, columns=%s", len(frame), list(frame.columns))
@@ -32,8 +32,6 @@ def load_float_training_data(config: dict, label_col: str, model_name: str, logg
 def resolve_feature_columns(columns, label_col: str, feature_cols: list[str]) -> list[str]:
     if label_col not in columns:
         raise ValueError(f"Label column '{label_col}' not found in training data")
-    if not feature_cols:
-        feature_cols = [c for c in columns if c != label_col]
     missing = [c for c in feature_cols if c not in columns]
     if missing:
         raise ValueError(f"Feature columns missing in data: {missing}")
