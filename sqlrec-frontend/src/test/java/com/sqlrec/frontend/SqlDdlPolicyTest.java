@@ -15,12 +15,15 @@ import org.apache.calcite.jdbc.CalciteSchema;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 import org.mockito.MockedStatic;
 import picocli.CommandLine;
 
 import java.io.ByteArrayOutputStream;
 import java.io.PrintStream;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
 
@@ -69,6 +72,58 @@ class SqlDdlPolicyTest {
                 """);
         assertNull(allowed.getData().get(0).getMsg());
         assertNotNull(metadata.getTable("default", "items"));
+    }
+
+    @Test
+    void restBatchReportsAnUnfinishedFunctionOnItsLastStatement() throws Exception {
+        SqlRecConfigs.SQL_SCHEMA_DDL_ENABLED.setDefaultValue(true);
+        var executor = new SqlExecutor();
+        executor.executeSql("CREATE SQL FUNCTION batch_rank");
+        executor.executeSql("RETURN SELECT 1 AS id");
+        var original = metadata.getSqlFunction("batch_rank").getSqlList();
+
+        var results = RestSqlExecutor.execute("""
+                {"sqls":["CREATE OR REPLACE SQL FUNCTION batch_rank",
+                         "CACHE TABLE candidates AS SELECT 2 AS id", " "]}
+                """).getData();
+
+        assertEquals(3, results.size());
+        assertNull(results.get(0).getMsg());
+        assertEquals("sqls[1] failed: SQL function not terminated with RETURN statement", results.get(1).getMsg());
+        assertNull(results.get(1).getData());
+        assertEquals("sqls[2] is null or empty; skipped execution", results.get(2).getMsg());
+        assertEquals(original, metadata.getSqlFunction("batch_rank").getSqlList());
+
+        var complete = RestSqlExecutor.execute("""
+                {"sqls":["CREATE OR REPLACE SQL FUNCTION batch_rank", "RETURN SELECT 2 AS id"]}
+                """).getData();
+        assertNull(complete.getLast().getMsg());
+        assertNotEquals(original, metadata.getSqlFunction("batch_rank").getSqlList());
+    }
+
+    @Test
+    void cliBatchesFailWhenFunctionIsMissingItsFinalReturn(@TempDir Path directory) throws Exception {
+        SqlRecConfigs.SQL_SCHEMA_DDL_ENABLED.setDefaultValue(true);
+        String incomplete = "CREATE SQL FUNCTION batch_rank; CACHE TABLE candidates AS SELECT 2 AS id;";
+        Path file = directory.resolve("batch.sql");
+        Files.writeString(file, incomplete);
+
+        PrintStream previousError = System.err;
+        ByteArrayOutputStream error = new ByteArrayOutputStream();
+        try (PrintStream captured = new PrintStream(error, true, StandardCharsets.UTF_8)) {
+            System.setErr(captured);
+            assertEquals(1, new CommandLine(new Cli()).execute("-e", incomplete));
+            assertTrue(error.toString(StandardCharsets.UTF_8).contains("SQL function not terminated with RETURN statement"));
+            error.reset();
+            assertEquals(1, new CommandLine(new Cli()).execute("-f", file.toString()));
+            assertTrue(error.toString(StandardCharsets.UTF_8).contains("SQL function not terminated with RETURN statement"));
+            assertNull(metadata.getSqlFunction("batch_rank"));
+
+            assertEquals(0, new CommandLine(new Cli()).execute("-e", incomplete + " RETURN candidates;"));
+            assertNotNull(metadata.getSqlFunction("batch_rank"));
+        } finally {
+            System.setErr(previousError);
+        }
     }
 
     @Test

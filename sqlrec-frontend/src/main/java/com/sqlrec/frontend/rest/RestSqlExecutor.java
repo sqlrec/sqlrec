@@ -30,16 +30,20 @@ public class RestSqlExecutor {
         SqlExecutor sqlExecutor = new SqlExecutor();
         sqlExecutor.setExecuteParams(request.getParams());
 
+        int lastStatement = sqls.size() - 1;
+        while (lastStatement >= 0 && StringUtils.isBlank(sqls.get(lastStatement))) {
+            lastStatement--;
+        }
         List<ExecuteData> results = new ArrayList<>(sqls.size());
         for (int index = 0; index < sqls.size(); index++) {
-            results.add(executeSingleSql(sqlExecutor, sqls.get(index), index));
+            results.add(executeSingleSql(sqlExecutor, sqls.get(index), index, index == lastStatement));
         }
         ExecuteDataList response = new ExecuteDataList();
         response.setData(results);
         return response;
     }
 
-    private static ExecuteData executeSingleSql(SqlExecutor sqlExecutor, String sql, int index) {
+    private static ExecuteData executeSingleSql(SqlExecutor sqlExecutor, String sql, int index, boolean lastStatement) {
         ExecuteData executeData = new ExecuteData();
 
         long start = System.nanoTime();
@@ -51,6 +55,9 @@ public class RestSqlExecutor {
                 return executeData;
             }
             CacheTable result = sqlExecutor.executeSql(sql);
+            if (lastStatement) {
+                sqlExecutor.requireCompleteFunctionDefinition();
+            }
             executeData.setData(RestUtils.resultRows(
                     result.scan(null),
                     result.getDataFields(),

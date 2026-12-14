@@ -87,14 +87,22 @@ public class Cli implements Callable<Integer> {
 
     // ===================== Batch / interactive execution =====================
 
-    private int executeStatements(SqlExecutor sqlExecutor, String text, boolean failFast) {
+    private int executeStatements(SqlExecutor sqlExecutor, String text, boolean batch) {
         int exitCode = 0;
         for (String stmt : SqlStatementUtils.splitStatements(text)) {
             if (!runSql(sqlExecutor, stmt)) {
-                exitCode = 1;
-                if (failFast) {
-                    break;
+                if (batch) {
+                    return 1;
                 }
+                exitCode = 1;
+            }
+        }
+        if (batch) {
+            try {
+                sqlExecutor.requireCompleteFunctionDefinition();
+            } catch (IllegalStateException failure) {
+                System.err.println("exec error: " + failure.getMessage());
+                return 1;
             }
         }
         return exitCode;

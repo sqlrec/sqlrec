@@ -104,6 +104,13 @@ public class SqlExecutor {
         return executeSqlAsync(parseStatement(sql), sql);
     }
 
+    /** Checks that a batch did not end in the middle of a SQL function definition. */
+    public synchronized void requireCompleteFunctionDefinition() {
+        if (functionCompiler != null) {
+            throw new IllegalStateException("SQL function not terminated with RETURN statement");
+        }
+    }
+
     /** Parses a statement in this session, abandoning an unfinished function on error. */
     public synchronized SqlNode parseStatement(String sql) throws Exception {
         try {
