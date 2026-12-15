@@ -185,20 +185,50 @@ class TzrecConfigurationTest {
     }
 
     @Test
-    void serviceInheritsModelResourcesAndAllowsOverrides() {
+    void serviceUrlInheritsModelNamespaceWithoutChangingDeploymentInputs() {
+        assertServiceUrl(Map.of(), "model-ns");
+    }
+
+    @Test
+    void serviceUrlUsesServiceNamespaceWithoutChangingDeploymentInputs() {
+        assertServiceUrl(Map.of("NAMESPACE", "service-ns"), "service-ns");
+    }
+
+    private void assertServiceUrl(Map<String, String> overrides, String namespace) {
         ModelConf model = model("tzrec.wide_and_deep");
         model.getParams().putAll(Map.of("image", "unused/model", "replicas", "8", "pod_cpu_cores", "9", "NAMESPACE", "model-ns"));
-        ServiceConf service = new ServiceConf();
-        service.setId("stage-service"); service.setModelCheckpointDir("/tmp/stage/v1_export");
-        service.setParams(Map.of("replicas", "2", "pod_cpu_cores", "3", "image", "runtime/service", "unused", "bad"));
+        Map<String, String> modelParams = Map.copyOf(model.getParams());
+        Map<String, String> serviceParams = new HashMap<>(Map.of(
+                "replicas", "2", "pod_cpu_cores", "3", "image", "runtime/service", "unused", "bad"));
+        serviceParams.putAll(overrides);
+        serviceParams = Map.copyOf(serviceParams);
+        ServiceConf service = service(serviceParams);
         WideAndDeepModel controller = new WideAndDeepModel();
-        assertTrue(controller.getServiceUrl(model, service).contains(".model-ns.svc."));
+
+        assertEquals("http://stage-service." + namespace + ".svc.cluster.local:80/predict",
+                controller.getServiceUrl(model, service));
+        assertSame(serviceParams, service.getParams());
+        assertEquals(modelParams, model.getParams());
+
+        ServiceConf deploymentOnly = service(serviceParams);
+        String directYaml = controller.getServiceK8sYaml(model, deploymentOnly);
         String yaml = controller.getServiceK8sYaml(model, service);
+        assertEquals(directYaml, yaml);
+        assertEquals(deploymentOnly.getParams(), service.getParams());
+        assertEquals(namespace, service.getParams().get("NAMESPACE"));
         assertTrue(yaml.contains("replicas: 2"));
         assertTrue(yaml.contains("cpu: \"3\""));
         assertFalse(yaml.contains("unused/model"));
         assertTrue(yaml.contains("runtime/service:"));
         assertFalse(yaml.contains("TORCH_MANUAL_SEED"));
+    }
+
+    private ServiceConf service(Map<String, String> params) {
+        ServiceConf service = new ServiceConf();
+        service.setId("stage-service");
+        service.setModelCheckpointDir("/tmp/stage/v1_export");
+        service.setParams(params);
+        return service;
     }
 
     @Test

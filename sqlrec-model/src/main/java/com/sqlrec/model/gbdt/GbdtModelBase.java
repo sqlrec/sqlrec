@@ -154,7 +154,7 @@ public abstract class GbdtModelBase implements ModelController {
 
     @Override
     public String getServiceUrl(ModelConf model, ServiceConf serviceConf) {
-        return GbdtK8sYamlUtils.getServiceUrl(serviceConf);
+        return GbdtK8sYamlUtils.getServiceUrl(serviceConf.getId(), serviceConf.getParams());
     }
 
     @Override

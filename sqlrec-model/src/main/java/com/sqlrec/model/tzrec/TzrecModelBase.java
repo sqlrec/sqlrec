@@ -62,8 +62,8 @@ public abstract class TzrecModelBase implements ModelController {
 
     @Override
     public String getServiceUrl(ModelConf model, ServiceConf serviceConf) {
-        serviceConf.setParams(ModelConfigUtils.mergeParams(model.getParams(), serviceConf.getParams()));
-        return TzrecK8sYamlUtils.getServiceUrl(serviceConf);
+        Map<String, String> params = ModelConfigUtils.mergeParams(model.getParams(), serviceConf.getParams());
+        return TzrecK8sYamlUtils.getServiceUrl(serviceConf.getId(), params);
     }
 
     @Override

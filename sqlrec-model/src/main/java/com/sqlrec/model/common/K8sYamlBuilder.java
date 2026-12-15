@@ -1,7 +1,6 @@
 package com.sqlrec.model.common;
 
 import com.sqlrec.common.config.ModelConfigs;
-import com.sqlrec.common.model.ServiceConf;
 import io.fabric8.kubernetes.api.model.ConfigMap;
 import io.fabric8.kubernetes.api.model.ConfigMapBuilder;
 import io.fabric8.kubernetes.api.model.Container;
@@ -220,10 +219,9 @@ public class K8sYamlBuilder {
         return mergedYaml.toString();
     }
 
-    public static String getServiceUrl(ServiceConf serviceConf) {
-        String namespace = ModelConfigs.NAMESPACE
-                .getValueWithEnvFallback(serviceConf.getParams());
-        return "http://" + serviceConf.getId() + "." + namespace + ".svc.cluster.local:80/predict";
+    public static String getServiceUrl(String serviceId, Map<String, String> params) {
+        String namespace = ModelConfigs.NAMESPACE.getValueWithEnvFallback(params);
+        return "http://" + serviceId + "." + namespace + ".svc.cluster.local:80/predict";
     }
 
     protected static String createServingResourcesYaml(String name, String deploymentYaml) {

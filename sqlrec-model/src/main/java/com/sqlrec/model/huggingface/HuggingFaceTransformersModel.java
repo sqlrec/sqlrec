@@ -121,7 +121,7 @@ public class HuggingFaceTransformersModel implements ModelController {
 
     @Override
     public String getServiceUrl(ModelConf model, ServiceConf serviceConf) {
-        return HuggingFaceK8sYamlUtils.getServiceUrl(serviceConf);
+        return HuggingFaceK8sYamlUtils.getServiceUrl(serviceConf.getId(), serviceConf.getParams());
     }
 
     @Override
