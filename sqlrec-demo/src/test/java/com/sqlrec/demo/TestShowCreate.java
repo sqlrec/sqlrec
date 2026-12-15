@@ -3,13 +3,14 @@ package com.sqlrec.demo;
 import com.sqlrec.common.config.SqlRecConfigs;
 import com.sqlrec.common.utils.HiveTableUtils;
 import com.sqlrec.common.utils.JsonUtils;
-import com.sqlrec.compiler.CompileManager;
 import com.sqlrec.db.MetadataAccess;
 import com.sqlrec.db.MetadataAccessFactory;
 import com.sqlrec.entity.Model;
 import com.sqlrec.entity.Service;
 import com.sqlrec.entity.SqlApi;
 import com.sqlrec.entity.SqlFunction;
+import com.sqlrec.sql.parser.SqlRecSqlParser;
+import com.sqlrec.sql.parser.SqlUnparseUtils;
 import org.apache.calcite.sql.SqlNode;
 import org.apache.hadoop.hive.metastore.api.Function;
 import org.apache.hadoop.hive.metastore.api.Table;
@@ -55,8 +56,8 @@ public class TestShowCreate {
         assertEquals("redis://" + SqlRecConfigs.DEFAULT_TEST_IP.getValue() + ":30017/0", url);
 
         String sourceContent = Files.readString(Paths.get(sqlDir, "movielens", "table", "genre_hot_item.sql")).trim();
-        SqlNode sourceNode = CompileManager.parseSql(stripTrailingSemicolon(sourceContent));
-        String normalizedSource = CompileManager.getSqlStr(sourceNode);
+        SqlNode sourceNode = SqlRecSqlParser.parse(stripTrailingSemicolon(sourceContent));
+        String normalizedSource = SqlUnparseUtils.format(sourceNode);
         String tableName = genreHotItem.getTableName();
         assertTrue(normalizedSource.toLowerCase().contains(tableName),
                 "source file should contain table name " + tableName);
@@ -88,8 +89,8 @@ public class TestShowCreate {
         assertNotNull(rankModel.getDdl(), "model ddl should not be null");
 
         String sourceContent = Files.readString(Paths.get(sqlDir, "movielens", "model", "rank_model.sql")).trim();
-        SqlNode sourceNode = CompileManager.parseSql(stripTrailingSemicolon(sourceContent));
-        String normalizedSource = CompileManager.getSqlStr(sourceNode);
+        SqlNode sourceNode = SqlRecSqlParser.parse(stripTrailingSemicolon(sourceContent));
+        String normalizedSource = SqlUnparseUtils.format(sourceNode);
 
         assertEquals(normalizedSource, rankModel.getDdl(),
                 "model ddl should match source file");
@@ -103,8 +104,8 @@ public class TestShowCreate {
         assertNotNull(rankService.getDdl(), "service ddl should not be null");
 
         String sourceContent = Files.readString(Paths.get(sqlDir, "movielens", "service", "rank-service.sql")).trim();
-        SqlNode sourceNode = CompileManager.parseSql(stripTrailingSemicolon(sourceContent));
-        String normalizedSource = CompileManager.getSqlStr(sourceNode);
+        SqlNode sourceNode = SqlRecSqlParser.parse(stripTrailingSemicolon(sourceContent));
+        String normalizedSource = SqlUnparseUtils.format(sourceNode);
 
         assertEquals(normalizedSource, rankService.getDdl(),
                 "service ddl should match source file");
@@ -123,8 +124,8 @@ public class TestShowCreate {
         assertEquals(sourceSqlList.size(), storedSqlList.size(),
                 "sql function statement count should match");
         for (int i = 0; i < sourceSqlList.size(); i++) {
-            SqlNode sourceNode = CompileManager.parseSql(sourceSqlList.get(i));
-            String normalizedSource = CompileManager.getSqlStr(sourceNode);
+            SqlNode sourceNode = SqlRecSqlParser.parse(sourceSqlList.get(i));
+            String normalizedSource = SqlUnparseUtils.format(sourceNode);
             assertEquals(normalizedSource, storedSqlList.get(i),
                     "sql function statement " + i + " should match");
         }

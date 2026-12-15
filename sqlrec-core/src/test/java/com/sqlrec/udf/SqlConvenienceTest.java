@@ -8,6 +8,7 @@ import com.sqlrec.compiler.NormalSqlCompiler;
 import com.sqlrec.runtime.ExecuteContextImpl;
 import com.sqlrec.schema.CalciteSchemaFactory;
 import com.sqlrec.schema.JavaFunctionUtils;
+import com.sqlrec.sql.parser.SqlRecSqlParser;
 import com.sqlrec.udf.config.FunctionConfigs;
 import org.apache.calcite.jdbc.CalciteSchema;
 import org.apache.calcite.linq4j.Linq4j;
@@ -183,7 +184,7 @@ class SqlConvenienceTest {
     }
 
     private List<Object[]> execute(String sql) throws Exception {
-        var plan = new CompileManager().compileSql(CompileManager.parseSql(sql), root, "default", sql);
+        var plan = new CompileManager().compileSql(SqlRecSqlParser.parse(sql), root, "default", sql);
         var result = plan.bind(root, context);
         return result == null ? null : result.toList();
     }

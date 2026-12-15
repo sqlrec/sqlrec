@@ -5,6 +5,7 @@ import com.sqlrec.compiler.CompileManager;
 import com.sqlrec.compiler.NormalSqlCompiler;
 import com.sqlrec.db.MetadataAccess;
 import com.sqlrec.runtime.ExecuteContextImpl;
+import com.sqlrec.sql.parser.SqlRecSqlParser;
 import com.sqlrec.udf.scalar.IpFunction;
 import com.sqlrec.udf.scalar.GetFunction;
 import com.sqlrec.utils.SchemaUtils;
@@ -85,7 +86,7 @@ class HmsFunctionResolutionTest {
                 "CACHE TABLE vector_recall AS SELECT item_embedding.id AS movie_id "
                         + "FROM user_embedding JOIN item_embedding ON 1=1 "
                         + "ORDER BY ip(user_embedding.user_tower_emb, item_embedding.embedding) LIMIT 300")) {
-            compiler.compileSql(CompileManager.parseSql(sql), root, "default", sql).bind(root, context);
+            compiler.compileSql(SqlRecSqlParser.parse(sql), root, "default", sql).bind(root, context);
         }
         List<Object[]> rows = SchemaUtils.getCacheTable("vector_recall", root).scan(null).toList();
         assertEquals(List.of(20, 10), rows.stream().map(row -> row[0]).toList());

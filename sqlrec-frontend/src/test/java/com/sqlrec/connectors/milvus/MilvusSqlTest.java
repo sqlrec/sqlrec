@@ -12,6 +12,7 @@ import com.sqlrec.connectors.ConnectorSqlMatrix.KeyType;
 import com.sqlrec.connectors.milvus.calcite.MilvusCalciteTable;
 import com.sqlrec.connectors.milvus.config.MilvusConfig;
 import com.sqlrec.runtime.ExecuteContextImpl;
+import com.sqlrec.sql.parser.SqlRecSqlParser;
 import com.sqlrec.udf.UdfManager;
 import com.sqlrec.udf.config.FunctionConfigs;
 import com.sqlrec.utils.SqlTestCase;
@@ -648,7 +649,7 @@ class MilvusSqlTest {
                 WHERE array_contains(genres, 'featured') OR (CHAR_LENGTH(title) = 5 AND id < 150)
                 ORDER BY id
                 """;
-        var plan = new CompileManager().compileSql(CompileManager.parseSql(sql), schema, Consts.DEFAULT_SCHEMA_NAME, sql);
+        var plan = new CompileManager().compileSql(SqlRecSqlParser.parse(sql), schema, Consts.DEFAULT_SCHEMA_NAME, sql);
         String physical = plan.getPhysicalPlan();
         assertTrue(physical.contains("FilterableTableScan(table=[[default, candidates]]"), physical);
         assertTrue(physical.contains("$condition="), physical);
@@ -666,7 +667,7 @@ class MilvusSqlTest {
                 ORDER BY ip(q.embedding, c.embedding) DESC LIMIT 1
                 """;
         var error = assertThrows(RelOptPlanner.CannotPlanException.class,
-                () -> new CompileManager().compileSql(CompileManager.parseSql(sql), schema, Consts.DEFAULT_SCHEMA_NAME, sql));
+                () -> new CompileManager().compileSql(SqlRecSqlParser.parse(sql), schema, Consts.DEFAULT_SCHEMA_NAME, sql));
         assertTrue(error.getMessage().contains("Missing conversion is LogicalJoin"), error::getMessage);
         ConnectorSqlMatrix.assertCannotPlan(schema, "SELECT q.id FROM queries q WHERE q.id IN (" + sql + ")");
     }
@@ -720,7 +721,7 @@ class MilvusSqlTest {
 
     private static List<Object[]> vectorQuery(String sql, String pushedFilter, int topK) throws Exception {
         CalciteSchema schema = vectorSchema();
-        var plan = new CompileManager().compileSql(CompileManager.parseSql(sql), schema, Consts.DEFAULT_SCHEMA_NAME, sql);
+        var plan = new CompileManager().compileSql(SqlRecSqlParser.parse(sql), schema, Consts.DEFAULT_SCHEMA_NAME, sql);
         List<String> lookups = plan.getPhysicalPlan().lines().map(String::strip)
                 .filter(line -> line.startsWith("SqlrecEnumerableVectorLookupJoin(")).toList();
         String expected = "SqlrecEnumerableVectorLookupJoin("
@@ -733,7 +734,7 @@ class MilvusSqlTest {
     }
 
     private static List<Object[]> execute(CalciteSchema schema, String sql) throws Exception {
-        var plan = new CompileManager().compileSql(CompileManager.parseSql(sql), schema, Consts.DEFAULT_SCHEMA_NAME, sql);
+        var plan = new CompileManager().compileSql(SqlRecSqlParser.parse(sql), schema, Consts.DEFAULT_SCHEMA_NAME, sql);
         var rows = plan.bind(schema, new ExecuteContextImpl(schema));
         return rows == null ? List.of() : rows.toList();
     }

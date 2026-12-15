@@ -5,7 +5,6 @@ import com.sqlrec.common.config.Consts;
 import com.sqlrec.common.config.SqlRecConfigs;
 import com.sqlrec.common.schema.CacheTable;
 import com.sqlrec.common.utils.DataTypeUtils;
-import com.sqlrec.compiler.CompileManager;
 import com.sqlrec.db.HdfsAccess;
 import com.sqlrec.db.MetadataAccess;
 import com.sqlrec.db.MetadataAccessFactory;
@@ -17,6 +16,7 @@ import com.sqlrec.entity.Service;
 import com.sqlrec.k8s.K8sManager;
 import com.sqlrec.schema.CacheManager;
 import com.sqlrec.schema.CalciteSchemaFactory;
+import com.sqlrec.sql.parser.SqlRecSqlParser;
 import com.sqlrec.utils.TableFactoryUtils;
 import org.apache.calcite.jdbc.CalciteSchema;
 import org.apache.calcite.linq4j.Linq4j;
@@ -318,7 +318,7 @@ class SqlExecutorLocalMetadataTest {
                 assertNotNull(executor.executeSqlAsync(sql), sql);
                 var node = ArgumentCaptor.forClass(SqlNode.class);
                 verify(metadata).executeMetadataDdl(node.capture(), eq("review"));
-                assertEquals(CompileManager.parseSql(sql).toString(), node.getValue().toString(), sql);
+                assertEquals(SqlRecSqlParser.parse(sql).toString(), node.getValue().toString(), sql);
                 verifyNoMoreInteractions(metadata);
             }
             caches.verify(CacheManager::invalidateMetadata, times(statements.length));

@@ -6,6 +6,7 @@ import com.sqlrec.runtime.BindableInterface;
 import com.sqlrec.runtime.ExecuteContextImpl;
 import com.sqlrec.db.MetadataAccess;
 import com.sqlrec.db.MetadataAccessFactory;
+import com.sqlrec.sql.parser.SqlRecSqlParser;
 import org.apache.calcite.jdbc.CalciteSchema;
 import org.apache.calcite.sql.SqlNode;
 import org.apache.commons.lang3.exception.ExceptionUtils;
@@ -79,7 +80,7 @@ public class SqlFunctionCompileIntegrationTest {
         CalciteSchema schema = CalciteSchema.createRootSchema(false);
         ExecuteContextImpl executeContext = new ExecuteContextImpl(schema);
         executeContext.setVariable("func_name", "fun1");
-        SqlNode flinkSqlNode = CompileManager.parseSql("call fun1()");
+        SqlNode flinkSqlNode = SqlRecSqlParser.parse("call fun1()");
         BindableInterface bindable = new CompileManager().compileSql(
                 flinkSqlNode, schema, Consts.DEFAULT_SCHEMA_NAME, "call fun1()"
         );

@@ -199,19 +199,18 @@ class SqlFunctionCacheTest {
     }
 
     @Test
-    void fileSystemMetadataUsesNonExpiringNonLoadingCache() {
+    void fileSystemMetadataUsesNonExpiringNonLoadingCache() throws Exception {
         ManualTicker ticker = new ManualTicker();
         Cache<String, SqlFunctionBindable> cache = SqlFunctionCache.createCache(
                 true, 1, TimeUnit.NANOSECONDS, Runnable::run, ticker);
-        SqlFunctionBindable bindable = new SqlFunctionBindable(
-                new ArrayList<>(), new ArrayList<>(), new ArrayList<>());
+        SqlFunctionBindable bindable = new CompileManager(cache).compileSqlFunction(
+                "cached_function", List.of("create sql function cached_function", "return"));
 
-        cache.put("function", bindable);
         ticker.advance(Duration.ofDays(365));
         cache.cleanUp();
 
         assertFalse(cache instanceof LoadingCache);
-        assertSame(bindable, cache.getIfPresent("function"));
+        assertSame(bindable, cache.getIfPresent("cached_function"));
     }
 
     private Cache<String, SqlFunctionBindable> newRefreshCache(

@@ -127,7 +127,7 @@ final class ResourceCommandExecutor {
     }
 
     static void saveSqlFunction(MetadataAccess metadata, FunctionCompiler compiler) {
-        SqlFunction function = SqlFunction.create(compiler.getFunctionBindable().getFunName(), compiler.getSqlList());
+        SqlFunction function = SqlFunction.create(compiler.getFunctionBindable().getName(), compiler.getSqlList());
         if (compiler.isOrReplace()) {
             metadata.upsertSqlFunction(function);
         } else {

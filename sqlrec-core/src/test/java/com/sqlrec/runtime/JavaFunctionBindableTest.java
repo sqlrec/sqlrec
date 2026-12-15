@@ -10,6 +10,7 @@ import com.sqlrec.runtime.ExecuteContextImpl;
 import com.sqlrec.schema.CalciteSchemaFactory;
 import com.sqlrec.schema.JavaFunctionUtils;
 import com.sqlrec.sql.parser.SqlCallSqlFunction;
+import com.sqlrec.sql.parser.SqlRecSqlParser;
 import com.sqlrec.utils.SqlTestCase;
 import com.sqlrec.utils.TypeSupportTest;
 import org.apache.calcite.jdbc.CalciteSchema;
@@ -218,7 +219,7 @@ public class JavaFunctionBindableTest {
         schema.add("input", input);
         ExecuteContext context = new ExecuteContextImpl(schema);
         context.setVariable("empty", "");
-        SqlCallSqlFunction call = (SqlCallSqlFunction) CompileManager.parseSql(
+        SqlCallSqlFunction call = (SqlCallSqlFunction) SqlRecSqlParser.parse(
                 "CALL context_args(get('empty', 'fallback'), input, "
                         + "get('missing'), get('empty', 'fallback'), "
                         + "get('missing', 'fallback'))");
@@ -459,7 +460,7 @@ public class JavaFunctionBindableTest {
     public void missingDynamicFunctionNameFailsBeforeAsyncSubmission() throws Exception {
         CalciteSchema schema = CalciteSchema.createRootSchema(false);
         ExecuteContext context = new ExecuteContextImpl(schema);
-        SqlCallSqlFunction call = (SqlCallSqlFunction) CompileManager.parseSql(
+        SqlCallSqlFunction call = (SqlCallSqlFunction) SqlRecSqlParser.parse(
                 "call get('target')() like output async");
         FunctionProxyBindable bindable = new FunctionProxyBindable(
                 call, call.getInputTableList(), call.getFuncNameVariable(), createStringField("result"), true);
@@ -480,7 +481,7 @@ public class JavaFunctionBindableTest {
         JavaFunctionUtils.registerTableFunction("default", "dynamic_default", TestOverloadFun.class);
         JavaFunctionUtils.registerTableFunction("default", "dynamic_override", TestVarArgsFun.class);
         ExecuteContext context = new ExecuteContextImpl(schema);
-        SqlCallSqlFunction call = (SqlCallSqlFunction) CompileManager.parseSql(
+        SqlCallSqlFunction call = (SqlCallSqlFunction) SqlRecSqlParser.parse(
                 "call get('target', 'dynamic_default')() like output");
         FunctionProxyBindable bindable = new FunctionProxyBindable(
                 call, call.getInputTableList(), call.getFuncNameVariable(), createStringField("result"), false);

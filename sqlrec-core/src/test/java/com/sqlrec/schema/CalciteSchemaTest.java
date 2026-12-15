@@ -5,6 +5,7 @@ import com.sqlrec.common.schema.SqlRecTable;
 import com.sqlrec.compiler.CompileManager;
 import com.sqlrec.runtime.BindableInterface;
 import com.sqlrec.runtime.ExecuteContextImpl;
+import com.sqlrec.sql.parser.SqlRecSqlParser;
 import org.apache.calcite.DataContext;
 import org.apache.calcite.jdbc.CalciteSchema;
 import org.apache.calcite.linq4j.Enumerable;
@@ -183,7 +184,7 @@ public class CalciteSchemaTest {
 
         String sql = "select * from t0";
 
-        SqlNode flinkSqlNode = CompileManager.parseSql(sql);
+        SqlNode flinkSqlNode = SqlRecSqlParser.parse(sql);
         BindableInterface bindable = new CompileManager().compileSql(flinkSqlNode, schema, Consts.DEFAULT_SCHEMA_NAME, sql);
 
         Enumerable<Object[]> enumerable = bindable.bind(schema, new ExecuteContextImpl(schema));

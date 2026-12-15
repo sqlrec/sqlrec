@@ -1,8 +1,8 @@
 package com.sqlrec.db.local;
 
 import com.sqlrec.common.utils.HiveTableUtils;
-import com.sqlrec.compiler.CompileManager;
 import com.sqlrec.executor.SqlProcessResult;
+import com.sqlrec.sql.parser.SqlRecSqlParser;
 import org.apache.flink.table.api.ValidationException;
 import org.apache.hadoop.hive.metastore.api.AlreadyExistsException;
 import org.apache.hadoop.hive.metastore.api.NoSuchObjectException;
@@ -26,7 +26,7 @@ class SqlFileSchemaDdlTest {
     void fileAndRuntimeDefinitionsExposeIdenticalMetadata() throws Exception {
         String sql = "CREATE TABLE items (id BIGINT, origin STRING METADATA FROM 'origin_key' VIRTUAL, "
                 + "PRIMARY KEY (id) NOT ENFORCED) COMMENT 'same definition' WITH ('connector'='not_installed')";
-        var loaded = new SqlFileSchemaAccess(List.of(CompileManager.parseSql(sql)), List.of());
+        var loaded = new SqlFileSchemaAccess(List.of(SqlRecSqlParser.parse(sql)), List.of());
         var runtime = emptySchema();
         ddl(runtime, sql);
         var fileTable = loaded.getTable("default", "items");
@@ -87,7 +87,7 @@ class SqlFileSchemaDdlTest {
         assertTrue(shown.contains("it''s a table"));
         assertTrue(shown.contains("METADATA"));
         assertTrue(shown.contains("PARTITIONED BY"));
-        assertNotNull(CompileManager.parseSql(shown));
+        assertNotNull(SqlRecSqlParser.parse(shown));
 
         ddl(files, "ALTER TABLE items DROP PRIMARY KEY");
         ddl(files, "ALTER TABLE items DROP identity_id");
@@ -152,7 +152,7 @@ class SqlFileSchemaDdlTest {
         ddl(files, "CREATE FUNCTION review.f AS 'missing.Udf'");
         assertThrows(ValidationException.class, () -> ddl(files, "DROP DATABASE review"));
         assertThrows(ValidationException.class,
-                () -> files.executeMetadataDdl(CompileManager.parseSql("DROP DATABASE REVIEW CASCADE"), "review"));
+                () -> files.executeMetadataDdl(SqlRecSqlParser.parse("DROP DATABASE REVIEW CASCADE"), "review"));
         ddl(files, "DROP DATABASE review CASCADE");
         assertThrows(NoSuchObjectException.class, () -> files.getFunction("review", "f"));
         var dropped = files.getDatabases();
@@ -295,10 +295,10 @@ class SqlFileSchemaDdlTest {
     void defaultDatabaseIsProtectedAndCascadeDropsAllTables() throws Exception {
         var files = emptySchema();
         ddl(files, "CREATE DATABASE review");
-        files.executeMetadataDdl(CompileManager.parseSql("CREATE TABLE items (id INT)"), "review");
+        files.executeMetadataDdl(SqlRecSqlParser.parse("CREATE TABLE items (id INT)"), "review");
         var before = files.getDatabases();
         assertThrows(ValidationException.class,
-                () -> files.executeMetadataDdl(CompileManager.parseSql("DROP DATABASE `default` CASCADE"), "review"));
+                () -> files.executeMetadataDdl(SqlRecSqlParser.parse("DROP DATABASE `default` CASCADE"), "review"));
         assertThrows(ValidationException.class, () -> ddl(files, "DROP DATABASE review RESTRICT"));
         assertEquals(before, files.getDatabases());
         ddl(files, "DROP DATABASE review CASCADE");
@@ -314,20 +314,20 @@ class SqlFileSchemaDdlTest {
                 "CREATE TABLE hive.review.copied LIKE hive.review.source",
                 "ALTER TABLE hive.review.copied ADD extra STRING", "ALTER TABLE hive.review.copied RENAME TO renamed",
                 "CREATE FUNCTION hive.review.f AS 'missing.Udf'", "ALTER FUNCTION hive.review.f AS 'missing.Updated'")) {
-            files.executeMetadataDdl(CompileManager.parseSql(sql), "missing_session");
+            files.executeMetadataDdl(SqlRecSqlParser.parse(sql), "missing_session");
         }
         assertEquals(List.of("id", "extra"), names(query(files, "DESCRIBE review.renamed")));
         assertEquals("missing.Updated", files.getFunction("review", "f").getClassName());
         var before = files.getDatabases();
         for (String sql : List.of("CREATE TABLE review.failed LIKE source", "CREATE TABLE unqualified (id INT)")) {
             assertThrows(NoSuchObjectException.class,
-                    () -> files.executeMetadataDdl(CompileManager.parseSql(sql), "missing_session"), sql);
+                    () -> files.executeMetadataDdl(SqlRecSqlParser.parse(sql), "missing_session"), sql);
         }
         assertEquals(before, files.getDatabases());
         assertThrows(NoSuchObjectException.class, () -> files.getTable("review", "failed"));
         for (String sql : List.of("DROP FUNCTION hive.review.f", "DROP TABLE hive.review.renamed",
                 "DROP TABLE hive.review.source", "DROP DATABASE review")) {
-            files.executeMetadataDdl(CompileManager.parseSql(sql), "missing_session");
+            files.executeMetadataDdl(SqlRecSqlParser.parse(sql), "missing_session");
         }
         assertEquals(List.of("default"), files.getDatabases());
     }
@@ -383,15 +383,15 @@ class SqlFileSchemaDdlTest {
 
     @Test
     void startupRejectsDuplicateAndUnsupportedDefinitions() throws Exception {
-        var create = CompileManager.parseSql("CREATE TABLE items (id INT)");
+        var create = SqlRecSqlParser.parse("CREATE TABLE items (id INT)");
         assertThrows(AlreadyExistsException.class,
-                () -> new SqlFileSchemaAccess(List.of(create, CompileManager.parseSql("CREATE TABLE ITEMS (other INT)")), List.of()));
+                () -> new SqlFileSchemaAccess(List.of(create, SqlRecSqlParser.parse("CREATE TABLE ITEMS (other INT)")), List.of()));
         assertThrows(UnsupportedOperationException.class,
-                () -> new SqlFileSchemaAccess(List.of(), List.of(CompileManager.parseSql(
+                () -> new SqlFileSchemaAccess(List.of(), List.of(SqlRecSqlParser.parse(
                         "CREATE FUNCTION f AS 'missing.Python' LANGUAGE PYTHON"))));
         assertThrows(UnsupportedOperationException.class,
-                () -> new SqlFileSchemaAccess(List.of(CompileManager.parseSql("CREATE TEMPORARY TABLE t (id INT)")), List.of()));
-        var files = new SqlFileSchemaAccess(List.of(create, CompileManager.parseSql(
+                () -> new SqlFileSchemaAccess(List.of(SqlRecSqlParser.parse("CREATE TEMPORARY TABLE t (id INT)")), List.of()));
+        var files = new SqlFileSchemaAccess(List.of(create, SqlRecSqlParser.parse(
                 "CREATE TABLE IF NOT EXISTS ITEMS (other INT)")), List.of());
         assertEquals(List.of("id"), names(query(files, "DESCRIBE items")));
     }
@@ -399,8 +399,8 @@ class SqlFileSchemaDdlTest {
     @Test
     void fileLikeDefinitionsUseTheSameResolvedRepresentationAsRuntimeLike() throws Exception {
         var files = new SqlFileSchemaAccess(List.of(
-                CompileManager.parseSql("CREATE TABLE source (id INT)"),
-                CompileManager.parseSql("CREATE TABLE copied LIKE source")), List.of());
+                SqlRecSqlParser.parse("CREATE TABLE source (id INT)"),
+                SqlRecSqlParser.parse("CREATE TABLE copied LIKE source")), List.of());
         assertEquals(List.of("id"), names(query(files, "DESCRIBE copied")));
         assertFalse(show(files, "copied").contains("LIKE"));
     }
@@ -410,11 +410,11 @@ class SqlFileSchemaDdlTest {
     }
 
     private static void ddl(SqlFileSchemaAccess files, String sql) throws Exception {
-        files.executeMetadataDdl(CompileManager.parseSql(sql), "default");
+        files.executeMetadataDdl(SqlRecSqlParser.parse(sql), "default");
     }
 
     private static SqlProcessResult query(SqlFileSchemaAccess files, String sql) throws Exception {
-        return files.executeMetadataQuery(CompileManager.parseSql(sql), "default");
+        return files.executeMetadataQuery(SqlRecSqlParser.parse(sql), "default");
     }
 
     private static String show(SqlFileSchemaAccess files, String table) throws Exception {

@@ -21,7 +21,9 @@ import com.sqlrec.entity.SqlApi;
 import com.sqlrec.executor.SqlExecutor;
 import com.sqlrec.runtime.BindableInterface;
 import com.sqlrec.runtime.ExecuteContextImpl;
+import com.sqlrec.runtime.ProxyAllBindable;
 import com.sqlrec.runtime.SqlFunctionBindable;
+import com.sqlrec.runtime.SqlFunctionBindable.InputTable;
 import com.sqlrec.schema.CalciteSchemaFactory;
 import com.sqlrec.udf.table.CallSqlRecApiFunction;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
@@ -329,7 +331,7 @@ class RestExecutorTest {
     void initializesInputTablesAndContextBeforeBindingAndCopiesParamsBeforeReadingRows() throws Exception {
         try (FunctionFixture fixture = new FunctionFixture()) {
             when(fixture.function.getInputTables()).thenReturn(
-                    List.of(Map.entry("input", DataTypeUtils.getStringTypeField("value"))));
+                    List.of(new InputTable("input", DataTypeUtils.getStringTypeField("value"))));
             AtomicReference<ExecuteContext> context = new AtomicReference<>();
             var rows = Linq4j.singletonEnumerable(new Object[]{"result"}).select(row -> {
                 context.get().setVariable("value", "after");
@@ -391,7 +393,7 @@ class RestExecutorTest {
         try (FunctionFixture fixture = new FunctionFixture();
              var contexts = mockConstruction(ExecuteContextImpl.class)) {
             when(fixture.function.getInputTables()).thenReturn(
-                    List.of(Map.entry("input", DataTypeUtils.getStringTypeField("value"))));
+                    List.of(new InputTable("input", DataTypeUtils.getStringTypeField("value"))));
             assertEquals("data is required for input table 'input'", assertThrows(IllegalArgumentException.class,
                     () -> RestFunctionExecutor.execute("example", "{}")).getMessage());
             assertEquals("input table 'input' is missing from data", assertThrows(IllegalArgumentException.class,
@@ -405,7 +407,7 @@ class RestExecutorTest {
     void nullInputTableReturnsBadRequestAndEmptyArrayIsAccepted() throws Exception {
         try (FunctionFixture fixture = new FunctionFixture()) {
             when(fixture.function.getInputTables()).thenReturn(
-                    List.of(Map.entry("input", DataTypeUtils.getStringTypeField("value"))));
+                    List.of(new InputTable("input", DataTypeUtils.getStringTypeField("value"))));
 
             String error = postFunctionApi("{\"data\":{\"input\":null}}", HttpResponseStatus.BAD_REQUEST);
             assertEquals("input table 'input' must be an array", JsonUtils.fromJson(error, ExecuteData.class).getMsg());
@@ -464,7 +466,7 @@ class RestExecutorTest {
         private final CalciteSchema schema = CalciteSchema.createRootSchema(false);
         private final MockedStatic<SqlApiCache> apis = mockStatic(SqlApiCache.class);
         private final MockedStatic<CalciteSchemaFactory> schemas = mockStatic(CalciteSchemaFactory.class);
-        private final MockedStatic<CompileManager> preparation = mockStatic(CompileManager.class);
+        private final MockedStatic<ProxyAllBindable> preparation = mockStatic(ProxyAllBindable.class);
         private final MockedConstruction<CompileManager> compilers;
 
         private FunctionFixture() throws Exception {
@@ -472,7 +474,7 @@ class RestExecutorTest {
             when(api.getFunctionName()).thenReturn("function");
             apis.when(() -> SqlApiCache.get("example")).thenReturn(api);
             schemas.when(CalciteSchemaFactory::createCalciteSchema).thenReturn(schema);
-            preparation.when(() -> CompileManager.prepareSqlFunctionForExecution(function)).thenReturn(proxy);
+            preparation.when(() -> ProxyAllBindable.wrap(function)).thenReturn(proxy);
             when(function.getInputTables()).thenReturn(List.of());
             when(proxy.getReturnDataFields()).thenReturn(DataTypeUtils.getStringTypeField("value"));
             compilers = mockConstruction(CompileManager.class, (compiler, context) ->

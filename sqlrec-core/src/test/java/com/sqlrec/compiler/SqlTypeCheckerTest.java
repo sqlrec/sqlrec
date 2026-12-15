@@ -2,6 +2,7 @@ package com.sqlrec.compiler;
 
 import com.sqlrec.common.config.Consts;
 import com.sqlrec.common.schema.CacheTable;
+import com.sqlrec.sql.parser.SqlRecSqlParser;
 import com.sqlrec.utils.NodeUtils;
 import org.apache.calcite.jdbc.CalciteSchema;
 import org.apache.calcite.schema.Table;
@@ -48,7 +49,7 @@ public class SqlTypeCheckerTest {
         );
 
         for (SqlTestCase testCase : testCases) {
-            SqlNode flinkSqlNode = CompileManager.parseSql(testCase.sql);
+            SqlNode flinkSqlNode = SqlRecSqlParser.parse(testCase.sql);
 
             List<String> actualTables = NodeUtils.getTableFromSqlNode(flinkSqlNode);
             assertEquals(testCase.expectedTables, actualTables, "Tables mismatch for SQL: " + testCase.sql);
@@ -57,7 +58,7 @@ public class SqlTypeCheckerTest {
 
     @Test
     public void topLevelCteIsNotLocallyCompilable() throws Exception {
-        SqlNode sqlNode = CompileManager.parseSql(
+        SqlNode sqlNode = SqlRecSqlParser.parse(
                 "with cte as (select 1 as id) select * from cte"
         );
 
@@ -71,7 +72,7 @@ public class SqlTypeCheckerTest {
     @Test
     public void cacheCteCannotBypassLocalCheckByUsingARealTableName() throws Exception {
         CalciteSchema schema = createSchema("physical_table");
-        SqlNode sqlNode = CompileManager.parseSql(
+        SqlNode sqlNode = SqlRecSqlParser.parse(
                 "cache table result_table as "
                         + "with physical_table as (select 1 as id) "
                         + "select * from physical_table"
@@ -87,7 +88,7 @@ public class SqlTypeCheckerTest {
     @Test
     public void insertCteIsNotLocallyCompilable() throws Exception {
         CalciteSchema schema = createSchema("sink_table", "physical_table");
-        SqlNode sqlNode = CompileManager.parseSql(
+        SqlNode sqlNode = SqlRecSqlParser.parse(
                 "insert into sink_table "
                         + "with physical_table as (select 1 as id) "
                         + "select * from physical_table"
@@ -103,7 +104,7 @@ public class SqlTypeCheckerTest {
     @Test
     public void ordinarySelectRemainsLocallyCompilable() throws Exception {
         CalciteSchema schema = createSchema("physical_table");
-        SqlNode sqlNode = CompileManager.parseSql("select * from physical_table");
+        SqlNode sqlNode = SqlRecSqlParser.parse("select * from physical_table");
 
         assertTrue(SqlTypeChecker.isFlinkSqlCompilable(
                 sqlNode,

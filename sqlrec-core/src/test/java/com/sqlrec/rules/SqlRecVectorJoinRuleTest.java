@@ -9,6 +9,7 @@ import com.sqlrec.common.schema.VectorSearchable;
 import com.sqlrec.compiler.CompileManager;
 import com.sqlrec.runtime.BindableInterface;
 import com.sqlrec.runtime.ExecuteContextImpl;
+import com.sqlrec.sql.parser.SqlRecSqlParser;
 import com.sqlrec.udf.UdfManager;
 import org.apache.calcite.DataContext;
 import org.apache.calcite.jdbc.CalciteSchema;
@@ -153,7 +154,7 @@ public class SqlRecVectorJoinRuleTest {
     }
 
     private BindableInterface compile(String sql) throws Exception {
-        SqlNode sqlNode = CompileManager.parseSql(sql);
+        SqlNode sqlNode = SqlRecSqlParser.parse(sql);
         return new CompileManager().compileSql(
                 sqlNode, schema, Consts.DEFAULT_SCHEMA_NAME, sql);
     }

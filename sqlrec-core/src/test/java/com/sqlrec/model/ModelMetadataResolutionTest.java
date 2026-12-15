@@ -5,7 +5,6 @@ import com.sqlrec.common.model.ModelController;
 import com.sqlrec.common.model.ModelExportConf;
 import com.sqlrec.common.model.ModelTrainConf;
 import com.sqlrec.common.model.ServiceConf;
-import com.sqlrec.compiler.CompileManager;
 import com.sqlrec.db.MetadataAccess;
 import com.sqlrec.db.MetadataAccessFactory;
 import com.sqlrec.entity.Checkpoint;
@@ -15,6 +14,7 @@ import com.sqlrec.k8s.K8sManager;
 import com.sqlrec.k8s.K8sYamlUtils;
 import com.sqlrec.sql.parser.SqlCreateService;
 import com.sqlrec.sql.parser.SqlExportModel;
+import com.sqlrec.sql.parser.SqlRecSqlParser;
 import com.sqlrec.sql.parser.SqlTrainModel;
 import org.apache.hadoop.hive.metastore.api.FieldSchema;
 import org.apache.hadoop.hive.metastore.api.Table;
@@ -37,7 +37,7 @@ class ModelMetadataResolutionTest {
             when(f.db.hdfsPathExists("/archive/rank/base")).thenReturn(true);
             when(f.db.getPartitionPaths("features", "samples", ""))
                     .thenReturn(List.of("hdfs:///warehouse/samples"));
-            var statement = (SqlTrainModel) CompileManager.parseSql(
+            var statement = (SqlTrainModel) SqlRecSqlParser.parse(
                     "TRAIN MODEL `rank` CHECKPOINT='v1' ON samples FROM 'base'");
 
             ModelManager.trainModel(statement, "features");
@@ -56,7 +56,7 @@ class ModelMetadataResolutionTest {
 
     @Test
     void trainingRejectsAnInvalidSourceBeforeReplacingTheTargetAttempt() throws Exception {
-        var statement = (SqlTrainModel) CompileManager.parseSql("TRAIN MODEL `rank` CHECKPOINT='v1' FROM 'base'");
+        var statement = (SqlTrainModel) SqlRecSqlParser.parse("TRAIN MODEL `rank` CHECKPOINT='v1' FROM 'base'");
         try (Fixture f = new Fixture()) {
             f.checkpoint("v1", "/models/rank", Consts.CHECKPOINT_STATUS_FAILED).setYaml("old-job");
             assertTrue(assertThrows(IllegalArgumentException.class, () -> ModelManager.trainModel(statement, "default"))
@@ -88,7 +88,7 @@ class ModelMetadataResolutionTest {
             Checkpoint source = f.checkpoint("base", "/archive/rank", Consts.CHECKPOINT_STATUS_CREATED);
             source.setYaml("source-job");
             when(f.db.hdfsPathExists("/archive/rank/base")).thenReturn(true);
-            var statement = (SqlTrainModel) CompileManager.parseSql("TRAIN MODEL `rank` CHECKPOINT='v1' FROM 'base'");
+            var statement = (SqlTrainModel) SqlRecSqlParser.parse("TRAIN MODEL `rank` CHECKPOINT='v1' FROM 'base'");
             f.k8s.when(() -> K8sManager.checkJobsStatusDetailFromYaml("source-job"))
                     .thenReturn(new K8sManager.JobStatus(K8sManager.JobState.RUNNING, null),
                             new K8sManager.JobStatus(K8sManager.JobState.SUCCEEDED, null));
@@ -116,20 +116,20 @@ class ModelMetadataResolutionTest {
             when(f.db.getPartitionPaths("features", "samples", filter))
                     .thenReturn(List.of("hdfs:///warehouse/samples/dt=2026-11-01/region=华东"));
             String sql = "TRAIN MODEL `rank` CHECKPOINT='v1' ON `features`.`samples` WHERE ";
-            ModelManager.trainModel((SqlTrainModel) CompileManager.parseSql(
+            ModelManager.trainModel((SqlTrainModel) SqlRecSqlParser.parse(
                     sql + "`dt` >= '2026-11-01' AND region = '华东'"), "default");
             ArgumentCaptor<ModelTrainConf> config = ArgumentCaptor.forClass(ModelTrainConf.class);
             verify(f.controller).genModelTrainK8sYaml(any(), config.capture());
             assertEquals(List.of("hdfs:///warehouse/samples/dt=2026-11-01/region=华东/*"), config.getValue().getTrainDataPaths());
 
             for (String condition : List.of("price > 10", "LOWER(dt) = 'today'", "dt = 'x' IS TRUE")) {
-                var invalid = (SqlTrainModel) CompileManager.parseSql(sql + condition);
+                var invalid = (SqlTrainModel) SqlRecSqlParser.parse(sql + condition);
                 assertTrue(assertThrows(IllegalArgumentException.class, () -> ModelManager.trainModel(invalid, "default"))
                         .getMessage().contains("WHERE"));
             }
             verify(f.db).getPartitionPaths(any(), any(), any());
 
-            var noMatch = (SqlTrainModel) CompileManager.parseSql(sql + "dt = '1900-01-01'");
+            var noMatch = (SqlTrainModel) SqlRecSqlParser.parse(sql + "dt = '1900-01-01'");
             assertTrue(assertThrows(IllegalArgumentException.class, () -> ModelManager.trainModel(noMatch, "default"))
                     .getMessage().contains("No training data partitions found"));
             verify(f.controller, times(1)).genModelTrainK8sYaml(any(), any());
@@ -139,7 +139,7 @@ class ModelMetadataResolutionTest {
     @Test
     void newTrainingCheckpointUsesTheCurrentModelPath() throws Exception {
         try (Fixture f = new Fixture()) {
-            ModelManager.trainModel((SqlTrainModel) CompileManager.parseSql(
+            ModelManager.trainModel((SqlTrainModel) SqlRecSqlParser.parse(
                     "TRAIN MODEL `rank` CHECKPOINT='new/nested'"), "default");
 
             ArgumentCaptor<ModelTrainConf> config = ArgumentCaptor.forClass(ModelTrainConf.class);
@@ -156,7 +156,7 @@ class ModelMetadataResolutionTest {
     void exportUsesTheSourceSnapshotWithoutReadingItTwice() throws Exception {
         try (Fixture f = new Fixture()) {
             f.checkpoint("v1", "/archive/rank", Consts.CHECKPOINT_STATUS_SUCCEEDED);
-            ModelManager.exportModel((SqlExportModel) CompileManager.parseSql(
+            ModelManager.exportModel((SqlExportModel) SqlRecSqlParser.parse(
                     "EXPORT MODEL `rank` CHECKPOINT='v1'"), "default");
 
             ArgumentCaptor<ModelExportConf> config = ArgumentCaptor.forClass(ModelExportConf.class);
@@ -177,7 +177,7 @@ class ModelMetadataResolutionTest {
             when(f.db.getPartitionPaths("features", "samples", "status = 'valid'"))
                     .thenReturn(List.of("hdfs:///warehouse/samples/status=valid"));
             String sql = "EXPORT MODEL `rank` CHECKPOINT='v1' ON samples WHERE ";
-            var statement = (SqlExportModel) CompileManager.parseSql(sql + "status = 'valid'");
+            var statement = (SqlExportModel) SqlRecSqlParser.parse(sql + "status = 'valid'");
 
             ModelManager.exportModel(statement, "features");
 
@@ -185,7 +185,7 @@ class ModelMetadataResolutionTest {
             verify(f.controller).genModelExportK8sYaml(any(), config.capture());
             assertEquals(List.of("hdfs:///warehouse/samples/status=valid/*"), config.getValue().getTrainDataPaths());
 
-            var invalid = (SqlExportModel) CompileManager.parseSql(sql + "price > 10");
+            var invalid = (SqlExportModel) SqlRecSqlParser.parse(sql + "price > 10");
             assertTrue(assertThrows(IllegalArgumentException.class, () -> ModelManager.exportModel(invalid, "features"))
                     .getMessage().contains("Hive partition columns"));
             verify(f.db).getPartitionPaths(any(), any(), any());
@@ -282,7 +282,7 @@ class ModelMetadataResolutionTest {
         }
 
         SqlCreateService serviceStatement() throws Exception {
-            return (SqlCreateService) CompileManager.parseSql(
+            return (SqlCreateService) SqlRecSqlParser.parse(
                     "CREATE SERVICE `rank-service` ON MODEL `rank` CHECKPOINT='v1'");
         }
 

@@ -14,45 +14,40 @@ import java.util.*;
 import java.util.concurrent.CompletableFuture;
 import java.util.function.Function;
 
-/** Built during compilation; init seals the function structure before it is shared. */
+/** A compiled SQL function with a fixed statement list and dependency plan. */
 public class SqlFunctionBindable extends BindableInterface {
-    private String funName;
-    private final List<Map.Entry<String, List<RelDataTypeField>>> inputTables = new ArrayList<>();
-    private final List<BindableInterface> bindableList;
-    private List<RelDataTypeField> returnDataFields;
-    private boolean initialized;
-
-    private Set<String> readTables;
-    private Set<String> writeTables;
-    private Map<Integer, Set<Integer>> bindableDependency;
-    private List<Integer> sortedBindableList;
-
-    private Map<String, String> allDependSqlFunctionMap; // funName to call trace
-
-    public SqlFunctionBindable(
-            List<Map.Entry<String, List<RelDataTypeField>>> inputTables,
-            List<BindableInterface> bindableList,
-            List<RelDataTypeField> returnDataFields
-    ) {
-        inputTables.forEach(input -> addInputTable(input.getKey(), input.getValue()));
-        this.bindableList = new ArrayList<>(bindableList);
-        setReturnDataFields(returnDataFields);
+    public record InputTable(String name, List<RelDataTypeField> fields) {
+        public InputTable {
+            fields = List.copyOf(fields);
+        }
     }
 
-    public void init() throws Exception {
-        ensureCompiling();
-        this.readTables = Set.copyOf(getAccessTables(bindableList, BindableInterface::getReadTables));
-        this.writeTables = Set.copyOf(getAccessTables(bindableList, BindableInterface::getWriteTables));
-        TopologicalSortUtils.DependencyPlan plan = TopologicalSortUtils.topologicalSort(bindableList);
-        this.bindableDependency = plan.dependencies();
-        this.sortedBindableList = plan.executionOrder();
+    private final List<InputTable> inputTables;
+    private final List<BindableInterface> bindableList;
+    private final List<RelDataTypeField> returnDataFields;
+    private final Set<String> readTables;
+    private final Set<String> writeTables;
+    private final TopologicalSortUtils.DependencyPlan dependencyPlan;
+    private final Map<String, String> allDependSqlFunctionMap; // function name to call path
 
-        allDependSqlFunctionMap = collectDependencyPaths();
+    public SqlFunctionBindable(
+            String name,
+            List<InputTable> inputTables,
+            List<BindableInterface> bindableList,
+            List<RelDataTypeField> returnDataFields
+    ) throws Exception {
+        setName(Objects.requireNonNull(name, "name"));
+        this.inputTables = List.copyOf(inputTables);
+        this.bindableList = List.copyOf(bindableList);
+        this.returnDataFields = returnDataFields == null ? null : List.copyOf(returnDataFields);
+        this.readTables = Set.copyOf(getAccessTables(this.bindableList, BindableInterface::getReadTables));
+        this.writeTables = Set.copyOf(getAccessTables(this.bindableList, BindableInterface::getWriteTables));
+        this.dependencyPlan = TopologicalSortUtils.topologicalSort(this.bindableList);
+        this.allDependSqlFunctionMap = collectDependencyPaths(name);
 
         // Mark structural UNION sources at compile time. Whether recovery is enabled is
         // evaluated from the execution context, so request-level SET values take effect.
         initExceptionIgnore();
-        initialized = true;
     }
 
     @Override
@@ -83,9 +78,9 @@ public class SqlFunctionBindable extends BindableInterface {
 
     private void execInParallel(CalciteSchema schema, ExecuteContextImpl context) {
         Map<Integer, CompletableFuture<Enumerable<Object[]>>> bindFutures = new HashMap<>();
-        for (int bindableIndex : sortedBindableList) {
+        for (int bindableIndex : dependencyPlan.executionOrder()) {
             BindableInterface bindable = bindableList.get(bindableIndex);
-            var dependencies = bindableDependency.get(bindableIndex).stream().map(bindFutures::get).toList();
+            var dependencies = dependencyPlan.dependencies().get(bindableIndex).stream().map(bindFutures::get).toList();
             var bindFuture = ExecutorServiceUtils.submitAfter(
                     dependencies, () -> bindUnlessReturned(bindable, schema, context));
             bindFuture.whenComplete((result, ex) -> {
@@ -160,46 +155,16 @@ public class SqlFunctionBindable extends BindableInterface {
         return resultTables;
     }
 
-    public List<Map.Entry<String, List<RelDataTypeField>>> getInputTables() {
-        return Collections.unmodifiableList(inputTables);
-    }
-
-    public void addInputTable(String tableName, List<RelDataTypeField> dataFields) {
-        ensureCompiling();
-        inputTables.add(Map.entry(tableName, List.copyOf(dataFields)));
-    }
-
-    public void addBindable(BindableInterface bindable) {
-        ensureCompiling();
-        bindableList.add(Objects.requireNonNull(bindable, "bindable"));
+    public List<InputTable> getInputTables() {
+        return inputTables;
     }
 
     public List<BindableInterface> getBindableList() {
-        return Collections.unmodifiableList(bindableList);
+        return bindableList;
     }
 
     public Map<Integer, Set<Integer>> getBindableDependency() {
-        return bindableDependency;
-    }
-
-    public void setReturnDataFields(List<RelDataTypeField> returnDataFields) {
-        ensureCompiling();
-        this.returnDataFields = returnDataFields == null ? null : List.copyOf(returnDataFields);
-    }
-
-    public String getFunName() {
-        return funName;
-    }
-
-    public void setFunName(String funName) {
-        ensureCompiling();
-        this.funName = funName;
-    }
-
-    private void ensureCompiling() {
-        if (initialized) {
-            throw new IllegalStateException("SQL function structure is already initialized: " + funName);
-        }
+        return dependencyPlan.dependencies();
     }
 
     public Set<String> getDependencySqlFunctions() {
@@ -218,7 +183,7 @@ public class SqlFunctionBindable extends BindableInterface {
         return allDependSqlFunctionMap;
     }
 
-    private Map<String, String> collectDependencyPaths() throws Exception {
+    private Map<String, String> collectDependencyPaths(String functionName) throws Exception {
         Map<String, String> paths = new HashMap<>();
 
         for (BindableInterface bindable : bindableList) {
@@ -234,9 +199,9 @@ public class SqlFunctionBindable extends BindableInterface {
             }
         }
 
-        if (paths.containsKey(funName)) {
-            throw new Exception("Sql function " + funName + " has circular dependency: " +
-                    paths.get(funName));
+        if (paths.containsKey(functionName)) {
+            throw new Exception("Sql function " + functionName + " has circular dependency: " +
+                    paths.get(functionName));
         }
         return Map.copyOf(paths);
     }

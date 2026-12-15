@@ -147,7 +147,7 @@ class SqlFunctionReturnTest {
                 "RETURN SELECT id IS NULL AS missing_id, COALESCE(id, 99) AS normalized_id"
                         + " FROM candidates ORDER BY normalized_id"
         );
-        var fields = function.getInputTables().getFirst().getValue();
+        var fields = function.getInputTables().getFirst().fields();
         List<Map<String, Object>> input = List.of(Collections.singletonMap("id", null), Map.of(), Map.of("id", 7));
         var rows = RowTransformUtils.convertDataToEnumerable(input, fields);
         schema.add("candidates", new CacheTable("candidates", rows, fields));

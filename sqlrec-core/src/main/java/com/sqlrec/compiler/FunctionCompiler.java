@@ -7,6 +7,7 @@ import com.sqlrec.common.utils.ResourceNames;
 import com.sqlrec.common.utils.SqlStatementUtils;
 import com.sqlrec.runtime.BindableInterface;
 import com.sqlrec.runtime.SqlFunctionBindable;
+import com.sqlrec.runtime.SqlFunctionBindable.InputTable;
 import com.sqlrec.schema.CalciteSchemaFactory;
 import com.sqlrec.sql.parser.SqlCreateSqlFunction;
 import com.sqlrec.sql.parser.SqlDefineInputTable;
@@ -45,7 +46,10 @@ public class FunctionCompiler {
     private FunctionCompileStage stage;
     private boolean isOrReplace;
     private final CalciteSchema schema;
-    private final SqlFunctionBindable sqlFunctionBindable;
+    private String functionName;
+    private SqlFunctionBindable compiledFunction;
+    private final List<InputTable> inputs = new ArrayList<>();
+    private final List<BindableInterface> statements = new ArrayList<>();
     private final List<String> sqlList;
     private final Set<String> cacheTableNames;
     private final CompileManager compileManager;
@@ -56,11 +60,6 @@ public class FunctionCompiler {
         this.isOrReplace = false;
         this.stage = FunctionCompileStage.FUNCTION_DEFINITION;
         this.schema = schema != null ? schema : CalciteSchemaFactory.createCalciteSchema();
-        this.sqlFunctionBindable = new SqlFunctionBindable(
-                new ArrayList<>(),
-                new ArrayList<>(),
-                null
-        );
         this.sqlList = new ArrayList<>();
         this.compileManager = compileManager != null ? compileManager : new CompileManager();
         this.cacheTableNames = new HashSet<>();
@@ -70,7 +69,7 @@ public class FunctionCompiler {
         if (!isFunctionCompileFinish()) {
             throw new RuntimeException("function compile not finish");
         }
-        return sqlFunctionBindable;
+        return compiledFunction;
     }
 
     public List<String> getSqlList() {
@@ -105,7 +104,7 @@ public class FunctionCompiler {
 
     private void compileFunctionDefinition(SqlNode flinkSqlNode) {
         if (flinkSqlNode instanceof SqlCreateSqlFunction sqlCreateFunction) {
-            sqlFunctionBindable.setFunName(ResourceNames.of(sqlCreateFunction.getFuncName()));
+            functionName = ResourceNames.of(sqlCreateFunction.getFuncName());
             isOrReplace = sqlCreateFunction.isOrReplace();
             stage = FunctionCompileStage.FUNCTION_PARAM;
         } else {
@@ -118,10 +117,10 @@ public class FunctionCompiler {
             List<RelDataTypeField> relDataTypeFields = resolveInputTableFields(inputTable);
             relDataTypeFields.forEach(field -> DataTypeUtils.requireSupportedColumnType(field.getType()));
             String tableName = NodeUtils.normalizeTableName(inputTable.getTableName().getSimple());
-            if (sqlFunctionBindable.getInputTables().stream().anyMatch(input -> input.getKey().equals(tableName))) {
+            if (inputs.stream().anyMatch(input -> input.name().equals(tableName))) {
                 throw new IllegalArgumentException("duplicate input table: " + tableName);
             }
-            sqlFunctionBindable.addInputTable(tableName, relDataTypeFields);
+            inputs.add(new InputTable(tableName, relDataTypeFields));
             CacheTable tmpTable = new CacheTable(
                     tableName,
                     null,
@@ -218,17 +217,16 @@ public class FunctionCompiler {
             collectReturnDataFields(returnBindable);
         }
         addBodyBindable(returnBindable, sql, true);
-        sqlFunctionBindable.setReturnDataFields(returnDataFields);
-        sqlFunctionBindable.init();
+        compiledFunction = new SqlFunctionBindable(functionName, inputs, statements, returnDataFields);
         stage = FunctionCompileStage.FUNCTION_RETURN;
     }
 
     private void addBodyBindable(BindableInterface bindable, String sql, boolean returnNode) {
-        sqlFunctionBindable.addBindable(bindable);
-        int bindableIndex = sqlFunctionBindable.getBindableList().size();
+        statements.add(bindable);
+        int bindableIndex = statements.size();
         String tableName = bindable.getCacheTableName();
         if (returnNode) {
-            bindable.setName(sqlFunctionBindable.getFunName() + ":RETURN");
+            bindable.setName(functionName + ":RETURN");
         } else if (StringUtils.isNotEmpty(tableName)) {
             CacheTable tmpTable = new CacheTable(
                     tableName,
@@ -237,13 +235,12 @@ public class FunctionCompiler {
             );
             schema.add(tableName, tmpTable);
             if (cacheTableNames.add(tableName)) {
-                bindable.setName(sqlFunctionBindable.getFunName() + ":" + tableName);
+                bindable.setName(functionName + ":" + tableName);
             } else {
-                bindable.setName(sqlFunctionBindable.getFunName() +
-                        ":" + tableName + ":" + bindableIndex);
+                bindable.setName(functionName + ":" + tableName + ":" + bindableIndex);
             }
         } else {
-            bindable.setName(sqlFunctionBindable.getFunName() + ":" +
+            bindable.setName(functionName + ":" +
                     SqlStatementUtils.firstWord(sql).toLowerCase(Locale.ROOT) + ":" + bindableIndex);
         }
     }

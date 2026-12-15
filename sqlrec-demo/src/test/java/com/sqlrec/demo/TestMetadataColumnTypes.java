@@ -1,7 +1,6 @@
 package com.sqlrec.demo;
 
 import com.sqlrec.common.config.SqlRecConfigs;
-import com.sqlrec.compiler.CompileManager;
 import com.sqlrec.db.FlinkTableDdl;
 import com.sqlrec.db.MetadataAccess;
 import com.sqlrec.db.MetadataAccessFactory;
@@ -12,6 +11,7 @@ import com.sqlrec.db.local.SqlFileSchemaAccess;
 import com.sqlrec.executor.SqlExecutor;
 import com.sqlrec.schema.CacheManager;
 import com.sqlrec.schema.CalciteSchemaFactory;
+import com.sqlrec.sql.parser.SqlRecSqlParser;
 import org.apache.calcite.sql.type.SqlTypeName;
 import org.apache.flink.sql.parser.ddl.SqlCreateTable;
 import org.apache.flink.table.catalog.ObjectPath;
@@ -47,7 +47,7 @@ class TestMetadataColumnTypes {
             Path data = directory.resolve("items.csv");
             Files.writeString(data, "id,clock,event,precise_clock,precise_event,local_event\n"
                     + "1,12:34:56,2026-01-02 12:34:56,12:34:56.123,2026-01-02 12:34:56.123,2026-01-02T12:34:56.123Z\n");
-            var create = (SqlCreateTable) CompileManager.parseSql("CREATE TABLE items (id BIGINT, "
+            var create = (SqlCreateTable) SqlRecSqlParser.parse("CREATE TABLE items (id BIGINT, "
                     + "clock_value TIME, event_time TIMESTAMP, "
                     + "precise_clock TIME(3), precise_event TIMESTAMP(3), "
                     + "local_event TIMESTAMP_LTZ(3), "

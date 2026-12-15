@@ -3,6 +3,7 @@ package com.sqlrec.runtime;
 import com.sqlrec.common.config.Consts;
 import com.sqlrec.common.utils.DataTypeUtils;
 import com.sqlrec.compiler.CompileManager;
+import com.sqlrec.sql.parser.SqlRecSqlParser;
 import com.sqlrec.utils.SqlTestCase;
 import org.apache.calcite.jdbc.CalciteSchema;
 import org.apache.calcite.linq4j.Enumerable;
@@ -34,7 +35,7 @@ public class AssertBindableTest {
         CalciteSchema schema = buildSchema();
         String sql = "ASSERT SELECT TRUE AS valid, FALSE AS has_candidates";
         BindableInterface plan = new CompileManager().compileSql(
-                CompileManager.parseSql(sql), schema, Consts.DEFAULT_SCHEMA_NAME, sql);
+                SqlRecSqlParser.parse(sql), schema, Consts.DEFAULT_SCHEMA_NAME, sql);
         RuntimeException error = assertThrows(RuntimeException.class,
                 () -> plan.bind(schema, new ExecuteContextImpl(schema)));
         Throwable cause = error;
@@ -142,7 +143,7 @@ public class AssertBindableTest {
 
         com.sqlrec.compiler.CompileManager cm = new com.sqlrec.compiler.CompileManager();
         org.apache.calcite.sql.SqlNode node =
-                com.sqlrec.compiler.CompileManager.parseSql(
+                SqlRecSqlParser.parse(
                         "assert select count(*) > 0 from myTable");
         BindableInterface bindable = cm.compileSql(
                 node, schema, Consts.DEFAULT_SCHEMA_NAME,

@@ -14,6 +14,7 @@ import com.sqlrec.compiler.CompileManager;
 import com.sqlrec.runtime.ExecuteContextImpl;
 import com.sqlrec.runtime.FunctionProxyBindable;
 import com.sqlrec.sql.parser.SqlCallSqlFunction;
+import com.sqlrec.sql.parser.SqlRecSqlParser;
 import com.sun.net.httpserver.HttpServer;
 import org.apache.calcite.jdbc.CalciteSchema;
 import org.apache.calcite.linq4j.Linq4j;
@@ -213,7 +214,7 @@ class BatchCallServiceBatchingTest {
         var context = spy(new ExecuteContextImpl(schema));
         doReturn(service).when(context).getServiceConfig("document-model");
         doReturn(controller).when(context).getModelController(model);
-        var call = (SqlCallSqlFunction) CompileManager.parseSql(
+        var call = (SqlCallSqlFunction) SqlRecSqlParser.parse(
                 "CALL call_service('document-model', documents) LIKE prediction_shape");
         return FunctionProxyBindable.getFunctionBindable(call, schema, new CompileManager())
                 .bind(schema, context).toList().stream().map(Row::of).collect(Collectors.toList());

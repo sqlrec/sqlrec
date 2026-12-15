@@ -29,7 +29,7 @@ class ResourceNameCaseInsensitiveTest {
                         "return r")
         );
 
-        assertEquals("mixed_case_fun", bindable.getFunName());
+        assertEquals("mixed_case_fun", bindable.getName());
     }
 
     @Test
@@ -44,6 +44,6 @@ class ResourceNameCaseInsensitiveTest {
         SqlFunctionBindable mixed = compileManager.getSqlFunction("MiXeD_cAsE_fUn");
 
         assertSame(lower, mixed);
-        assertEquals("mixed_case_fun", mixed.getFunName());
+        assertEquals("mixed_case_fun", mixed.getName());
     }
 }

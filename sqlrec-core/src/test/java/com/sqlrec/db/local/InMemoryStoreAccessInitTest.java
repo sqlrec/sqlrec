@@ -1,9 +1,9 @@
 package com.sqlrec.db.local;
 
-import com.sqlrec.compiler.CompileManager;
 import com.sqlrec.entity.Model;
 import com.sqlrec.entity.SqlApi;
 import com.sqlrec.entity.SqlFunction;
+import com.sqlrec.sql.parser.SqlRecSqlParser;
 import org.apache.calcite.sql.SqlNode;
 import org.junit.jupiter.api.Test;
 
@@ -22,8 +22,8 @@ class InMemoryStoreAccessInitTest {
     @Test
     void loadedFunctionsAndApisSupportInternalCrudAndRejectDuplicateInserts() throws Exception {
         var access = new InMemoryStoreAccess(
-                Collections.singletonList(Collections.singletonList(CompileManager.parseSql("CREATE SQL FUNCTION f"))),
-                Collections.singletonList(CompileManager.parseSql("CREATE API a WITH f")),
+                Collections.singletonList(Collections.singletonList(SqlRecSqlParser.parse("CREATE SQL FUNCTION f"))),
+                Collections.singletonList(SqlRecSqlParser.parse("CREATE API a WITH f")),
                 Collections.emptyList());
         assertNotNull(access.getSqlFunction("f"));
         assertNotNull(access.getSqlApi("a"));
@@ -56,9 +56,9 @@ class InMemoryStoreAccessInitTest {
 
     @Test
     void initNormalizesNamesFromDdlNodes() throws Exception {
-        SqlNode functionNode = CompileManager.parseSql("create sql function MyFunc");
-        SqlNode apiNode = CompileManager.parseSql("create api MyApi with MyFunc");
-        SqlNode modelNode = CompileManager.parseSql("create model MyModel (uid int)");
+        SqlNode functionNode = SqlRecSqlParser.parse("create sql function MyFunc");
+        SqlNode apiNode = SqlRecSqlParser.parse("create api MyApi with MyFunc");
+        SqlNode modelNode = SqlRecSqlParser.parse("create model MyModel (uid int)");
 
         InMemoryStoreAccess access = new InMemoryStoreAccess(
                 Collections.singletonList(Collections.singletonList(functionNode)),

@@ -176,11 +176,9 @@ class CallSqlFunctionBindableTest {
             }
         };
         // Use a CACHE call rather than RETURN as the consumer: RETURN itself is a barrier.
-        SqlFunctionBindable parent = new SqlFunctionBindable(List.of(), List.of(
+        SqlFunctionBindable parent = new SqlFunctionBindable("waiting_parent", List.of(), List.of(
                 new CacheTableBindable("input1", producer), new CacheTableBindable("output_table", call),
                 new ReturnBindable("output_table", fields)), fields);
-        parent.setFunName("waiting_parent");
-        parent.init();
         assertEquals(Set.of(0), parent.getBindableDependency().get(1));
 
         CompletableFuture<Object> result = CompletableFuture.supplyAsync(() -> execute(parent));
@@ -200,6 +198,29 @@ class CallSqlFunctionBindableTest {
         sql.add("CREATE SQL FUNCTION " + name);
         sql.addAll(List.of(statements));
         return new CompileManager().compileSqlFunction(name, sql);
+    }
+
+    @Test
+    void reusesCachedFunctionWithIndependentInputs() throws Exception {
+        String name = "cached_echo";
+        SqlFunctionBindable function = compile(name,
+                "DEFINE INPUT TABLE input1(id integer)",
+                "CACHE TABLE output_table AS SELECT * FROM input1", "RETURN output_table");
+        var dependencies = function.getBindableDependency();
+        assertEquals(name, function.getName());
+
+        for (int value : List.of(7, 9)) {
+            SqlFunctionBindable cached = new CompileManager().getSqlFunction(name);
+            assertSame(function, cached);
+            var call = new CallSqlFunctionBindable(name, List.of("source"), cached);
+            CalciteSchema schema = ConcurrentCalciteSchema.createRootSchema();
+            schema.add("source", new CacheTable("source", Linq4j.singletonEnumerable(new Object[]{value}),
+                    function.getReturnDataFields()));
+
+            assertEquals(value, call.bind(schema, new ExecuteContextImpl(schema)).single()[0]);
+            assertEquals(name, cached.getName());
+            assertEquals(dependencies, cached.getBindableDependency());
+        }
     }
 
     @Test

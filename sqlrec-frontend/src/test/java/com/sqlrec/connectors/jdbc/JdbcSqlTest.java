@@ -4,7 +4,6 @@ import com.sqlrec.common.config.Consts;
 import com.sqlrec.common.config.SqlRecConfigs;
 import com.sqlrec.common.schema.FieldSchema;
 import com.sqlrec.common.schema.SqlRecTable;
-import com.sqlrec.compiler.CompileManager;
 import com.sqlrec.compiler.NormalSqlCompiler;
 import com.sqlrec.connectors.ConnectorSqlMatrix;
 import com.sqlrec.connectors.ConnectorSqlMatrix.KeyType;
@@ -13,6 +12,7 @@ import com.sqlrec.connectors.jdbc.config.JdbcConfig;
 import com.sqlrec.connectors.jdbc.utils.JdbcDataSourceUtils;
 import com.sqlrec.db.local.SqlFileSchemaAccess;
 import com.sqlrec.runtime.ExecuteContextImpl;
+import com.sqlrec.sql.parser.SqlRecSqlParser;
 import com.sqlrec.utils.SqlTestCase;
 import com.sqlrec.utils.TableFactoryUtils;
 import org.apache.calcite.DataContext;
@@ -208,7 +208,7 @@ class JdbcSqlTest {
                         'password' = ''
                     )
                     """.formatted(connection.getMetaData().getURL() + ";MODE=PostgreSQL");
-            var metadata = new SqlFileSchemaAccess(List.of(CompileManager.parseSql(ddl)), List.of());
+            var metadata = new SqlFileSchemaAccess(List.of(SqlRecSqlParser.parse(ddl)), List.of());
             var table = TableFactoryUtils.getTableFromHmsTable(metadata.getTable(Consts.DEFAULT_SCHEMA_NAME, "items"));
             assertNotNull(table);
             var schema = CalciteSchema.createRootSchema(false);

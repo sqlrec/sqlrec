@@ -1,5 +1,7 @@
 package com.sqlrec.compiler;
 
+import com.sqlrec.sql.parser.SqlRecSqlParser;
+import com.sqlrec.sql.parser.SqlUnparseUtils;
 import org.apache.calcite.sql.SqlNode;
 import org.apache.calcite.sql.parser.SqlParseException;
 import org.apache.flink.sql.parser.ddl.SqlSet;
@@ -20,9 +22,9 @@ class SqlCommandCompatibilityTest {
                 "SET key='it''s a;b=c'",
                 "SET normalizer=method=minmax,min=0,max=100",
                 "SET key=;")) {
-            SqlSet original = assertInstanceOf(SqlSet.class, CompileManager.parseSql(sql));
+            SqlSet original = assertInstanceOf(SqlSet.class, SqlRecSqlParser.parse(sql));
             SqlSet reparsed = assertInstanceOf(SqlSet.class,
-                    CompileManager.parseSql(CompileManager.getSqlStr(original)));
+                    SqlRecSqlParser.parse(SqlUnparseUtils.format(original)));
             assertEquals(original.getKeyString(), reparsed.getKeyString(), sql);
             assertEquals(original.getValueString(), reparsed.getValueString(), sql);
         }
@@ -31,8 +33,8 @@ class SqlCommandCompatibilityTest {
     @Test
     void defaultDatabaseCompatibilitySurvivesCanonicalRendering() throws Exception {
         for (String sql : List.of("USE DEFAULT;", "SHOW TABLES IN default;", "SHOW TABLES FROM DEFAULT")) {
-            SqlNode original = CompileManager.parseSql(sql);
-            SqlNode reparsed = CompileManager.parseSql(CompileManager.getSqlStr(original));
+            SqlNode original = SqlRecSqlParser.parse(sql);
+            SqlNode reparsed = SqlRecSqlParser.parse(SqlUnparseUtils.format(original));
             assertEquals(original.getClass(), reparsed.getClass());
             if (reparsed instanceof SqlUseDatabase use) {
                 assertArrayEquals(new String[]{"default"}, use.fullDatabaseName());
@@ -45,10 +47,10 @@ class SqlCommandCompatibilityTest {
     @Test
     void malformedCommandsAreRejectedAtTheirOriginalPositions() {
         SqlParseException error = assertThrows(SqlParseException.class,
-                () -> CompileManager.parseSql("-- before\nSET key='value' extra"));
+                () -> SqlRecSqlParser.parse("-- before\nSET key='value' extra"));
         assertEquals(2, error.getPos().getLineNum());
         assertEquals(17, error.getPos().getColumnNum());
-        assertThrows(SqlParseException.class, () -> CompileManager.parseSql("usedefault"));
-        assertThrows(SqlParseException.class, () -> CompileManager.parseSql("SET key=value; DROP TABLE t"));
+        assertThrows(SqlParseException.class, () -> SqlRecSqlParser.parse("usedefault"));
+        assertThrows(SqlParseException.class, () -> SqlRecSqlParser.parse("SET key=value; DROP TABLE t"));
     }
 }

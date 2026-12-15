@@ -1,6 +1,7 @@
 package com.sqlrec.compiler;
 
 import com.sqlrec.common.utils.SqlStatementUtils;
+import com.sqlrec.sql.parser.SqlRecSqlParser;
 import org.apache.calcite.sql.SqlNode;
 import org.apache.calcite.sql.dialect.AnsiSqlDialect;
 import org.junit.jupiter.api.Test;
@@ -15,10 +16,10 @@ public class SqlParseTest {
     @Test
     void validSqlStillParsesAfterSplitting() throws Exception {
         for (String sql : List.of("SELECT/*comment*/1", "SELECT 1 AS `a;b`")) {
-            CompileManager.parseSql(sql);
+            SqlRecSqlParser.parse(sql);
             List<String> statements = SqlStatementUtils.splitStatements(sql + ";");
             assertEquals(1, statements.size());
-            assertNotNull(CompileManager.parseSql(statements.get(0)));
+            assertNotNull(SqlRecSqlParser.parse(statements.get(0)));
         }
     }
 
@@ -148,7 +149,7 @@ public class SqlParseTest {
         );
 
         for (String sql : sqlList) {
-            SqlNode sqlNode = CompileManager.parseSql(sql);
+            SqlNode sqlNode = SqlRecSqlParser.parse(sql);
             System.out.println(sqlNode.getClass());
             System.out.println(sql);
             String unparsedSql = sqlNode.toSqlString(AnsiSqlDialect.DEFAULT).getSql();

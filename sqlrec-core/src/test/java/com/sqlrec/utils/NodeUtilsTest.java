@@ -1,7 +1,7 @@
 package com.sqlrec.utils;
 
-import com.sqlrec.compiler.CompileManager;
 import com.sqlrec.compiler.NormalSqlCompiler;
+import com.sqlrec.sql.parser.SqlRecSqlParser;
 import org.apache.calcite.jdbc.CalciteSchema;
 import org.apache.calcite.plan.RelOptSchema;
 import org.apache.calcite.plan.RelOptTable;
@@ -27,7 +27,7 @@ public class NodeUtilsTest {
 
     @Test
     public void testGetTableFromSqlNodeWithSelect() throws Exception {
-        SqlNode sqlNode = CompileManager.parseSql("select * from my_table");
+        SqlNode sqlNode = SqlRecSqlParser.parse("select * from my_table");
         List<String> result = NodeUtils.getTableFromSqlNode(sqlNode);
         assertNotNull(result);
         assertEquals(1, result.size());
@@ -36,7 +36,7 @@ public class NodeUtilsTest {
 
     @Test
     public void testGetTableFromSqlNodeWithJoin() throws Exception {
-        SqlNode sqlNode = CompileManager.parseSql("select * from t1 join t2 on t1.id = t2.id");
+        SqlNode sqlNode = SqlRecSqlParser.parse("select * from t1 join t2 on t1.id = t2.id");
         List<String> result = NodeUtils.getTableFromSqlNode(sqlNode);
         assertNotNull(result);
         assertEquals(2, result.size());
@@ -46,7 +46,7 @@ public class NodeUtilsTest {
 
     @Test
     public void testGetTableFromSqlNodeWithAliases() throws Exception {
-        SqlNode sqlNode = CompileManager.parseSql(
+        SqlNode sqlNode = SqlRecSqlParser.parse(
                 "select * from My_Table as mt join Other_Table as ot on mt.id = ot.id"
         );
 
@@ -61,7 +61,7 @@ public class NodeUtilsTest {
 
     @Test
     public void testGetTableFromSqlNodeWithAliasedSubquery() throws Exception {
-        SqlNode sqlNode = CompileManager.parseSql(
+        SqlNode sqlNode = SqlRecSqlParser.parse(
                 "select * from (select * from Nested_Table) as nested_alias"
         );
 
@@ -72,14 +72,14 @@ public class NodeUtilsTest {
 
     @Test
     public void testGetTableFromSqlNodeNormalizesQualifiedName() throws Exception {
-        SqlNode sqlNode = CompileManager.parseSql("select * from My_Db.My_Table as mt");
+        SqlNode sqlNode = SqlRecSqlParser.parse("select * from My_Db.My_Table as mt");
 
         assertEquals(List.of("my_db.my_table"), NodeUtils.getTableFromSqlNode(sqlNode));
     }
 
     @Test
     public void testGetTableFromSqlNodeWithInsert() throws Exception {
-        SqlNode sqlNode = CompileManager.parseSql("insert into target_table select * from source_table");
+        SqlNode sqlNode = SqlRecSqlParser.parse("insert into target_table select * from source_table");
         List<String> result = NodeUtils.getTableFromSqlNode(sqlNode);
         assertNotNull(result);
         assertEquals(2, result.size());

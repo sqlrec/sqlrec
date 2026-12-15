@@ -4,7 +4,6 @@ import com.sqlrec.common.config.Consts;
 import com.sqlrec.common.config.ConfigOption;
 import com.sqlrec.common.config.ModelConfigs;
 import com.sqlrec.common.model.ModelConf;
-import com.sqlrec.compiler.CompileManager;
 import com.sqlrec.db.HdfsAccess;
 import com.sqlrec.db.MetadataAccess;
 import com.sqlrec.db.MetadataAccessFactory;
@@ -14,7 +13,9 @@ import com.sqlrec.entity.Checkpoint;
 import com.sqlrec.model.ModelManager;
 import com.sqlrec.sql.parser.SqlCreateModel;
 import com.sqlrec.sql.parser.SqlExportModel;
+import com.sqlrec.sql.parser.SqlRecSqlParser;
 import com.sqlrec.sql.parser.SqlTrainModel;
+import com.sqlrec.sql.parser.SqlUnparseUtils;
 import io.fabric8.kubernetes.api.model.ConfigMap;
 import io.fabric8.kubernetes.api.model.HasMetadata;
 import io.fabric8.kubernetes.api.model.Service;
@@ -52,7 +53,7 @@ class CheckpointJobYamlTest {
     @Test
     void namespaceInSqlIsPassedToDryRunAndRejectionDoesNotSaveCheckpoint() throws Exception {
         try (Fixture f = new Fixture("tzrec.wide_and_deep", "rank_model")) {
-            var statement = (SqlTrainModel) CompileManager.parseSql(
+            var statement = (SqlTrainModel) SqlRecSqlParser.parse(
                     "TRAIN MODEL rank_model CHECKPOINT='v4' ON training WITH ("
                             + TASK_OPTIONS.replace("'NAMESPACE'='test'", "'NAMESPACE'='${NAMESPACE}'") + ")");
 
@@ -76,7 +77,7 @@ class CheckpointJobYamlTest {
     @Test
     void jobPreflightUsesTheFixedNameAndPersistsTheResolvedNamespace() throws Exception {
         try (Fixture f = new Fixture("gbdt.lightgbm", "rank_model")) {
-            var statement = (SqlTrainModel) CompileManager.parseSql(
+            var statement = (SqlTrainModel) SqlRecSqlParser.parse(
                     "TRAIN MODEL rank_model CHECKPOINT='v4' ON training WITH ("
                             + TASK_OPTIONS.replace("'NAMESPACE'='test'", "'NAMESPACE'=''") + ")");
             String id = K8sYamlUtils.checkpointJobId("train", "rank_model", "v4");
@@ -106,7 +107,7 @@ class CheckpointJobYamlTest {
         try (Fixture f = new Fixture("gbdt.lightgbm", "rank_model")) {
             RuntimeException submissionFailure = new RuntimeException("apply failed");
             f.k8s.when(() -> K8sManager.applyYaml(anyString())).thenThrow(submissionFailure);
-            var statement = (SqlTrainModel) CompileManager.parseSql(
+            var statement = (SqlTrainModel) SqlRecSqlParser.parse(
                     "TRAIN MODEL rank_model CHECKPOINT='v4' ON training WITH (" + TASK_OPTIONS + ")");
 
             assertSame(submissionFailure, assertThrows(RuntimeException.class,
@@ -116,14 +117,14 @@ class CheckpointJobYamlTest {
             assertNotNull(failed.getYaml());
 
             f.k8s.when(() -> K8sManager.applyYaml(anyString())).thenAnswer(call -> null);
-            var corrected = (SqlTrainModel) CompileManager.parseSql(
+            var corrected = (SqlTrainModel) SqlRecSqlParser.parse(
                     "TRAIN MODEL rank_model CHECKPOINT='v4' ON training WITH (" + TASK_OPTIONS
                             + ", 'learning_rate'='0.03'" + RETRY_OPTION + ")");
             ModelManager.trainModel(corrected, "default");
 
             Checkpoint retried = f.db.getCheckpoint("rank_model", "v4");
             assertEquals(Consts.CHECKPOINT_STATUS_CREATED, retried.getStatus());
-            assertEquals(CompileManager.getSqlStr(corrected), retried.getDdl());
+            assertEquals(SqlUnparseUtils.format(corrected), retried.getDdl());
             assertTrue(retried.getYaml().contains("\"learning_rate\": 0.03"));
             String id = K8sYamlUtils.checkpointJobId("train", "rank_model", "v4");
             assertTaskResources(failed.getYaml(), id, false);
@@ -1001,14 +1002,14 @@ class CheckpointJobYamlTest {
                 fields = "text STRING";
                 options = "'repo_id'='org/test-model', 'task'='text-classification', 'text_column'='text'";
             }
-            model = ModelManager.createModel((SqlCreateModel) CompileManager.parseSql(
+            model = ModelManager.createModel((SqlCreateModel) SqlRecSqlParser.parse(
                     "CREATE MODEL `" + modelName + "` (" + fields + ") WITH ('model'='" + backend + "', "
                             + options + ", 'MODEL_PATH'='file:///fixtures/models/" + modelName + "')"));
         }
 
         String train(String checkpoint) throws Exception {
             String input = backend.equals("huggingface.transformers") ? "" : " ON training";
-            var result = ModelManager.trainModel((SqlTrainModel) CompileManager.parseSql(
+            var result = ModelManager.trainModel((SqlTrainModel) SqlRecSqlParser.parse(
                     "TRAIN MODEL `" + model.getModelName() + "` CHECKPOINT='" + checkpoint + "'" + input
                             + " WITH (" + TASK_OPTIONS + ")"), "default");
             assertEquals(1, result.size());
@@ -1029,7 +1030,7 @@ class CheckpointJobYamlTest {
             source.setStatus(Consts.CHECKPOINT_STATUS_SUCCEEDED);
             source.setCheckpointType(Consts.CHECKPOINT_TYPE_ORIGIN);
             db.upsertCheckpoint(source);
-            var result = ModelManager.exportModel((SqlExportModel) CompileManager.parseSql(
+            var result = ModelManager.exportModel((SqlExportModel) SqlRecSqlParser.parse(
                     "EXPORT MODEL `" + model.getModelName() + "` CHECKPOINT='" + checkpoint
                             + "' WITH (" + options + ")"), "default");
             assertEquals(backend.equals("tzrec.dssm") ? 2 : 1, result.size());

@@ -6,6 +6,7 @@ import com.sqlrec.compiler.NormalSqlCompiler;
 import com.sqlrec.runtime.BindableInterface;
 import com.sqlrec.runtime.ExecuteContextImpl;
 import com.sqlrec.schema.CalciteSchemaFactory;
+import com.sqlrec.sql.parser.SqlRecSqlParser;
 import com.sqlrec.udf.config.FunctionConfigs;
 import org.apache.calcite.DataContexts;
 import org.apache.calcite.jdbc.CalciteSchema;
@@ -153,6 +154,6 @@ class NonDeterministicScalarFunctionTest {
     }
 
     private BindableInterface compile(String sql) throws Exception {
-        return new CompileManager().compileSql(CompileManager.parseSql(sql), schema, Consts.DEFAULT_SCHEMA_NAME, sql);
+        return new CompileManager().compileSql(SqlRecSqlParser.parse(sql), schema, Consts.DEFAULT_SCHEMA_NAME, sql);
     }
 }

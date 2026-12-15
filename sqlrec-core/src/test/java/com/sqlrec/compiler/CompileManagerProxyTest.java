@@ -8,6 +8,7 @@ import com.sqlrec.runtime.ProxyAllBindable;
 import com.sqlrec.runtime.ReturnBindable;
 import com.sqlrec.runtime.SetBindable;
 import com.sqlrec.runtime.SqlFunctionBindable;
+import com.sqlrec.sql.parser.SqlRecSqlParser;
 import org.apache.calcite.jdbc.CalciteSchema;
 import org.apache.calcite.sql.SqlNode;
 import org.junit.jupiter.api.Test;
@@ -25,7 +26,7 @@ class CompileManagerProxyTest {
     @Test
     void compileSqlReturnsAProxyAroundTheRawBindable() throws Exception {
         String sql = "set proxy_key=proxy_value";
-        SqlNode sqlNode = CompileManager.parseSql(sql);
+        SqlNode sqlNode = SqlRecSqlParser.parse(sql);
 
         BindableInterface bindable = new CompileManager().compileSql(
                 sqlNode,
@@ -46,7 +47,7 @@ class CompileManagerProxyTest {
         String sql = "IF (SELECT true) "
                 + "THEN (cache table proxy_result as SELECT 1 as id) "
                 + "ELSE (cache table proxy_result as SELECT 2 as id)";
-        SqlNode sqlNode = CompileManager.parseSql(sql);
+        SqlNode sqlNode = SqlRecSqlParser.parse(sql);
 
         BindableInterface bindable = new CompileManager().compileSql(
                 sqlNode,
@@ -86,7 +87,7 @@ class CompileManagerProxyTest {
         assertFalse(statement.getDelegate() instanceof ProxyAllBindable);
         assertEquals("proxy_test:set:1", statement.getName());
 
-        BindableInterface executableFunction = CompileManager.prepareSqlFunctionForExecution(function);
+        BindableInterface executableFunction = ProxyAllBindable.wrap(function);
         ProxyAllBindable functionProxy = assertInstanceOf(ProxyAllBindable.class, executableFunction);
         assertSame(function, functionProxy.getDelegate());
         assertEquals("proxy_test", executableFunction.getName());
@@ -96,7 +97,7 @@ class CompileManagerProxyTest {
     void compileReturnProducesAProxyThatPreservesReturnSemantics() throws Exception {
         String sql = "RETURN SELECT 1 AS id";
         BindableInterface bindable = new CompileManager().compileSql(
-                CompileManager.parseSql(sql),
+                SqlRecSqlParser.parse(sql),
                 CalciteSchema.createRootSchema(false),
                 Consts.DEFAULT_SCHEMA_NAME,
                 sql

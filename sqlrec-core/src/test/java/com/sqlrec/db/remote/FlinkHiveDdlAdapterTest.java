@@ -1,7 +1,7 @@
 package com.sqlrec.db.remote;
 
 import com.sqlrec.common.config.Consts;
-import com.sqlrec.compiler.CompileManager;
+import com.sqlrec.sql.parser.SqlRecSqlParser;
 import org.apache.calcite.sql.SqlIdentifier;
 import org.apache.calcite.sql.SqlNodeList;
 import org.apache.calcite.sql.parser.SqlParserPos;
@@ -146,7 +146,7 @@ class FlinkHiveDdlAdapterTest {
     @Test
     void partitionDefinitionsArePreparedBeforeAnyWrite() throws Exception {
         HiveCatalog catalog = mock(HiveCatalog.class);
-        var sql = (SqlAddPartitions) CompileManager.parseSql(
+        var sql = (SqlAddPartitions) SqlRecSqlParser.parse(
                 "ALTER TABLE review.items ADD PARTITION (category='a') PARTITION (category='b') WITH ('review'='value')");
         // Simulate a conversion error in the second definition after the first was prepared.
         sql.getPartProps().set(1, new SqlNodeList(List.of(new SqlIdentifier("invalid", SqlParserPos.ZERO)), SqlParserPos.ZERO));

@@ -6,7 +6,6 @@ import com.sqlrec.common.config.Consts;
 import com.sqlrec.common.model.ModelController;
 import com.sqlrec.common.model.ServiceConf;
 import com.sqlrec.common.utils.ResourceNames;
-import com.sqlrec.compiler.CompileManager;
 import com.sqlrec.db.MetadataAccess;
 import com.sqlrec.db.MetadataAccessFactory;
 import com.sqlrec.entity.Model;
@@ -15,6 +14,7 @@ import com.sqlrec.entity.Service;
 import com.sqlrec.k8s.K8sManager;
 import com.sqlrec.k8s.K8sYamlUtils;
 import com.sqlrec.sql.parser.SqlCreateService;
+import com.sqlrec.sql.parser.SqlRecSqlParser;
 import org.junit.jupiter.api.Test;
 import org.mockito.MockedStatic;
 import java.util.*;
@@ -69,7 +69,7 @@ class ServiceManagerSafetyTest {
             ServiceManager.createService(f.statement("rank-a"));
             clearInvocations(f.db, f.controller);
             f.k8s.clearInvocations();
-            var statement = (SqlCreateService) CompileManager.parseSql(
+            var statement = (SqlCreateService) SqlRecSqlParser.parse(
                     "CREATE SERVICE IF NOT EXISTS `RANK-A` ON MODEL `rank`");
             assertThrows(IllegalArgumentException.class, () -> ServiceManager.createService(statement));
             verifyNoInteractions(f.db, f.controller);
@@ -132,7 +132,7 @@ class ServiceManagerSafetyTest {
             assertFalse(f.services.containsKey("rank-a"));
             verify(f.db, never()).upsertService(any());
 
-            var skip = (SqlCreateService) CompileManager.parseSql(
+            var skip = (SqlCreateService) SqlRecSqlParser.parse(
                     "CREATE SERVICE IF NOT EXISTS `rank-a` ON MODEL `rank` WITH ('NAMESPACE'='test')");
             assertEquals("rank-a", ServiceManager.createService(skip));
             Service service = f.services.get("rank-a");
@@ -177,7 +177,7 @@ class ServiceManagerSafetyTest {
                 f.services.put(service.getName(), service);
                 return null;
             }).when(f.db).upsertService(any());
-            var retry = (SqlCreateService) CompileManager.parseSql(
+            var retry = (SqlCreateService) SqlRecSqlParser.parse(
                     "CREATE SERVICE IF NOT EXISTS `rank-a` ON MODEL `rank` WITH ('NAMESPACE'='test')");
             assertEquals("rank-a", ServiceManager.createService(retry));
             f.k8s.verify(() -> K8sManager.applyYaml(any()), times(2));
@@ -199,7 +199,7 @@ class ServiceManagerSafetyTest {
                 when(f.db.getCheckpoint("rank", "v1")).thenReturn(checkpoint);
                 f.k8s.when(() -> K8sManager.checkJobsStatusDetailFromYaml(checkpoint.getYaml()))
                         .thenReturn(new K8sManager.JobStatus(actual, null));
-                var statement = (SqlCreateService) CompileManager.parseSql(
+                var statement = (SqlCreateService) SqlRecSqlParser.parse(
                         "CREATE SERVICE `rank-a` ON MODEL `rank` CHECKPOINT='v1' WITH ('NAMESPACE'='test')");
 
                 if (actual == K8sManager.JobState.SUCCEEDED) {
@@ -229,7 +229,7 @@ class ServiceManagerSafetyTest {
             ServiceManager.createService(f.statement("rank-a"));
             clearInvocations(f.db, f.controller);
             f.k8s.clearInvocations();
-            SqlCreateService statement = (SqlCreateService) CompileManager.parseSql(
+            SqlCreateService statement = (SqlCreateService) SqlRecSqlParser.parse(
                     "CREATE SERVICE IF NOT EXISTS `rank-a` ON MODEL `rank` CHECKPOINT='missing' WITH ('NAMESPACE'='test')");
             assertEquals("rank-a", ServiceManager.createService(statement));
             verify(f.db).getService("rank-a");
@@ -282,7 +282,7 @@ class ServiceManagerSafetyTest {
             ServiceConf cached = ServiceManager.getServiceConfig("rank-a");
             doReturn(f.yaml("rank-a").replace("  namespace: test\n", ""))
                     .when(f.controller).getServiceK8sYaml(any(), any());
-            var update = (SqlCreateService) CompileManager.parseSql(
+            var update = (SqlCreateService) SqlRecSqlParser.parse(
                     "CREATE SERVICE `rank-a` ON MODEL `rank` WITH ('NAMESPACE'='other')");
             clearInvocations(f.db);
             f.k8s.clearInvocations();
@@ -406,7 +406,7 @@ class ServiceManagerSafetyTest {
         }
 
         SqlCreateService statement(String name) throws Exception {
-            return (SqlCreateService) CompileManager.parseSql(
+            return (SqlCreateService) SqlRecSqlParser.parse(
                     "CREATE SERVICE `" + name + "` ON MODEL `rank` WITH ('NAMESPACE'='test')");
         }
 

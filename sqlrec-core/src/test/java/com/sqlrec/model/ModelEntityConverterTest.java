@@ -1,10 +1,10 @@
 package com.sqlrec.model;
 
-import com.sqlrec.compiler.CompileManager;
 import com.sqlrec.db.MetadataAccess;
 import com.sqlrec.db.MetadataAccessFactory;
 import com.sqlrec.entity.Checkpoint;
 import com.sqlrec.sql.parser.SqlExportModel;
+import com.sqlrec.sql.parser.SqlRecSqlParser;
 import com.sqlrec.sql.parser.SqlTrainModel;
 import com.sqlrec.model.tzrec.PipelineConfigUtils;
 import com.sqlrec.common.model.ModelConf;
@@ -29,15 +29,15 @@ class ModelEntityConverterTest {
 
     @Test
     void serviceIdIsTheExactSqlNameAndInvalidQuotedNamesAreRejected() throws Exception {
-        var service = ModelEntityConverter.convertToServiceConf((SqlCreateService) CompileManager.parseSql(
+        var service = ModelEntityConverter.convertToServiceConf((SqlCreateService) SqlRecSqlParser.parse(
                 "CREATE SERVICE `rank-service` ON MODEL `rank`"));
         assertEquals("rank-service", service.getServiceName());
         assertEquals("rank-service", service.getId());
         for (String name : List.of("Rank-Service", "RANK", "rank_service", "rank.service", " rank-service", "rank-service ")) {
-            var sql = (SqlCreateService) CompileManager.parseSql("CREATE SERVICE `" + name + "` ON MODEL `rank`");
+            var sql = (SqlCreateService) SqlRecSqlParser.parse("CREATE SERVICE `" + name + "` ON MODEL `rank`");
             assertThrows(IllegalArgumentException.class, () -> ModelEntityConverter.convertToServiceConf(sql));
         }
-        var unquoted = (SqlCreateService) CompileManager.parseSql("CREATE SERVICE RANKING ON MODEL `rank`");
+        var unquoted = (SqlCreateService) SqlRecSqlParser.parse("CREATE SERVICE RANKING ON MODEL `rank`");
         assertThrows(IllegalArgumentException.class, () -> ModelEntityConverter.convertToServiceConf(unquoted));
     }
 
@@ -47,7 +47,7 @@ class ModelEntityConverterTest {
         try (var metadata = mockStatic(MetadataAccessFactory.class)) {
             metadata.when(MetadataAccessFactory::getInstance).thenReturn(db);
             for (String name : List.of("../other/v1", ".", "v1/..")) {
-                SqlTrainModel sql = (SqlTrainModel) CompileManager.parseSql(
+                SqlTrainModel sql = (SqlTrainModel) SqlRecSqlParser.parse(
                         "TRAIN MODEL `rank` CHECKPOINT='" + name + "'");
                 assertThrows(IllegalArgumentException.class,
                         () -> ModelEntityConverter.convertToModelTrainConf(sql));
@@ -65,12 +65,12 @@ class ModelEntityConverterTest {
     @Test
     void taskIdsAndLogicalNamesAreConvertedWithoutMetadataQueries() throws Exception {
         try (var metadata = mockStatic(MetadataAccessFactory.class)) {
-            var train = ModelEntityConverter.convertToModelTrainConf((SqlTrainModel) CompileManager.parseSql(
+            var train = ModelEntityConverter.convertToModelTrainConf((SqlTrainModel) SqlRecSqlParser.parse(
                     "TRAIN MODEL `rank` CHECKPOINT='v1.0'"));
             var export = ModelEntityConverter.convertToModelExportConf(
-                    (SqlExportModel) CompileManager.parseSql(
+                    (SqlExportModel) SqlRecSqlParser.parse(
                             "EXPORT MODEL `rank` CHECKPOINT='v1.0'"));
-            var service = ModelEntityConverter.convertToServiceConf((SqlCreateService) CompileManager.parseSql(
+            var service = ModelEntityConverter.convertToServiceConf((SqlCreateService) SqlRecSqlParser.parse(
                     "CREATE SERVICE `rank-service` ON MODEL `rank` CHECKPOINT='v1.0'"));
             assertEquals("v1.0", train.getCheckpointName());
             assertEquals("v1.0", export.getCheckpointName());
@@ -83,7 +83,7 @@ class ModelEntityConverterTest {
 
     @Test
     void multiTargetModelUsesExistingSqlSyntaxAndRegistersOrderedOutputs() throws Exception {
-        ModelConf model = ModelManager.getAndCheckModel((SqlCreateModel) CompileManager.parseSql(
+        ModelConf model = ModelManager.getAndCheckModel((SqlCreateModel) SqlRecSqlParser.parse(
                 "create model multi_rank (uid bigint, price double, click int, `like` int, watch_time double) "
                 + "with ('model'='tzrec.mmoe', 'label_columns'='click,like,watch_time', "
                 + "'task.like.weight'='2', 'task.watch_time.type'='regression', 'task.watch_time.weight'='0.1')"));
@@ -97,7 +97,7 @@ class ModelEntityConverterTest {
     @Test
     void tzrecAcceptsIntegerAndArrayTypesRenderedByTheSqlParser() throws Exception {
         for (String architecture : List.of("tzrec.wide_and_deep", "tzrec.deepfm", "tzrec.dssm")) {
-            ModelConf model = ModelManager.getAndCheckModel((SqlCreateModel) CompileManager.parseSql(
+            ModelConf model = ModelManager.getAndCheckModel((SqlCreateModel) SqlRecSqlParser.parse(
                     "create model array_features (uid int, genres array<string>, vector array<float>) "
                     + "with ('model'='" + architecture + "', 'label_columns'='rating', "
                     + "'column.vector.value_dim'='2', 'item_features'='genres,vector')"));
@@ -109,7 +109,7 @@ class ModelEntityConverterTest {
 
     @Test
     void convertToModelNormalizesModelName() throws Exception {
-        SqlNode node = CompileManager.parseSql("create model MyModel (uid int)");
+        SqlNode node = SqlRecSqlParser.parse("create model MyModel (uid int)");
 
         ModelConf modelConf = ModelEntityConverter.convertToModel((SqlCreateModel) node);
 
@@ -118,7 +118,7 @@ class ModelEntityConverterTest {
 
     @Test
     void convertToModelStripsBackQuotesAndNormalizes() throws Exception {
-        SqlNode node = CompileManager.parseSql("create model `MyModel` (uid int)");
+        SqlNode node = SqlRecSqlParser.parse("create model `MyModel` (uid int)");
 
         ModelConf modelConf = ModelEntityConverter.convertToModel((SqlCreateModel) node);
 

@@ -3,7 +3,6 @@ package com.sqlrec.executor;
 import com.sqlrec.common.config.SqlRecConfigs;
 import com.sqlrec.common.schema.CacheTable;
 import com.sqlrec.common.utils.DataTypeUtils;
-import com.sqlrec.compiler.CompileManager;
 import com.sqlrec.db.MetadataAccess;
 import com.sqlrec.db.HdfsAccess;
 import com.sqlrec.db.StoreAccess;
@@ -14,6 +13,7 @@ import com.sqlrec.entity.Model;
 import com.sqlrec.entity.Service;
 import com.sqlrec.entity.SqlApi;
 import com.sqlrec.entity.SqlFunction;
+import com.sqlrec.sql.parser.SqlRecSqlParser;
 import org.apache.calcite.jdbc.CalciteSchema;
 import org.apache.hadoop.hive.metastore.api.Table;
 import org.junit.jupiter.api.Test;
@@ -37,20 +37,20 @@ class ResourceQueryExecutorTest {
         try (var config = mockStatic(SqlRecConfigs.class)) {
             config.when(SqlRecConfigs::isFileSystemMetadata).thenReturn(false);
             assertEquals(List.of("cached_column"), names(executor.execute(
-                    CompileManager.parseSql("DESCRIBE items"), "review")));
+                    SqlRecSqlParser.parse("DESCRIBE items"), "review")));
             assertEquals(List.of(cached.getCreateSql()), names(executor.execute(
-                    CompileManager.parseSql("SHOW CREATE TABLE items"), "review")));
+                    SqlRecSqlParser.parse("SHOW CREATE TABLE items"), "review")));
             verifyNoInteractions(metadata);
             for (String sql : List.of("DESCRIBE review.items", "SHOW CREATE TABLE hive.review.items",
                     "DESCRIBE durable", "SHOW CREATE TABLE durable", "SHOW FUNCTIONS")) {
-                assertSame(catalogResult, executor.execute(CompileManager.parseSql(sql), "review"), sql);
+                assertSame(catalogResult, executor.execute(SqlRecSqlParser.parse(sql), "review"), sql);
             }
         }
     }
 
     @Test
     void fileMetadataQueriesUseDefinitionsAndQualifiedNamesBypassCacheTables() throws Exception {
-        var files = new SqlFileSchemaAccess(List.of(CompileManager.parseSql(
+        var files = new SqlFileSchemaAccess(List.of(SqlRecSqlParser.parse(
                 "CREATE TABLE hive.review.items (stored_column STRING) WITH ('connector'='not_installed')")), List.of());
         MetadataAccess metadata = new MetadataAccess(files, mock(StoreAccess.class), mock(HdfsAccess.class));
         CalciteSchema root = CalciteSchema.createRootSchema(false);
@@ -61,20 +61,20 @@ class ResourceQueryExecutorTest {
         try (var config = mockStatic(SqlRecConfigs.class)) {
             config.when(SqlRecConfigs::isFileSystemMetadata).thenReturn(true);
             assertEquals(List.of("cached_column"), names(executor.execute(
-                    CompileManager.parseSql("DESCRIBE items"), "review")));
+                    SqlRecSqlParser.parse("DESCRIBE items"), "review")));
             assertEquals(List.of(cached.getCreateSql()), names(executor.execute(
-                    CompileManager.parseSql("SHOW CREATE TABLE items"), "review")));
+                    SqlRecSqlParser.parse("SHOW CREATE TABLE items"), "review")));
             for (String name : List.of("review.items", "hive.REVIEW.ITEMS")) {
-                var described = executor.execute(CompileManager.parseSql("DESCRIBE " + name), "default");
+                var described = executor.execute(SqlRecSqlParser.parse("DESCRIBE " + name), "default");
                 assertEquals(List.of("stored_column"), names(described));
                 assertEquals(6, described.getFields().size());
-                String ddl = (String) names(executor.execute(CompileManager.parseSql("SHOW CREATE TABLE " + name), "default")).get(0);
+                String ddl = (String) names(executor.execute(SqlRecSqlParser.parse("SHOW CREATE TABLE " + name), "default")).get(0);
                 assertTrue(ddl.contains("not_installed"));
             }
-            assertFalse(names(executor.execute(CompileManager.parseSql("SHOW FUNCTIONS"), "review")).isEmpty());
-            assertThrows(Exception.class, () -> executor.execute(CompileManager.parseSql("DESCRIBE missing"), "review"));
+            assertFalse(names(executor.execute(SqlRecSqlParser.parse("SHOW FUNCTIONS"), "review")).isEmpty());
+            assertThrows(Exception.class, () -> executor.execute(SqlRecSqlParser.parse("DESCRIBE missing"), "review"));
             assertThrows(UnsupportedOperationException.class, () -> executor.execute(
-                    CompileManager.parseSql("DESCRIBE other.review.items"), "review"));
+                    SqlRecSqlParser.parse("DESCRIBE other.review.items"), "review"));
         }
     }
 
@@ -87,15 +87,15 @@ class ResourceQueryExecutorTest {
         // Listing persistent tables must also work before the session knows this database.
         ResourceQueryExecutor executor = new ResourceQueryExecutor(metadata, root);
         assertEquals(List.of("items_a", "items_b"), names(executor.execute(
-                CompileManager.parseSql("SHOW TABLES IN hive.REVIEW LIKE 'items_%'"), "default")));
+                SqlRecSqlParser.parse("SHOW TABLES IN hive.REVIEW LIKE 'items_%'"), "default")));
         assertEquals(List.of("other"), names(executor.execute(
-                CompileManager.parseSql("SHOW TABLES IN review NOT LIKE 'items_%'"), "default")));
+                SqlRecSqlParser.parse("SHOW TABLES IN review NOT LIKE 'items_%'"), "default")));
         assertTrue(names(executor.execute(
-                CompileManager.parseSql("SHOW TABLES IN review LIKE 'ITEMS_%'"), "default")).isEmpty());
+                SqlRecSqlParser.parse("SHOW TABLES IN review LIKE 'ITEMS_%'"), "default")).isEmpty());
         assertThrows(UnsupportedOperationException.class, () -> executor.execute(
-                CompileManager.parseSql("SHOW TABLES IN other.review"), "default"));
+                SqlRecSqlParser.parse("SHOW TABLES IN other.review"), "default"));
         assertThrows(RuntimeException.class, () -> executor.execute(
-                CompileManager.parseSql("SHOW TABLES IN missing"), "default"));
+                SqlRecSqlParser.parse("SHOW TABLES IN missing"), "default"));
     }
 
     @Test
@@ -189,7 +189,7 @@ class ResourceQueryExecutorTest {
     }
 
     private static SqlProcessResult execute(ResourceQueryExecutor executor, String sql) throws Exception {
-        return executor.execute(CompileManager.parseSql(sql), "default");
+        return executor.execute(SqlRecSqlParser.parse(sql), "default");
     }
 
     private static List<List<Object>> rows(SqlProcessResult result) {

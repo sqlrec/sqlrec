@@ -1,6 +1,8 @@
 package com.sqlrec.compiler;
 
+import com.sqlrec.sql.parser.SqlRecSqlParser;
 import com.sqlrec.sql.parser.SqlReturn;
+import com.sqlrec.sql.parser.SqlUnparseUtils;
 import org.apache.calcite.sql.SqlIdentifier;
 import org.apache.calcite.sql.SqlLiteral;
 import org.apache.calcite.sql.SqlNode;
@@ -85,11 +87,11 @@ class SqlReturnParserTest {
     }
 
     private static SqlReturn parse(String sql) throws Exception {
-        SqlNode node = CompileManager.parseSql(sql);
+        SqlNode node = SqlRecSqlParser.parse(sql);
         return assertInstanceOf(SqlReturn.class, node);
     }
 
     private static String plainSql(SqlNode node) {
-        return SqlParseTest.getPlainSql(CompileManager.getSqlStr(node));
+        return SqlParseTest.getPlainSql(SqlUnparseUtils.format(node));
     }
 }

@@ -6,6 +6,7 @@ import com.sqlrec.common.utils.DataTypeUtils;
 import com.sqlrec.compiler.CompileManager;
 import com.sqlrec.runtime.ExecuteContextImpl;
 import com.sqlrec.schema.CalciteSchemaFactory;
+import com.sqlrec.sql.parser.SqlRecSqlParser;
 import com.sqlrec.utils.SqlTestCase;
 import org.apache.calcite.jdbc.CalciteSchema;
 import org.apache.calcite.linq4j.Linq4j;
@@ -207,7 +208,7 @@ public class CalciteBuiltInFunctionSupportTest {
                 GROUP BY user_id
                 ORDER BY user_id
                 """;
-        var plan = new CompileManager().compileSql(CompileManager.parseSql(sql), schema, Consts.DEFAULT_SCHEMA_NAME, sql);
+        var plan = new CompileManager().compileSql(SqlRecSqlParser.parse(sql), schema, Consts.DEFAULT_SCHEMA_NAME, sql);
         var arrayType = plan.getReturnDataFields().get(1).getType();
         assertEquals(SqlTypeName.ARRAY, arrayType.getSqlTypeName());
         assertEquals(SqlTypeName.BIGINT, arrayType.getComponentType().getSqlTypeName());
@@ -240,7 +241,7 @@ public class CalciteBuiltInFunctionSupportTest {
                        ) AS excluded_ids
                 FROM query_users u
                 """;
-        var plan = new CompileManager().compileSql(CompileManager.parseSql(sql), schema, Consts.DEFAULT_SCHEMA_NAME, sql);
+        var plan = new CompileManager().compileSql(SqlRecSqlParser.parse(sql), schema, Consts.DEFAULT_SCHEMA_NAME, sql);
         var arrayType = plan.getReturnDataFields().get(1).getType();
         assertEquals(SqlTypeName.ARRAY, arrayType.getSqlTypeName());
         assertEquals(SqlTypeName.BIGINT, arrayType.getComponentType().getSqlTypeName());

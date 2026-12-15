@@ -3,12 +3,13 @@ package com.sqlrec.demo;
 import com.sqlrec.common.config.SqlRecConfigs;
 import com.sqlrec.common.schema.CacheTable;
 import com.sqlrec.common.utils.DataTypeUtils;
-import com.sqlrec.compiler.CompileManager;
 import com.sqlrec.db.local.SqlFileParser;
 import com.sqlrec.db.FlinkTableDdl;
 import org.apache.flink.table.catalog.ResolvedCatalogTable;
 import com.sqlrec.executor.SqlExecutor;
 import com.sqlrec.schema.CalciteSchemaFactory;
+import com.sqlrec.sql.parser.SqlRecSqlParser;
+import com.sqlrec.sql.parser.SqlUnparseUtils;
 import org.apache.calcite.jdbc.CalciteSchema;
 import org.apache.flink.sql.parser.ddl.SqlCreateTable;
 import org.apache.hadoop.hive.metastore.api.NoSuchObjectException;
@@ -118,7 +119,7 @@ public class TestMetadataQuery {
                 CacheTable before = sqlExecutor.executeSql("SHOW CREATE TABLE " + name);
                 assertEquals(List.of("result"), fields(before));
                 String shown = names(before).get(0);
-                var roundTrip = FlinkTableDdl.create((SqlCreateTable) CompileManager.parseSql(shown));
+                var roundTrip = FlinkTableDdl.create((SqlCreateTable) SqlRecSqlParser.parse(shown));
                 assertEquals(expected.getResolvedSchema(), roundTrip.getResolvedSchema(), name);
                 assertEquals(expected.getOptions(), roundTrip.getOptions(), name);
                 assertEquals(expected.getPartitionKeys(), roundTrip.getPartitionKeys(), name);
@@ -161,7 +162,7 @@ public class TestMetadataQuery {
         // Construct session tables directly so this metadata test never initializes business connectors.
         CalciteSchema sessionSchema = CalciteSchema.createRootSchema(false);
         CacheTable cached = new CacheTable("genre_hot_item", null, DataTypeUtils.getStringTypeField("cached_id"));
-        cached.setCreateSql(CompileManager.getSqlStr(CompileManager.parseSql(cacheSql)));
+        cached.setCreateSql(SqlUnparseUtils.format(SqlRecSqlParser.parse(cacheSql)));
         sessionSchema.add("genre_hot_item", cached);
         sessionSchema.add("metadata_query_cache",
                 new CacheTable("metadata_query_cache", null, DataTypeUtils.getStringTypeField("cached_id")));
@@ -173,11 +174,11 @@ public class TestMetadataQuery {
         CacheTable cachedDescription = sqlExecutor.executeSql("DESCRIBE genre_hot_item");
         assertEquals(List.of("name", "type"), fields(cachedDescription));
         assertEquals(List.of("cached_id"), names(cachedDescription));
-        assertEquals(List.of(CompileManager.getSqlStr(CompileManager.parseSql(cacheSql))),
+        assertEquals(List.of(SqlUnparseUtils.format(SqlRecSqlParser.parse(cacheSql))),
                 names(sqlExecutor.executeSql("SHOW CREATE TABLE genre_hot_item")));
         for (String name : List.of("`default`.genre_hot_item", "hive.`default`.genre_hot_item")) {
             assertEquals(List.of("genre", "movie_id", "score"), names(sqlExecutor.executeSql("DESCRIBE " + name)));
-            var shown = FlinkTableDdl.create((SqlCreateTable) CompileManager.parseSql(
+            var shown = FlinkTableDdl.create((SqlCreateTable) SqlRecSqlParser.parse(
                     names(sqlExecutor.executeSql("SHOW CREATE TABLE " + name)).get(0)));
             assertEquals(CREATE_TABLE_DEFINITIONS.get("genre_hot_item").getResolvedSchema(), shown.getResolvedSchema());
         }

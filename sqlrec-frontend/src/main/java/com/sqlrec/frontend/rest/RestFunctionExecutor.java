@@ -15,7 +15,9 @@ import com.sqlrec.entity.SqlApi;
 import com.sqlrec.frontend.utils.RestUtils;
 import com.sqlrec.runtime.BindableInterface;
 import com.sqlrec.runtime.ExecuteContextImpl;
+import com.sqlrec.runtime.ProxyAllBindable;
 import com.sqlrec.runtime.SqlFunctionBindable;
+import com.sqlrec.runtime.SqlFunctionBindable.InputTable;
 import com.sqlrec.schema.CalciteSchemaFactory;
 import org.apache.calcite.jdbc.CalciteSchema;
 import org.apache.calcite.linq4j.Enumerable;
@@ -71,7 +73,7 @@ public class RestFunctionExecutor {
         long start = System.nanoTime();
         String outcome = "success";
         try {
-            BindableInterface bindable = CompileManager.prepareSqlFunctionForExecution(function);
+            BindableInterface bindable = ProxyAllBindable.wrap(function);
             Enumerable<Object[]> rows = bindable.bind(schema, context);
             if (SqlRecConfigs.EXECUTE_RESULT_INCLUDE_PARAMS.getValue()) {
                 result.setParams(context.getVariables());
@@ -102,10 +104,9 @@ public class RestFunctionExecutor {
     private static void addTableToSchema(
             CalciteSchema schema, SqlFunctionBindable sqlFunctionBindable,
             Map<String, List<Map<String, Object>>> params) throws Exception {
-        List<Map.Entry<String, List<RelDataTypeField>>> tablePlaceholders = sqlFunctionBindable.getInputTables();
-        for (Map.Entry<String, List<RelDataTypeField>> tablePlaceholder : tablePlaceholders) {
-            String tableName = tablePlaceholder.getKey();
-            List<RelDataTypeField> dataFields = tablePlaceholder.getValue();
+        for (InputTable input : sqlFunctionBindable.getInputTables()) {
+            String tableName = input.name();
+            List<RelDataTypeField> dataFields = input.fields();
 
             if (params == null) {
                 throw new IllegalArgumentException("data is required for input table '" + tableName + "'");

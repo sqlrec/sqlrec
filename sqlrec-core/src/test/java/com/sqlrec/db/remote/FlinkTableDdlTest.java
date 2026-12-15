@@ -1,7 +1,7 @@
 package com.sqlrec.db.remote;
 
-import com.sqlrec.compiler.CompileManager;
 import com.sqlrec.db.FlinkTableDdl;
+import com.sqlrec.sql.parser.SqlRecSqlParser;
 import org.apache.flink.sql.parser.ddl.SqlAlterTable;
 import org.apache.flink.sql.parser.ddl.SqlCreateTable;
 import org.apache.flink.sql.parser.ddl.SqlCreateTableLike;
@@ -45,7 +45,7 @@ class FlinkTableDdlTest {
                 + "METADATA FROM 'timestamp' VIRTUAL, PRIMARY KEY (id) NOT ENFORCED) "
                 + "COMMENT 'same definition' WITH ('connector'='not_installed')";
         var catalog = create(sql);
-        var file = FlinkTableDdl.create((SqlCreateTable) CompileManager.parseSql(sql));
+        var file = FlinkTableDdl.create((SqlCreateTable) SqlRecSqlParser.parse(sql));
         assertEquals(catalog.getResolvedSchema(), file.getResolvedSchema());
         assertEquals(catalog.getOptions(), file.getOptions());
         assertEquals(catalog.getComment(), file.getComment());
@@ -54,7 +54,7 @@ class FlinkTableDdlTest {
     @Test
     void createAndAlterRejectBinaryColumns() throws Exception {
         String sql = "CREATE TABLE items (payload BINARY(8))";
-        var file = (SqlCreateTable) CompileManager.parseSql(sql);
+        var file = (SqlCreateTable) SqlRecSqlParser.parse(sql);
         var catalogError = assertThrows(ValidationException.class, () -> create(sql));
         var fileError = assertThrows(ValidationException.class, () -> FlinkTableDdl.create(file));
         var alterError = assertThrows(ValidationException.class,
@@ -69,7 +69,7 @@ class FlinkTableDdlTest {
         String sql = "CREATE TABLE items (payload ROW<id INT>)";
         var catalogError = assertThrows(ValidationException.class, () -> create(sql));
         var fileError = assertThrows(ValidationException.class,
-                () -> FlinkTableDdl.create((SqlCreateTable) CompileManager.parseSql(sql)));
+                () -> FlinkTableDdl.create((SqlCreateTable) SqlRecSqlParser.parse(sql)));
         var alterError = assertThrows(ValidationException.class,
                 () -> alter("ALTER TABLE items ADD payload MAP<STRING, ARRAY<ROW<id INT>>>", source()));
         for (var error : List.of(catalogError, fileError, alterError)) {
@@ -83,7 +83,7 @@ class FlinkTableDdlTest {
         String copy = "CREATE TABLE copied COMMENT 'copy' WITH ('path'='file:///copy') "
                 + "LIKE items (EXCLUDING ALL INCLUDING METADATA INCLUDING CONSTRAINTS INCLUDING PARTITIONS OVERWRITING OPTIONS)";
         var catalog = like(copy, source);
-        var local = FlinkTableDdl.createLike((SqlCreateTableLike) CompileManager.parseSql(copy), source);
+        var local = FlinkTableDdl.createLike((SqlCreateTableLike) SqlRecSqlParser.parse(copy), source);
         assertEquals(catalog.toProperties(), local.toProperties());
         for (String change : List.of(
                 "ALTER TABLE copied ADD (amount DECIMAL(14, 4) FIRST, event_time TIMESTAMP_LTZ(3) AFTER id)",
@@ -98,7 +98,7 @@ class FlinkTableDdlTest {
                 "ALTER TABLE copied ADD CONSTRAINT new_pk PRIMARY KEY (identity_id) NOT ENFORCED",
                 "ALTER TABLE copied DROP CONSTRAINT new_pk")) {
             catalog = alter(change, catalog);
-            local = FlinkTableDdl.alter((SqlAlterTable) CompileManager.parseSql(change), local);
+            local = FlinkTableDdl.alter((SqlAlterTable) SqlRecSqlParser.parse(change), local);
             assertEquals(catalog.toProperties(), local.toProperties(), change);
             assertEquals(catalog.getResolvedSchema(), local.getResolvedSchema(), change);
         }
@@ -252,14 +252,14 @@ class FlinkTableDdlTest {
     }
 
     private ResolvedCatalogTable create(String sql) throws Exception {
-        return FlinkTableDdl.create((SqlCreateTable) CompileManager.parseSql(sql), types);
+        return FlinkTableDdl.create((SqlCreateTable) SqlRecSqlParser.parse(sql), types);
     }
 
     private ResolvedCatalogTable like(String sql, ResolvedCatalogTable source) throws Exception {
-        return FlinkTableDdl.createLike((SqlCreateTableLike) CompileManager.parseSql(sql), source, types);
+        return FlinkTableDdl.createLike((SqlCreateTableLike) SqlRecSqlParser.parse(sql), source, types);
     }
 
     private ResolvedCatalogTable alter(String sql, ResolvedCatalogTable source) throws Exception {
-        return FlinkTableDdl.alter((SqlAlterTable) CompileManager.parseSql(sql), source, types);
+        return FlinkTableDdl.alter((SqlAlterTable) SqlRecSqlParser.parse(sql), source, types);
     }
 }

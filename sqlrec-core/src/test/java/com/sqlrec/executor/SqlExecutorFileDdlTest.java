@@ -16,6 +16,7 @@ import com.sqlrec.model.ModelManager;
 import com.sqlrec.model.ServiceManager;
 import com.sqlrec.schema.CacheManager;
 import com.sqlrec.schema.CalciteSchemaFactory;
+import com.sqlrec.sql.parser.SqlRecSqlParser;
 import com.sqlrec.utils.TableFactoryUtils;
 import org.apache.calcite.jdbc.CalciteSchema;
 import org.apache.calcite.linq4j.Linq4j;
@@ -273,10 +274,10 @@ class SqlExecutorFileDdlTest {
     void allDdlPathsRejectReadOnlyMetadataWithoutEvictingCaches() throws Exception {
         SqlRecConfigs.SQL_SCHEMA_DDL_ENABLED.setDefaultValue(false);
         var readOnly = new MetadataAccess(new SqlFileSchemaAccess(List.of(
-                com.sqlrec.compiler.CompileManager.parseSql("CREATE TABLE items (id INT)")), List.of(
-                com.sqlrec.compiler.CompileManager.parseSql("CREATE FUNCTION f AS 'missing.Udf'"))),
-                new InMemoryStoreAccess(List.of(List.of(com.sqlrec.compiler.CompileManager.parseSql("CREATE SQL FUNCTION stored_function"))),
-                        List.of(com.sqlrec.compiler.CompileManager.parseSql("CREATE API stored_api WITH stored_function")),
+                SqlRecSqlParser.parse("CREATE TABLE items (id INT)")), List.of(
+                SqlRecSqlParser.parse("CREATE FUNCTION f AS 'missing.Udf'"))),
+                new InMemoryStoreAccess(List.of(List.of(SqlRecSqlParser.parse("CREATE SQL FUNCTION stored_function"))),
+                        List.of(SqlRecSqlParser.parse("CREATE API stored_api WITH stored_function")),
                         List.of()), new LocalHdfsAccess());
         factory.when(MetadataAccessFactory::getInstance).thenReturn(readOnly);
         SqlExecutor executor = new SqlExecutor();
@@ -307,8 +308,8 @@ class SqlExecutorFileDdlTest {
     void readOnlySqlExecutorObservesInternalMetadataChanges() throws Exception {
         SqlRecConfigs.SQL_SCHEMA_DDL_ENABLED.setDefaultValue(false);
         SqlExecutor executor = new SqlExecutor();
-        files.executeMetadataDdl(com.sqlrec.compiler.CompileManager.parseSql("CREATE DATABASE internal_db"), "default");
-        files.executeMetadataDdl(com.sqlrec.compiler.CompileManager.parseSql(
+        files.executeMetadataDdl(SqlRecSqlParser.parse("CREATE DATABASE internal_db"), "default");
+        files.executeMetadataDdl(SqlRecSqlParser.parse(
                 "CREATE TABLE internal_db.items (id INT)"), "default");
         executor.executeSql("USE internal_db");
         assertEquals(List.of("items"), names(executor.executeSqlAsync("SHOW TABLES")));

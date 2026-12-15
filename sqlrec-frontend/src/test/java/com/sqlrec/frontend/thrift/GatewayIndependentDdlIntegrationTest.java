@@ -3,13 +3,13 @@ package com.sqlrec.frontend.thrift;
 import com.sqlrec.common.utils.SilenceLoggers;
 import com.sqlrec.common.config.Consts;
 import com.sqlrec.common.config.SqlRecConfigs;
-import com.sqlrec.compiler.CompileManager;
 import com.sqlrec.db.HdfsAccess;
 import com.sqlrec.db.MetadataAccess;
 import com.sqlrec.db.MetadataAccessFactory;
 import com.sqlrec.db.StoreAccess;
 import com.sqlrec.db.remote.HmsSchemaAccess;
 import com.sqlrec.schema.CalciteSchemaFactory;
+import com.sqlrec.sql.parser.SqlRecSqlParser;
 import org.apache.calcite.jdbc.CalciteSchema;
 import org.apache.flink.table.catalog.ObjectPath;
 import org.apache.flink.table.catalog.hive.HiveCatalog;
@@ -91,7 +91,7 @@ class GatewayIndependentDdlIntegrationTest {
                 assertFalse(reader.databaseExists(database));
             } finally {
                 try {
-                    schemaAccess.executeMetadataDdl(CompileManager.parseSql(
+                    schemaAccess.executeMetadataDdl(SqlRecSqlParser.parse(
                             "DROP DATABASE IF EXISTS " + database + " CASCADE"), "default");
                 } finally {
                     service.CloseSession(new TCloseSessionReq(session));

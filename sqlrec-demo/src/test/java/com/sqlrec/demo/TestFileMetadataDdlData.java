@@ -2,7 +2,6 @@ package com.sqlrec.demo;
 
 import com.sqlrec.common.config.SqlRecConfigs;
 import com.sqlrec.common.utils.SilenceLoggers;
-import com.sqlrec.compiler.CompileManager;
 import com.sqlrec.db.MetadataAccess;
 import com.sqlrec.db.MetadataAccessFactory;
 import com.sqlrec.db.local.InMemoryStoreAccess;
@@ -12,6 +11,7 @@ import com.sqlrec.executor.SqlExecutor;
 import com.sqlrec.schema.CacheManager;
 import com.sqlrec.schema.CalciteSchemaFactory;
 import com.sqlrec.schema.HmsSchema;
+import com.sqlrec.sql.parser.SqlRecSqlParser;
 import org.apache.hadoop.hive.metastore.api.AlreadyExistsException;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -35,7 +35,7 @@ class TestFileMetadataDdlData {
     void setUp() throws Exception {
         previousFlag = SqlRecConfigs.SQL_SCHEMA_DDL_ENABLED.getDefaultValue();
         SqlRecConfigs.SQL_SCHEMA_DDL_ENABLED.setDefaultValue(true);
-        var files = new SqlFileSchemaAccess(List.of(CompileManager.parseSql(
+        var files = new SqlFileSchemaAccess(List.of(SqlRecSqlParser.parse(
                 "CREATE TABLE preserved " + DEFINITION)), List.of());
         var metadata = new MetadataAccess(files, new InMemoryStoreAccess(List.of(), List.of(), List.of()),
                 new LocalHdfsAccess());

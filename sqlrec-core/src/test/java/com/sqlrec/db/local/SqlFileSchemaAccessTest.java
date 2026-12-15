@@ -1,7 +1,7 @@
 package com.sqlrec.db.local;
 
-import com.sqlrec.compiler.CompileManager;
 import com.sqlrec.executor.SqlProcessResult;
+import com.sqlrec.sql.parser.SqlRecSqlParser;
 import org.apache.flink.sql.parser.ddl.SqlCreateTable;
 import org.apache.hadoop.hive.metastore.api.NoSuchObjectException;
 import org.junit.jupiter.api.Test;
@@ -49,7 +49,7 @@ class SqlFileSchemaAccessTest {
         query(files, "DESCRIBE items", "review");
         String after = (String) names(query(files, "SHOW CREATE TABLE review.items", "default")).get(0);
         assertEquals(before, after);
-        var roundTrip = (SqlCreateTable) CompileManager.parseSql(after);
+        var roundTrip = (SqlCreateTable) SqlRecSqlParser.parse(after);
         assertEquals(4, roundTrip.getColumnList().size());
         assertTrue(after.contains("METADATA"));
         assertTrue(after.contains("PARTITIONED BY"));
@@ -62,8 +62,8 @@ class SqlFileSchemaAccessTest {
     @Test
     void functionsSupportQualificationFilteringAndBuiltinListingWithoutLoadingClasses() throws Exception {
         var files = new SqlFileSchemaAccess(List.of(), List.of(
-                CompileManager.parseSql("CREATE FUNCTION hive.review.alpha AS 'missing.Alpha'"),
-                CompileManager.parseSql("CREATE FUNCTION review.beta AS 'missing.Beta'")));
+                SqlRecSqlParser.parse("CREATE FUNCTION hive.review.alpha AS 'missing.Alpha'"),
+                SqlRecSqlParser.parse("CREATE FUNCTION review.beta AS 'missing.Beta'")));
         assertEquals(List.of("alpha", "beta"), names(query(files, "SHOW USER FUNCTIONS IN hive.REVIEW", "default")));
         assertEquals(List.of("alpha"), names(query(files, "SHOW USER FUNCTIONS LIKE 'a%'", "review")));
         assertEquals(List.of("alpha"), names(query(files, "SHOW USER FUNCTIONS ILIKE 'A%'", "review")));
@@ -119,11 +119,11 @@ class SqlFileSchemaAccessTest {
     }
 
     private static SqlFileSchemaAccess tables(String ddl) throws Exception {
-        return new SqlFileSchemaAccess(List.of(CompileManager.parseSql(ddl)), List.of());
+        return new SqlFileSchemaAccess(List.of(SqlRecSqlParser.parse(ddl)), List.of());
     }
 
     private static SqlProcessResult query(SqlFileSchemaAccess files, String sql, String database) throws Exception {
-        return files.executeMetadataQuery(CompileManager.parseSql(sql), database);
+        return files.executeMetadataQuery(SqlRecSqlParser.parse(sql), database);
     }
 
     private static List<Object> names(SqlProcessResult result) {

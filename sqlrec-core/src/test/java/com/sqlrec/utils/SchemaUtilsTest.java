@@ -1,7 +1,7 @@
 package com.sqlrec.utils;
 
-import com.sqlrec.compiler.CompileManager;
 import com.sqlrec.sql.parser.SqlCreateModel;
+import com.sqlrec.sql.parser.SqlRecSqlParser;
 import org.apache.calcite.sql.SqlLiteral;
 import org.apache.calcite.sql.SqlNodeList;
 import org.apache.calcite.sql.parser.SqlParserPos;
@@ -99,7 +99,7 @@ public class SchemaUtilsTest {
 
     @Test
     void readsSqlRecAndFlinkOptionsFromTheirStringLiterals() throws Exception {
-        var model = (SqlCreateModel) CompileManager.parseSql("""
+        var model = (SqlCreateModel) SqlRecSqlParser.parse("""
                 CREATE MODEL sample (x FLOAT) WITH (
                     'owner''s title' = 'It''s '
                                        '"ready"',

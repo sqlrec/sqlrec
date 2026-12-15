@@ -3,7 +3,7 @@ package com.sqlrec.runtime;
 import com.sqlrec.common.runtime.ExecuteContext;
 import com.sqlrec.common.schema.CacheTable;
 import com.sqlrec.common.utils.DataTypeUtils;
-import com.sqlrec.compiler.CompileManager;
+import com.sqlrec.runtime.SqlFunctionBindable.InputTable;
 import com.sqlrec.schema.CalciteSchemaFactory;
 import com.sqlrec.utils.NodeUtils;
 import org.apache.calcite.jdbc.CalciteSchema;
@@ -17,7 +17,7 @@ import java.util.stream.Collectors;
 public class CallSqlFunctionBindable extends BindableInterface {
     private final String funName;
     private final List<String> inputTables;
-    private final List<Map.Entry<String, List<RelDataTypeField>>> tablePlaceholders;
+    private final List<InputTable> tablePlaceholders;
     private final BindableInterface sqlFunctionBindable;
 
     public CallSqlFunctionBindable(String funName, List<String> inputTables, SqlFunctionBindable sqlFunctionBindable) {
@@ -25,9 +25,9 @@ public class CallSqlFunctionBindable extends BindableInterface {
             throw new RuntimeException("function input table not match when compile call function: " + funName);
         }
 
-        this.funName = sqlFunctionBindable.getFunName();
+        this.funName = sqlFunctionBindable.getName();
         this.inputTables = inputTables;
-        this.sqlFunctionBindable = CompileManager.prepareSqlFunctionForExecution(sqlFunctionBindable);
+        this.sqlFunctionBindable = ProxyAllBindable.wrap(sqlFunctionBindable);
         this.tablePlaceholders = sqlFunctionBindable.getInputTables();
     }
 
@@ -42,7 +42,7 @@ public class CallSqlFunctionBindable extends BindableInterface {
         ExecuteContextImpl finalContext = ((ExecuteContextImpl) context).clone(tmpSchema);
         finalContext.addFunNameToStack(funName);
         for (int i = 0; i < resolvedInputs.size(); i++) {
-            tmpSchema.add(tablePlaceholders.get(i).getKey(), resolvedInputs.get(i));
+            tmpSchema.add(tablePlaceholders.get(i).name(), resolvedInputs.get(i));
         }
 
         return sqlFunctionBindable.bind(tmpSchema, finalContext);
@@ -65,7 +65,7 @@ public class CallSqlFunctionBindable extends BindableInterface {
             // only support cache table can be input table now
             if (inputTableObj instanceof CacheTable) {
                 CacheTable cacheTable = (CacheTable) inputTableObj;
-                List<RelDataTypeField> desiredFields = tablePlaceholders.get(i).getValue();
+                List<RelDataTypeField> desiredFields = tablePlaceholders.get(i).fields();
                 List<RelDataTypeField> givenFields = cacheTable.getDataFields();
                 DataTypeUtils.checkTableSchemaCompatible(desiredFields, givenFields);
                 resolvedInputs.add(cacheTable);
@@ -111,7 +111,7 @@ public class CallSqlFunctionBindable extends BindableInterface {
 
     private List<String> getPlaceholdersTableNames() {
         return tablePlaceholders.stream()
-                .map(Map.Entry::getKey)
+                .map(InputTable::name)
                 .map(NodeUtils::normalizeTableName)
                 .collect(Collectors.toList());
     }

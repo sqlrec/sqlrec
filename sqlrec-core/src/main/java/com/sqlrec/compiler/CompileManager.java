@@ -14,7 +14,6 @@ import com.sqlrec.sql.parser.SqlAssert;
 import com.sqlrec.sql.parser.SqlCache;
 import com.sqlrec.sql.parser.SqlCallSqlFunction;
 import com.sqlrec.sql.parser.SqlIfCache;
-import com.sqlrec.sql.parser.SqlRecSqlParser;
 import com.sqlrec.sql.parser.SqlReturn;
 import com.sqlrec.sql.parser.SqlUnparseUtils;
 import com.sqlrec.utils.SchemaUtils;
@@ -39,16 +38,6 @@ public class CompileManager {
 
     CompileManager(Cache<String, SqlFunctionBindable> functionCache) {
         this.functionCache = functionCache;
-    }
-
-    /** Compatibility entry point for callers of the compiler's former parser facade. */
-    public static SqlNode parseSql(String sql) throws Exception {
-        return SqlRecSqlParser.parse(sql);
-    }
-
-    /** Compatibility entry point for callers of the compiler's former formatter. */
-    public static String getSqlStr(SqlNode sqlNode) {
-        return SqlUnparseUtils.format(sqlNode);
     }
 
     public BindableInterface compileSql(
@@ -193,12 +182,6 @@ public class CompileManager {
         return cached;
     }
 
-    public static BindableInterface prepareSqlFunctionForExecution(SqlFunctionBindable sqlFunctionBindable) {
-        BindableInterface executable = ProxyAllBindable.wrap(sqlFunctionBindable);
-        executable.setName(sqlFunctionBindable.getFunName());
-        return executable;
-    }
-
     private SqlFunctionBindable compileStoredSqlFunction(String functionName) throws Exception {
         MetadataAccess db = MetadataAccessFactory.getInstance();
         SqlFunction sqlFunction = db.getSqlFunction(functionName);
@@ -233,7 +216,7 @@ public class CompileManager {
 
         if (functionCompiler.isFunctionCompileFinish()) {
             SqlFunctionBindable compiled = functionCompiler.getFunctionBindable();
-            if (!functionName.equals(compiled.getFunName())) {
+            if (!functionName.equals(compiled.getName())) {
                 throw new RuntimeException("function name not match");
             }
             functionCache.put(functionName, compiled);
