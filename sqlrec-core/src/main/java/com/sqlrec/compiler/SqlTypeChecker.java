@@ -21,41 +21,29 @@ import java.util.List;
 public class SqlTypeChecker {
     private static final Logger log = LoggerFactory.getLogger(SqlTypeChecker.class);
 
-    public static boolean isFlinkSqlCompilable(SqlNode flinkSqlNode, CalciteSchema schema, String defaultSchema) {
+    static boolean canCompileLocally(SqlNode node, CalciteSchema schema, String defaultSchema) {
         // CTEs may be delegated to a remote engine, but must never enter SQLRec's
         // local Calcite execution path. Check the complete query tree because a
         // WITH can be nested below an otherwise locally supported statement such
         // as INSERT or CACHE.
-        if (containsCte(flinkSqlNode)) {
-            return false;
-        }
+        return !containsCte(node) && supportsLocalExecution(node, schema, defaultSchema);
+    }
 
-        if (flinkSqlNode instanceof SqlReturn) {
-            return true;
-        }
-        if (flinkSqlNode instanceof SqlCallSqlFunction) {
-            return true;
-        }
-        if (flinkSqlNode instanceof SqlCache sqlCache) {
-            return sqlCache.getSelect() == null
-                    || isSqlTableRunnable(sqlCache.getSelect(), schema, defaultSchema);
-        }
-        if (flinkSqlNode instanceof SqlAssert) {
-            return isSqlTableRunnable(((SqlAssert) flinkSqlNode).getSelect(), schema, defaultSchema);
-        }
-        if (flinkSqlNode instanceof SqlIfCache sqlIfCache) {
-            return isFlinkSqlCompilable(sqlIfCache.getCondition(), schema, defaultSchema)
-                    && isFlinkSqlCompilable(sqlIfCache.getThenClause(), schema, defaultSchema)
-                    && (sqlIfCache.getElseClause() == null
-                    || isFlinkSqlCompilable(sqlIfCache.getElseClause(), schema, defaultSchema));
-        }
-        if (flinkSqlNode instanceof SqlSet) {
-            return true;
-        }
-        if (!isCrudSql(flinkSqlNode)) {
-            return false;
-        }
-        return isSqlTableRunnable(flinkSqlNode, schema, defaultSchema);
+    private static boolean supportsLocalExecution(SqlNode node, CalciteSchema schema, String defaultSchema) {
+        return switch (node) {
+            case SqlReturn ignored -> true;
+            case SqlCallSqlFunction ignored -> true;
+            case SqlSet ignored -> true;
+            case SqlCache cache -> cache.getSelect() == null
+                    || isSqlTableRunnable(cache.getSelect(), schema, defaultSchema);
+            case SqlAssert assertion -> isSqlTableRunnable(assertion.getSelect(), schema, defaultSchema);
+            case SqlIfCache conditional -> supportsLocalExecution(conditional.getCondition(), schema, defaultSchema)
+                    && supportsLocalExecution(conditional.getThenClause(), schema, defaultSchema)
+                    && (conditional.getElseClause() == null
+                    || supportsLocalExecution(conditional.getElseClause(), schema, defaultSchema));
+            case null -> false;
+            default -> isCrudSql(node) && isSqlTableRunnable(node, schema, defaultSchema);
+        };
     }
 
     private static boolean containsCte(SqlNode sqlNode) {

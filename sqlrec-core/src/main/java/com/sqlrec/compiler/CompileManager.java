@@ -27,6 +27,7 @@ import org.apache.flink.sql.parser.ddl.SqlSet;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
+import java.util.Optional;
 
 public class CompileManager {
     private final List<String> compilingSqlFunctions = new ArrayList<>();
@@ -41,37 +42,48 @@ public class CompileManager {
     }
 
     public BindableInterface compileSql(
-            SqlNode flinkSqlNode,
+            SqlNode node,
             CalciteSchema schema,
             String defaultSchema,
             String originSql
     ) throws Exception {
-        BindableInterface bindable = compileRawSql(flinkSqlNode, schema, defaultSchema, originSql);
+        return tryCompileLocal(node, schema, defaultSchema, originSql)
+                .orElseThrow(() -> new Exception("sql is not compilable"));
+    }
+
+    /** Returns empty when local compilation is unsupported. Compilation errors propagate to the caller. */
+    public Optional<BindableInterface> tryCompileLocal(
+            SqlNode node,
+            CalciteSchema schema,
+            String defaultSchema,
+            String originSql
+    ) throws Exception {
+        if (!SqlTypeChecker.canCompileLocally(node, schema, defaultSchema)) {
+            return Optional.empty();
+        }
+
+        BindableInterface bindable = compileRawSql(node, schema, defaultSchema, originSql);
         bindable.setName(StringUtils.defaultIfEmpty(
                 bindable.getCacheTableName(),
                 SqlStatementUtils.firstWord(originSql).toLowerCase(Locale.ROOT)
         ));
-        return ProxyAllBindable.wrap(bindable);
+        return Optional.of(ProxyAllBindable.wrap(bindable));
     }
 
     private BindableInterface compileRawSql(
-            SqlNode flinkSqlNode,
+            SqlNode node,
             CalciteSchema schema,
             String defaultSchema,
             String originSql
     ) throws Exception {
-        if (!SqlTypeChecker.isFlinkSqlCompilable(flinkSqlNode, schema, defaultSchema)) {
-            throw new Exception("sql is not compilable");
-        }
-
-        BindableInterface bindable = switch (flinkSqlNode) {
+        BindableInterface bindable = switch (node) {
             case SqlReturn sqlReturn -> getReturnBindable(sqlReturn, schema, defaultSchema);
             case SqlCallSqlFunction call -> FunctionProxyBindable.getFunctionBindable(call, schema, this);
             case SqlIfCache ifCache -> getIfBindable(ifCache, schema, defaultSchema);
             case SqlCache cache -> getCacheBindable(cache, schema, defaultSchema);
             case SqlAssert assertion -> getAssertBindable(assertion, schema, defaultSchema);
             case SqlSet set -> getSetBindable(set);
-            default -> NormalSqlCompiler.getNormalSqlBindable(SqlUnparseUtils.format(flinkSqlNode), schema, defaultSchema);
+            default -> NormalSqlCompiler.getNormalSqlBindable(SqlUnparseUtils.format(node), schema, defaultSchema);
         };
         bindable.setSql(originSql);
         return bindable;

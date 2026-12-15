@@ -62,7 +62,7 @@ public class SqlTypeCheckerTest {
                 "with cte as (select 1 as id) select * from cte"
         );
 
-        assertFalse(SqlTypeChecker.isFlinkSqlCompilable(
+        assertFalse(SqlTypeChecker.canCompileLocally(
                 sqlNode,
                 createSchema(),
                 Consts.DEFAULT_SCHEMA_NAME
@@ -78,7 +78,7 @@ public class SqlTypeCheckerTest {
                         + "select * from physical_table"
         );
 
-        assertFalse(SqlTypeChecker.isFlinkSqlCompilable(
+        assertFalse(SqlTypeChecker.canCompileLocally(
                 sqlNode,
                 schema,
                 Consts.DEFAULT_SCHEMA_NAME
@@ -94,7 +94,7 @@ public class SqlTypeCheckerTest {
                         + "select * from physical_table"
         );
 
-        assertFalse(SqlTypeChecker.isFlinkSqlCompilable(
+        assertFalse(SqlTypeChecker.canCompileLocally(
                 sqlNode,
                 schema,
                 Consts.DEFAULT_SCHEMA_NAME
@@ -102,11 +102,25 @@ public class SqlTypeCheckerTest {
     }
 
     @Test
+    void cteInAnIfBranchPreventsLocalCompilation() throws Exception {
+        String sql = """
+                IF (SELECT TRUE)
+                THEN (CACHE TABLE output_table AS SELECT 1 AS id)
+                ELSE (CACHE TABLE output_table AS
+                      WITH physical_table AS (SELECT 2 AS id) SELECT * FROM physical_table)
+                """;
+        var compiled = new CompileManager().tryCompileLocal(
+                SqlRecSqlParser.parse(sql), createSchema("physical_table"), Consts.DEFAULT_SCHEMA_NAME, sql);
+
+        assertTrue(compiled.isEmpty());
+    }
+
+    @Test
     public void ordinarySelectRemainsLocallyCompilable() throws Exception {
         CalciteSchema schema = createSchema("physical_table");
         SqlNode sqlNode = SqlRecSqlParser.parse("select * from physical_table");
 
-        assertTrue(SqlTypeChecker.isFlinkSqlCompilable(
+        assertTrue(SqlTypeChecker.canCompileLocally(
                 sqlNode,
                 schema,
                 Consts.DEFAULT_SCHEMA_NAME

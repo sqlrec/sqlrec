@@ -4,6 +4,8 @@ import com.sqlrec.common.config.Consts;
 import com.sqlrec.common.config.SqlRecConfigs;
 import com.sqlrec.common.utils.MetricsUtils;
 import com.sqlrec.common.utils.SilenceLoggers;
+import com.sqlrec.db.MetadataAccess;
+import com.sqlrec.db.MetadataAccessFactory;
 import com.sqlrec.executor.ModelSqlProcessResult;
 import com.sqlrec.executor.SqlExecutor;
 import com.sqlrec.executor.SqlProcessResult;
@@ -59,6 +61,31 @@ class SessionManagerRoutingTest {
                     new TGetOperationStatusReq(response.getOperationHandle())).getOperationState());
             verifyNoInteractions(session.proxy); // Local polling never enters the Gateway client.
             verify(session.executor).executeSqlAsync(any(SqlNode.class), eq("DROP TABLE missing"));
+        }
+    }
+
+    @Test
+    @SilenceLoggers(SessionManager.class)
+    void localCompilationFailureDoesNotEnterGateway() throws Exception {
+        try (var schemas = mockStatic(CalciteSchemaFactory.class);
+             var metadata = mockStatic(MetadataAccessFactory.class);
+             var gateways = mockConstruction(GatewayClient.class)) {
+            var schema = CalciteSchema.createRootSchema(false);
+            schemas.when(CalciteSchemaFactory::createCalciteSchema).thenReturn(schema);
+            metadata.when(MetadataAccessFactory::getInstance).thenReturn(mock(MetadataAccess.class));
+            var manager = new SessionManager();
+            var handle = manager.openSession(new TOpenSessionReq()).getSessionHandle();
+            try {
+                var response = manager.executeStatement(new TExecuteStatementReq(handle, "SELECT missing_column"));
+                assertEquals(TStatusCode.SUCCESS_STATUS, response.getStatus().getStatusCode());
+                var status = manager.getOperationStatus(new TGetOperationStatusReq(response.getOperationHandle()));
+                assertEquals(TOperationState.ERROR_STATE, status.getOperationState());
+                assertTrue(status.getErrorMessage().contains("Column 'missing_column' not found"),
+                        status.getErrorMessage());
+                verifyNoInteractions(gateways.constructed().getFirst());
+            } finally {
+                manager.closeSession(new TCloseSessionReq(handle));
+            }
         }
     }
 

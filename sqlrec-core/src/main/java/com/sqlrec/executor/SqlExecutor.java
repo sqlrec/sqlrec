@@ -6,7 +6,6 @@ import com.sqlrec.common.runtime.ExecuteContext;
 import com.sqlrec.common.schema.CacheTable;
 import com.sqlrec.compiler.CompileManager;
 import com.sqlrec.compiler.FunctionCompiler;
-import com.sqlrec.compiler.SqlTypeChecker;
 import com.sqlrec.db.MetadataAccess;
 import com.sqlrec.db.MetadataAccessFactory;
 import com.sqlrec.db.MetadataQueryUtils;
@@ -159,8 +158,9 @@ public class SqlExecutor {
         if (result != null) {
             return result;
         }
-        if (SqlTypeChecker.isFlinkSqlCompilable(node, schema, defaultSchema)) {
-            return compileAndExecute(node, sql);
+        var localPlan = new CompileManager().tryCompileLocal(node, schema, defaultSchema, sql);
+        if (localPlan.isPresent()) {
+            return executeLocal(localPlan.get());
         }
         if (fileMode && !isLocalResourceDdl(node)) {
             throw new UnsupportedOperationException("SQL is not supported in SQL file metadata mode: "
@@ -240,9 +240,7 @@ public class SqlExecutor {
         return new CacheTable("result", result.getEnumerable(), result.getFields());
     }
 
-    private SqlProcessResult compileAndExecute(SqlNode node, String sql) throws Exception {
-        BindableInterface bindable = new CompileManager()
-                .compileSql(node, schema, defaultSchema, sql);
+    private SqlProcessResult executeLocal(BindableInterface bindable) {
         Enumerable<Object[]> rows = bindable.bind(schema, context);
         return rows == null
                 ? message("sql run success without output")
