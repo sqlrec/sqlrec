@@ -25,7 +25,6 @@ import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
 import java.util.Map;
-import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
@@ -117,7 +116,7 @@ class SqlFunctionCacheInvalidationTest {
     @Test
     void cacheTableCallDependencyIsCollected() throws Exception {
         CompileManager compileManager = new CompileManager();
-        compileManager.compileSqlFunction("fun_dep_a", Arrays.asList(
+        var callee = compileManager.compileSqlFunction("fun_dep_a", Arrays.asList(
                 "create sql function fun_dep_a",
                 "cache table r as select 1 as a",
                 "return r"));
@@ -126,17 +125,17 @@ class SqlFunctionCacheInvalidationTest {
                 "cache table t as call fun_dep_a()",
                 "return t"));
 
-        assertTrue(funDepB.getDependencySqlFunctions().contains("fun_dep_a"));
+        assertEquals(List.of(callee), funDepB.directCallees());
     }
 
     @Test
     void ifCacheDependencyIsCollected() throws Exception {
         CompileManager compileManager = new CompileManager();
-        compileManager.compileSqlFunction("fun_if_a", Arrays.asList(
+        var thenCallee = compileManager.compileSqlFunction("fun_if_a", Arrays.asList(
                 "create sql function fun_if_a",
                 "cache table r as select 1 as a",
                 "return r"));
-        compileManager.compileSqlFunction("fun_if_c", Arrays.asList(
+        var elseCallee = compileManager.compileSqlFunction("fun_if_c", Arrays.asList(
                 "create sql function fun_if_c",
                 "cache table r as select 3 as a",
                 "return r"));
@@ -145,9 +144,7 @@ class SqlFunctionCacheInvalidationTest {
                 "if (select true) then (cache table t as call fun_if_a()) else (cache table t as call fun_if_c())",
                 "return t"));
 
-        Set<String> dependencies = funIfB.getDependencySqlFunctions();
-        assertTrue(dependencies.contains("fun_if_a"));
-        assertTrue(dependencies.contains("fun_if_c"));
+        assertEquals(List.of(thenCallee, elseCallee), funIfB.directCallees());
     }
 
     private void createFunction(SqlExecutor executor, boolean orReplace, String name, int value) throws Exception {

@@ -59,7 +59,7 @@ public class ProxyAllBindable extends ForwardingBindable {
         String logId = context.getLogId();
         String nodeName = getName();
 
-        ExecuteContextImpl traceContext = ((ExecuteContextImpl) context).clone();
+        ExecuteContextImpl traceContext = ((ExecuteContextImpl) context).child();
         Span span = TraceUtils.startSpan(traceContext, nodeName);
 
         if (debugPrint) {

@@ -174,7 +174,7 @@ public class IfBindableCancelTest {
         };
         IfBindable bindable = new IfBindable(condition(5000L),
                 new ReturnBindable(thenValue), new ReturnBindable(elseValue), true);
-        ExecuteContextImpl context = new ExecuteContextImpl(schema).createFunctionContext();
+        ExecuteContextImpl context = new ExecuteContextImpl(schema).childWithIsolatedReturn();
         AtomicReference<Throwable> thrown = new AtomicReference<>();
         AtomicBoolean interrupted = new AtomicBoolean(false);
         Thread caller = new Thread(() -> {

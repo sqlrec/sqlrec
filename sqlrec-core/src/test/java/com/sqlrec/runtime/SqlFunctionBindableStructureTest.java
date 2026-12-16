@@ -8,7 +8,6 @@ import org.junit.jupiter.api.Test;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
-import java.util.Map;
 import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -19,7 +18,7 @@ class SqlFunctionBindableStructureTest {
     void constructorDetachesCallerOwnedLists() throws Exception {
         List<RelDataTypeField> fields = new ArrayList<>(DataTypeUtils.getStringTypeField("value"));
         List<InputTable> inputs = new ArrayList<>(List.of(new InputTable("input", fields)));
-        List<BindableInterface> nodes = new ArrayList<>(List.of(new ReturnBindable((BindableInterface) null)));
+        List<BindableInterface> nodes = new ArrayList<>(List.of(new ReturnBindable()));
         SqlFunctionBindable function = new SqlFunctionBindable("example", inputs, nodes, fields);
 
         inputs.clear();
@@ -40,11 +39,11 @@ class SqlFunctionBindableStructureTest {
         when(source.getReadTables()).thenReturn(reads);
         when(source.getWriteTables()).thenReturn(Set.of("output_table"));
         when(source.isParallelizable()).thenReturn(true);
-        when(source.getDependencySqlFuncName()).thenReturn(Set.of("child"));
-        when(source.getAllDependSqlFunctionMap()).thenReturn(Map.of("leaf", "leaf"));
+        SqlFunctionBindable child = new SqlFunctionBindable("child", List.of(), List.of(new ReturnBindable()), null);
+        when(source.directCallees()).thenReturn(List.of(child));
         List<RelDataTypeField> fields = DataTypeUtils.getStringTypeField("value");
         SqlFunctionBindable function = new SqlFunctionBindable("parent", List.of(new InputTable("input", fields)),
-                List.of(source, new ReturnBindable((BindableInterface) null)), fields);
+                List.of(source, new ReturnBindable()), fields);
         reads.clear();
 
         assertEquals(Set.of("external_table"), function.getReadTables());
@@ -57,6 +56,6 @@ class SqlFunctionBindableStructureTest {
         assertThrows(UnsupportedOperationException.class, () -> function.getWriteTables().clear());
         assertThrows(UnsupportedOperationException.class, () -> function.getBindableDependency().put(2, Set.of()));
         assertThrows(UnsupportedOperationException.class, () -> function.getBindableDependency().get(1).clear());
-        assertThrows(UnsupportedOperationException.class, () -> function.getAllDependSqlFunctionMap().clear());
+        assertThrows(UnsupportedOperationException.class, () -> function.dependencyPaths().clear());
     }
 }

@@ -30,7 +30,10 @@ class FunctionDagBuilderTest {
         CalciteBindable sql = mock(CalciteBindable.class);
         when(sql.getName()).thenReturn("example:scan");
         when(sql.getSql()).thenReturn("select id from items");
-        when(sql.getDependencySqlFuncName()).thenReturn(Set.of("lookup"));
+        var lookup = mock(SqlFunctionBindable.class);
+        when(lookup.getName()).thenReturn("lookup");
+        when(lookup.dependencyPaths()).thenReturn(Map.of("nested_lookup", "nested_lookup"));
+        when(sql.directCallees()).thenReturn(List.of(lookup, lookup));
         when(sql.getLogicalPlan()).thenReturn("logical");
         when(sql.getPhysicalPlan()).thenReturn("physical");
         when(sql.getJavaExpression()).thenReturn("expression");

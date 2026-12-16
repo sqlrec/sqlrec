@@ -97,7 +97,7 @@ class SqlrecEnumerableKvJoinTest {
                 "DEFINE INPUT TABLE input_rows(id INT, payload INT)",
                 "RETURN SELECT input_rows.id, input_rows.payload, R.ID AS matched_id, R.CATEGORY "
                         + "FROM input_rows " + join));
-        var call = new CallSqlFunctionBindable("join_wide_input", List.of("upstream"), compiler.getFunctionBindable());
+        var call = new CallSqlFunctionBindable(List.of("upstream"), compiler.getFunctionBindable());
 
         CalciteSchema caller = CalciteSchema.createRootSchema(false);
         var fields = new JavaTypeFactoryImpl().builder().add("id", SqlTypeName.INTEGER)

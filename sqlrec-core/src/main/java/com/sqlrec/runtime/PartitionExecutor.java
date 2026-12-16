@@ -44,12 +44,12 @@ final class PartitionExecutor {
         List<RelDataTypeField> fields = table.getDataFields();
         List<Object[]> rows = table.scan(null).into(new ArrayList<>());
 
-        ExecuteContextImpl partitionContext = ((ExecuteContextImpl) context).clone();
+        ExecuteContextImpl partitionContext = ((ExecuteContextImpl) context).child();
         List<CompletableFuture<List<Object[]>>> futures = new ArrayList<>();
         for (List<Object[]> partition : split(rows, resolveSize(context))) {
             futures.add(ExecutorServiceUtils.submit(() -> {
                 CalciteSchema partitionSchema = createSchema(schema, partition, fields);
-                ExecuteContextImpl child = partitionContext.clone(partitionSchema);
+                ExecuteContextImpl child = partitionContext.child(partitionSchema);
                 try {
                     if (child.isCancelled()) {
                         throw new CancellationException("partition execution cancelled before start");

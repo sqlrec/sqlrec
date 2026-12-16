@@ -9,6 +9,7 @@ import org.apache.calcite.rel.type.RelDataTypeField;
 
 import java.util.HashSet;
 import java.util.List;
+import java.util.Objects;
 import java.util.Set;
 
 /** Executes a RETURN statement and records its result in the current function frame. */
@@ -23,10 +24,14 @@ public class ReturnBindable extends ForwardingBindable {
         this.returnDataFields = returnDataFields;
     }
 
+    public ReturnBindable() {
+        this(null, null);
+    }
+
     public ReturnBindable(BindableInterface delegate) {
         this.tableName = null;
-        this.delegate = delegate;
-        this.returnDataFields = delegate == null ? null : delegate.getReturnDataFields();
+        this.delegate = Objects.requireNonNull(delegate, "delegate");
+        this.returnDataFields = delegate.getReturnDataFields();
     }
 
     @Override

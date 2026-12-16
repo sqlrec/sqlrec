@@ -11,7 +11,6 @@ import org.apache.calcite.sql.type.SqlTypeName;
 import org.junit.jupiter.api.Test;
 
 import java.util.List;
-import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicInteger;
 
@@ -37,7 +36,7 @@ class ReturnBindableTest {
                 Linq4j.asEnumerable(new Object[][]{{1}, {2}}),
                 FIELDS
         ));
-        ExecuteContextImpl function = new ExecuteContextImpl(schema).createFunctionContext();
+        ExecuteContextImpl function = new ExecuteContextImpl(schema).childWithIsolatedReturn();
         ReturnBindable bindable = new ReturnBindable("result_table", FIELDS);
 
         Enumerable<Object[]> result = bindable.bind(schema, function);
@@ -55,8 +54,8 @@ class ReturnBindableTest {
     @Test
     void emptyReturnCompletesTheFunctionWithNull() {
         CalciteSchema schema = CalciteSchema.createRootSchema(false);
-        ExecuteContextImpl function = new ExecuteContextImpl(schema).createFunctionContext();
-        ReturnBindable bindable = new ReturnBindable((BindableInterface) null);
+        ExecuteContextImpl function = new ExecuteContextImpl(schema).childWithIsolatedReturn();
+        ReturnBindable bindable = new ReturnBindable();
 
         assertNull(bindable.bind(schema, function));
         assertTrue(function.hasReturnedFromFunction());
@@ -72,7 +71,7 @@ class ReturnBindableTest {
         BindableInterface delegate = new MetadataBindable(calls, expected);
         ReturnBindable bindable = new ReturnBindable(delegate);
         CalciteSchema schema = CalciteSchema.createRootSchema(false);
-        ExecuteContextImpl function = new ExecuteContextImpl(schema).createFunctionContext();
+        ExecuteContextImpl function = new ExecuteContextImpl(schema).childWithIsolatedReturn();
 
         Enumerable<Object[]> actual = bindable.bind(schema, function);
 
@@ -84,8 +83,7 @@ class ReturnBindableTest {
         assertTrue(bindable.isTimeoutAble(schema, function));
         assertEquals(Set.of("source"), bindable.getReadTables());
         assertEquals(Set.of("written"), bindable.getWriteTables());
-        assertEquals(Set.of("sql_fun"), bindable.getDependencySqlFuncName());
-        assertEquals(Map.of("nested_fun", "sql_fun->nested_fun"), bindable.getAllDependSqlFunctionMap());
+        assertEquals(delegate.directCallees(), bindable.directCallees());
         assertTrue(bindable.isUnionSql());
         assertEquals("logical", bindable.getLogicalPlan());
         assertEquals("physical", bindable.getPhysicalPlan());
@@ -94,7 +92,7 @@ class ReturnBindableTest {
 
     @Test
     void bindRejectsNonEngineContext() {
-        ReturnBindable bindable = new ReturnBindable((BindableInterface) null);
+        ReturnBindable bindable = new ReturnBindable();
 
         RuntimeException error = assertThrows(
                 RuntimeException.class,
@@ -107,7 +105,7 @@ class ReturnBindableTest {
     @Test
     void bindRejectsEngineContextWithoutFunctionFrame() {
         CalciteSchema schema = CalciteSchema.createRootSchema(false);
-        ReturnBindable bindable = new ReturnBindable((BindableInterface) null);
+        ReturnBindable bindable = new ReturnBindable();
 
         RuntimeException error = assertThrows(
                 RuntimeException.class,
@@ -118,6 +116,7 @@ class ReturnBindableTest {
     }
 
     private static class MetadataBindable extends BindableInterface {
+        private final SqlFunctionBindable callee = mock(SqlFunctionBindable.class);
         private final AtomicInteger calls;
         private final Enumerable<Object[]> result;
 
@@ -158,13 +157,8 @@ class ReturnBindableTest {
         }
 
         @Override
-        public Set<String> getDependencySqlFuncName() {
-            return Set.of("sql_fun");
-        }
-
-        @Override
-        public Map<String, String> getAllDependSqlFunctionMap() {
-            return Map.of("nested_fun", "sql_fun->nested_fun");
+        public List<SqlFunctionBindable> directCallees() {
+            return List.of(callee);
         }
 
         @Override

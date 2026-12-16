@@ -94,8 +94,7 @@ final class FunctionBindableFactory {
             inputTables.add(identifier.getSimple());
         }
 
-        CallSqlFunctionBindable bindable = new CallSqlFunctionBindable(
-                functionName, inputTables, sqlFunction);
+        CallSqlFunctionBindable bindable = new CallSqlFunctionBindable(inputTables, sqlFunction);
         bindable.checkInputTable(schema);
         return bindable;
     }

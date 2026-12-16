@@ -1,8 +1,7 @@
 SqlCache SqlCache() :
 {
     SqlIdentifier tableName = null;
-    SqlCallSqlFunction callSqlFunction = null;
-    SqlNode select = null;
+    SqlNode source;
 }
 {
     <CACHE> <TABLE>
@@ -10,12 +9,12 @@ SqlCache SqlCache() :
     <AS>
     (
         <CALL>
-        callSqlFunction = GetCallSqlFunction()
+        source = GetCallSqlFunction()
     |
-        select = OrderedQueryOrExpr(ExprContext.ACCEPT_QUERY)
+        source = OrderedQueryOrExpr(ExprContext.ACCEPT_QUERY)
     )
     {
-        return new SqlCache(getPos(), tableName, select, callSqlFunction);
+        return new SqlCache(getPos(), tableName, source);
     }
 }
 
@@ -199,25 +198,23 @@ SqlCall SqlCreateResource() :
 
 SqlReturn SqlReturn() :
 {
-    SqlIdentifier tableName = null;
-    SqlNode select = null;
-    SqlCallSqlFunction callSqlFunction = null;
+    SqlNode source = null;
 }
 {
     <RETURN>
     [
         (
             <CALL>
-            callSqlFunction = GetCallSqlFunction()
+            source = GetCallSqlFunction()
         |
             LOOKAHEAD(<SELECT>)
-            select = OrderedQueryOrExpr(ExprContext.ACCEPT_QUERY)
+            source = OrderedQueryOrExpr(ExprContext.ACCEPT_QUERY)
         |
-            tableName = SimpleIdentifier()
+            source = SimpleIdentifier()
         )
     ]
     {
-        return new SqlReturn(getPos(), tableName, select, callSqlFunction);
+        return new SqlReturn(getPos(), source);
     }
 }
 

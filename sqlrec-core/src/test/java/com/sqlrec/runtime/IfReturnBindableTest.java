@@ -53,7 +53,7 @@ class IfReturnBindableTest {
                 false
         );
 
-        ExecuteContextImpl function = new ExecuteContextImpl(schema).createFunctionContext();
+        ExecuteContextImpl function = new ExecuteContextImpl(schema).childWithIsolatedReturn();
         Enumerable<Object[]> result = bindable.bind(schema, function);
 
         assertEquals(2, result.single()[0]);
@@ -69,7 +69,7 @@ class IfReturnBindableTest {
                 null,
                 false
         );
-        ExecuteContextImpl function = new ExecuteContextImpl(schema).createFunctionContext();
+        ExecuteContextImpl function = new ExecuteContextImpl(schema).childWithIsolatedReturn();
 
         Enumerable<Object[]> result = bindable.bind(schema, function);
 
@@ -105,7 +105,7 @@ class IfReturnBindableTest {
     void emptyAndDataReturnBranchesAreRejected() {
         RuntimeException error = assertThrows(RuntimeException.class, () -> new IfBindable(
                 condition(Boolean.TRUE),
-                new ReturnBindable((BindableInterface) null),
+                new ReturnBindable(),
                 returning(INT_FIELDS, 2),
                 false
         ));
@@ -162,7 +162,7 @@ class IfReturnBindableTest {
                 returning(INT_FIELDS, elseExecuted, 2),
                 true
         );
-        ExecuteContextImpl function = new ExecuteContextImpl(schema).createFunctionContext();
+        ExecuteContextImpl function = new ExecuteContextImpl(schema).childWithIsolatedReturn();
 
         Enumerable<Object[]> result = bindable.bind(schema, function);
 
@@ -182,7 +182,7 @@ class IfReturnBindableTest {
                     returning(INT_FIELDS, 2),
                     true
             );
-            ExecuteContextImpl function = new ExecuteContextImpl(schema).createFunctionContext();
+            ExecuteContextImpl function = new ExecuteContextImpl(schema).childWithIsolatedReturn();
 
             Enumerable<Object[]> result = bindable.bind(schema, function);
 
@@ -218,7 +218,7 @@ class IfReturnBindableTest {
                 returning(INT_FIELDS, 2),
                 true
         );
-        ExecuteContextImpl function = new ExecuteContextImpl(schema).createFunctionContext();
+        ExecuteContextImpl function = new ExecuteContextImpl(schema).childWithIsolatedReturn();
 
         bindable.bind(schema, function);
 
@@ -243,7 +243,7 @@ class IfReturnBindableTest {
                 returning(INT_FIELDS, 2),
                 true
         );
-        ExecuteContextImpl function = new ExecuteContextImpl(schema).createFunctionContext();
+        ExecuteContextImpl function = new ExecuteContextImpl(schema).childWithIsolatedReturn();
 
         bindable.bind(schema, function);
 
@@ -273,7 +273,7 @@ class IfReturnBindableTest {
                 returning(INT_FIELDS, 2),
                 true
         );
-        ExecuteContextImpl function = new ExecuteContextImpl(schema).createFunctionContext();
+        ExecuteContextImpl function = new ExecuteContextImpl(schema).childWithIsolatedReturn();
 
         bindable.bind(schema, function);
 
@@ -289,7 +289,7 @@ class IfReturnBindableTest {
                 returning(INT_FIELDS, 2),
                 false
         );
-        ExecuteContextImpl function = new ExecuteContextImpl(schema).createFunctionContext();
+        ExecuteContextImpl function = new ExecuteContextImpl(schema).childWithIsolatedReturn();
 
         bindable.bind(schema, function);
 
@@ -301,11 +301,11 @@ class IfReturnBindableTest {
         CalciteSchema schema = CalciteSchema.createRootSchema(false);
         IfBindable bindable = new IfBindable(
                 condition(Boolean.TRUE),
-                new ReturnBindable((BindableInterface) null),
-                new ReturnBindable((BindableInterface) null),
+                new ReturnBindable(),
+                new ReturnBindable(),
                 false
         );
-        ExecuteContextImpl function = new ExecuteContextImpl(schema).createFunctionContext();
+        ExecuteContextImpl function = new ExecuteContextImpl(schema).childWithIsolatedReturn();
 
         assertNull(bindable.bind(schema, function));
         assertTrue(function.hasReturnedFromFunction());

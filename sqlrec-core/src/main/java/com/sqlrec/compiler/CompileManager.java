@@ -20,6 +20,7 @@ import com.sqlrec.utils.SchemaUtils;
 import org.apache.calcite.jdbc.CalciteSchema;
 import org.apache.calcite.rel.type.RelDataTypeField;
 import org.apache.calcite.sql.SqlCharStringLiteral;
+import org.apache.calcite.sql.SqlIdentifier;
 import org.apache.calcite.sql.SqlNode;
 import org.apache.commons.lang3.StringUtils;
 import org.apache.flink.sql.parser.ddl.SqlSet;
@@ -94,44 +95,37 @@ public class CompileManager {
             CalciteSchema schema,
             String defaultSchema
     ) throws Exception {
-        if (sqlReturn.getTableName() != null) {
-            String tableName = sqlReturn.getTableName().getSimple();
-            CalciteSchema.TableEntry tableEntry = schema.getTable(tableName, false);
-            if (tableEntry == null) {
-                throw new Exception("return table not found: " + tableName);
-            }
-            if (!(tableEntry.getTable() instanceof CacheTable cacheTable)) {
-                throw new Exception("return table is not cache table");
-            }
-            return new ReturnBindable(tableName, cacheTable.getDataFields());
+        return switch (sqlReturn.getSource()) {
+            case null -> new ReturnBindable();
+            case SqlIdentifier table -> compileTableReturn(table.getSimple(), schema);
+            case SqlNode source -> new ReturnBindable(compileSource(source, schema, defaultSchema));
+        };
+    }
+
+    private ReturnBindable compileTableReturn(String tableName, CalciteSchema schema) throws Exception {
+        CalciteSchema.TableEntry tableEntry = schema.getTable(tableName, false);
+        if (tableEntry == null) {
+            throw new Exception("return table not found: " + tableName);
         }
-        SqlCallSqlFunction call = sqlReturn.getCallSqlFunction();
-        if (call != null) {
-            if (call.isAsync()) {
-                throw new Exception("async function is not supported in return statement");
-            }
-            return new ReturnBindable(FunctionProxyBindable.getFunctionBindable(call, schema, this));
+        if (!(tableEntry.getTable() instanceof CacheTable cacheTable)) {
+            throw new Exception("return table is not cache table");
         }
-        SqlNode select = sqlReturn.getSelect();
-        return new ReturnBindable(select == null ? null
-                : NormalSqlCompiler.getNormalSqlBindable(SqlUnparseUtils.format(select), schema, defaultSchema));
+        return new ReturnBindable(tableName, cacheTable.getDataFields());
     }
 
     private BindableInterface getCacheBindable(SqlCache cache, CalciteSchema schema, String defaultSchema) throws Exception {
-        SqlCallSqlFunction callSqlFunction = cache.getCallSqlFunction();
-        SqlNode select = cache.getSelect();
-        BindableInterface source;
-        if (callSqlFunction != null) {
-            if (callSqlFunction.isAsync()) {
-                throw new Exception("async function not support in cache");
-            }
-            source = FunctionProxyBindable.getFunctionBindable(callSqlFunction, schema, this);
-        } else if (select != null) {
-            source = NormalSqlCompiler.getNormalSqlBindable(SqlUnparseUtils.format(select), schema, defaultSchema);
-        } else {
-            throw new Exception("cache sql obj is invalid");
-        }
+        BindableInterface source = compileSource(cache.getSource(), schema, defaultSchema);
         return new CacheTableBindable(cache.getTableName().getSimple(), source);
+    }
+
+    private BindableInterface compileSource(SqlNode source, CalciteSchema schema, String defaultSchema) throws Exception {
+        if (source instanceof SqlCallSqlFunction call) {
+            if (call.isAsync()) {
+                throw new IllegalArgumentException("CACHE and RETURN require a synchronous CALL");
+            }
+            return FunctionProxyBindable.getFunctionBindable(call, schema, this);
+        }
+        return NormalSqlCompiler.getNormalSqlBindable(SqlUnparseUtils.format(source), schema, defaultSchema);
     }
 
     private BindableInterface getIfBindable(

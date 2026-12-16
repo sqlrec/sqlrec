@@ -98,15 +98,15 @@ class SqlFunctionReturnTest {
 
     @Test
     void executesReturnCallAndTracksSqlFunctionDependency() throws Exception {
-        compile("return_child", "RETURN SELECT 7 AS id");
+        var child = compile("return_child", "RETURN SELECT 7 AS id");
         SqlFunctionBindable parent = compile(
                 "return_parent",
                 "RETURN CALL return_child()"
         );
 
         assertEquals(7, parent.bind(schema, new ExecuteContextImpl(schema)).toList().get(0)[0]);
-        assertEquals(java.util.Set.of("return_child"), parent.getDependencySqlFunctions());
-        assertEquals("return_child", parent.getAllDependSqlFunctionMap().get("return_child"));
+        assertEquals(List.of(child), parent.directCallees());
+        assertEquals("return_child", parent.dependencyPaths().get("return_child"));
     }
 
     @Test
@@ -290,18 +290,20 @@ class SqlFunctionReturnTest {
     @Test
     void returnCallTracksTransitiveSqlFunctionDependencies() throws Exception {
         compile("dependency_leaf", "RETURN SELECT 1 AS id");
-        compile("dependency_middle", "RETURN CALL dependency_leaf()");
+        var middle = compile("dependency_middle", "RETURN CALL dependency_leaf()");
         SqlFunctionBindable root = compile("dependency_root", "RETURN CALL dependency_middle()");
 
-        assertEquals(java.util.Set.of("dependency_middle"), root.getDependencySqlFunctions());
-        assertEquals("dependency_middle->dependency_leaf",
-                root.getAllDependSqlFunctionMap().get("dependency_leaf"));
+        assertEquals(List.of(middle), root.directCallees());
+        assertEquals("dependency_middle->dependency_leaf", root.dependencyPaths().get("dependency_leaf"));
     }
 
     @Test
-    void ifReturnTracksDependenciesFromBothBranches() throws Exception {
-        compile("dependency_left", "RETURN SELECT 1 AS id");
-        compile("dependency_right", "RETURN SELECT 2 AS id");
+    void ifReturnKeepsEachDependencyPathWithItsBranch() throws Exception {
+        compile("leaf_left", "RETURN SELECT 1 AS id");
+        compile("leaf_right", "RETURN SELECT 2 AS id");
+        compile("leaf_shared", "RETURN SELECT 3 AS id");
+        var left = compile("dependency_left", "CALL leaf_shared()", "RETURN CALL leaf_left()");
+        var right = compile("dependency_right", "CALL leaf_shared()", "RETURN CALL leaf_right()");
         SqlFunctionBindable root = compile(
                 "dependency_if_root",
                 "IF (SELECT TRUE) THEN (RETURN CALL dependency_left()) "
@@ -309,10 +311,30 @@ class SqlFunctionReturnTest {
                 "RETURN"
         );
 
-        assertEquals(
-                java.util.Set.of("dependency_left", "dependency_right"),
-                root.getDependencySqlFunctions()
-        );
+        assertEquals(List.of(left, right), root.directCallees());
+        assertEquals(Map.of(
+                "dependency_left", "dependency_left",
+                "dependency_right", "dependency_right",
+                "leaf_left", "dependency_left->leaf_left",
+                "leaf_right", "dependency_right->leaf_right",
+                "leaf_shared", "dependency_left->leaf_shared"), root.dependencyPaths());
+
+        var direct = compile("dependency_direct", "CALL dependency_if_root()", "RETURN CALL leaf_shared()");
+        assertEquals("leaf_shared", direct.dependencyPaths().get("leaf_shared"));
+    }
+
+    @Test
+    void reportsCircularDependencyThroughTheElseBranch() throws Exception {
+        compile("cycle_root", "RETURN SELECT 2 AS id");
+        compile("other_branch", "RETURN SELECT 1 AS id");
+        compile("cycle_branch", "RETURN CALL cycle_root()");
+
+        Exception failure = assertCompileError("cycle_root",
+                "IF (SELECT TRUE) THEN (RETURN CALL other_branch()) ELSE (RETURN CALL cycle_branch())",
+                "RETURN");
+
+        assertTrue(failure.getMessage().contains("circular dependency: cycle_branch->cycle_root"),
+                failure::getMessage);
     }
 
     @Test
@@ -392,13 +414,11 @@ class SqlFunctionReturnTest {
     }
 
     @Test
-    void asyncReturnCallIsRejected() {
-        Exception error = assertCompileError(
-                "async_return_call",
-                "RETURN CALL anything() ASYNC"
-        );
-
-        assertTrue(error.getMessage().contains("async function is not supported in return statement"));
+    void cacheAndReturnRejectAsyncSources() {
+        for (String sql : List.of("RETURN CALL anything() ASYNC", "CACHE TABLE output AS CALL anything() ASYNC")) {
+            Exception error = assertCompileError("async_source", sql, "RETURN");
+            assertEquals("CACHE and RETURN require a synchronous CALL", error.getMessage());
+        }
     }
 
     @Test

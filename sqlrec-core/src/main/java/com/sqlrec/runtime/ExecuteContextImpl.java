@@ -19,8 +19,8 @@ import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 
 public class ExecuteContextImpl implements ExecuteContext {
-    private Map<String, String> variableMap;
-    private List<String> funNameStack;
+    private final Map<String, String> variableMap;
+    private final List<String> funNameStack;
     private Object traceContext;
     private final FunctionReturnState functionReturnState;
 
@@ -35,10 +35,6 @@ public class ExecuteContextImpl implements ExecuteContext {
         funNameStack = new ArrayList<>();
         functionReturnState = null;
         parent = null;
-    }
-
-    public ExecuteContextImpl(ExecuteContextImpl parentContext) {
-        this(parentContext, parentContext.executionSchema, parentContext.functionReturnState);
     }
 
     private ExecuteContextImpl(
@@ -110,7 +106,8 @@ public class ExecuteContextImpl implements ExecuteContext {
         return funNameStack;
     }
 
-    public ExecuteContextImpl createFunctionContext() {
+    /** Starts a new RETURN scope while sharing session variables and ancestor cancellation. */
+    public ExecuteContextImpl childWithIsolatedReturn() {
         return new ExecuteContextImpl(this, executionSchema, new FunctionReturnState());
     }
 
@@ -165,13 +162,13 @@ public class ExecuteContextImpl implements ExecuteContext {
         return false;
     }
 
-    @Override
-    public ExecuteContextImpl clone() {
-        return new ExecuteContextImpl(this);
+    /** Shares session variables, schema and RETURN state, and copies the call stack. */
+    public ExecuteContextImpl child() {
+        return child(executionSchema);
     }
 
-    /** Enter an isolated function/partition schema while retaining ancestor cancellation. */
-    ExecuteContextImpl clone(CalciteSchema schema) {
+    /** Uses a different schema while retaining the parent's RETURN state and cancellation. */
+    ExecuteContextImpl child(CalciteSchema schema) {
         return new ExecuteContextImpl(this, schema, functionReturnState);
     }
 

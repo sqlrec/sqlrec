@@ -30,6 +30,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.function.Function;
 import java.util.function.ToDoubleFunction;
 import java.util.function.ToLongFunction;
+import java.util.stream.Collectors;
 
 final class FunctionDagBuilder {
     private static final Logger logger = LoggerFactory.getLogger(FunctionDagBuilder.class);
@@ -75,7 +76,10 @@ final class FunctionDagBuilder {
         node.put("type", type);
         node.put("label", stripFunctionNamePrefix(originalName, functionNamePrefix));
         node.put("sql", bindable.getSql());
-        node.put("dependencyFunction", String.join(",", bindable.getDependencySqlFuncName()));
+        node.put("dependencyFunction", bindable.directCallees().stream()
+                .map(SqlFunctionBindable::getName)
+                .distinct()
+                .collect(Collectors.joining(",")));
         node.put("avgExecTimeMs", getNodeAvgExecTime(originalName));
         node.put("avgDataCount", getNodeAvgDataCount(originalName));
         node.put("logicalPlan", bindable.getLogicalPlan());

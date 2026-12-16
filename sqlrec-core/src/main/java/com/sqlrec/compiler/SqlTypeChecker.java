@@ -34,8 +34,8 @@ public class SqlTypeChecker {
             case SqlReturn ignored -> true;
             case SqlCallSqlFunction ignored -> true;
             case SqlSet ignored -> true;
-            case SqlCache cache -> cache.getSelect() == null
-                    || isSqlTableRunnable(cache.getSelect(), schema, defaultSchema);
+            case SqlCache cache -> cache.getSource() instanceof SqlCallSqlFunction
+                    || isSqlTableRunnable(cache.getSource(), schema, defaultSchema);
             case SqlAssert assertion -> isSqlTableRunnable(assertion.getSelect(), schema, defaultSchema);
             case SqlIfCache conditional -> supportsLocalExecution(conditional.getCondition(), schema, defaultSchema)
                     && supportsLocalExecution(conditional.getThenClause(), schema, defaultSchema)
@@ -52,11 +52,6 @@ public class SqlTypeChecker {
         }
         if (sqlNode instanceof SqlWith || sqlNode.getKind() == SqlKind.WITH) {
             return true;
-        }
-
-        if (sqlNode instanceof SqlCache) {
-            // SqlCache intentionally exposes no operands, so visit its query explicitly.
-            return containsCte(((SqlCache) sqlNode).getSelect());
         }
 
         if (sqlNode instanceof SqlNodeList) {

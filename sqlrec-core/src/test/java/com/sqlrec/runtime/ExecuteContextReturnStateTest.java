@@ -19,8 +19,8 @@ class ExecuteContextReturnStateTest {
     @Test
     void ordinaryClonesShareTheCurrentFunctionReturnState() {
         ExecuteContextImpl outer = new ExecuteContextImpl(CalciteSchema.createRootSchema(false));
-        ExecuteContextImpl function = outer.createFunctionContext();
-        ExecuteContextImpl child = function.clone();
+        ExecuteContextImpl function = outer.childWithIsolatedReturn();
+        ExecuteContextImpl child = function.child();
         Enumerable<Object[]> result = result(1);
 
         child.returnFromFunction(result);
@@ -34,8 +34,8 @@ class ExecuteContextReturnStateTest {
     @Test
     void differentFunctionFramesAreIsolated() {
         ExecuteContextImpl outer = new ExecuteContextImpl(CalciteSchema.createRootSchema(false));
-        ExecuteContextImpl firstFunction = outer.createFunctionContext();
-        ExecuteContextImpl secondFunction = outer.createFunctionContext();
+        ExecuteContextImpl firstFunction = outer.childWithIsolatedReturn();
+        ExecuteContextImpl secondFunction = outer.childWithIsolatedReturn();
 
         firstFunction.returnFromFunction(result(1));
 
@@ -46,8 +46,8 @@ class ExecuteContextReturnStateTest {
 
     @Test
     void isolatedReturnIsInvisibleUntilCommitted() {
-        ExecuteContextImpl function = new ExecuteContextImpl(CalciteSchema.createRootSchema(false)).createFunctionContext();
-        ExecuteContextImpl isolated = function.createFunctionContext();
+        ExecuteContextImpl function = new ExecuteContextImpl(CalciteSchema.createRootSchema(false)).childWithIsolatedReturn();
+        ExecuteContextImpl isolated = function.childWithIsolatedReturn();
         Enumerable<Object[]> result = result(2);
 
         isolated.returnFromFunction(result);
@@ -60,16 +60,16 @@ class ExecuteContextReturnStateTest {
 
     @Test
     void committingAnIsolatedContextWithoutReturnIsANoOp() {
-        ExecuteContextImpl function = new ExecuteContextImpl(CalciteSchema.createRootSchema(false)).createFunctionContext();
+        ExecuteContextImpl function = new ExecuteContextImpl(CalciteSchema.createRootSchema(false)).childWithIsolatedReturn();
 
-        function.commitFunctionReturnFrom(function.createFunctionContext());
+        function.commitFunctionReturnFrom(function.childWithIsolatedReturn());
 
         assertFalse(function.hasReturnedFromFunction());
     }
 
     @Test
     void duplicateReturnIsRejectedWithoutOverwritingFirstResult() {
-        ExecuteContextImpl function = new ExecuteContextImpl(CalciteSchema.createRootSchema(false)).createFunctionContext();
+        ExecuteContextImpl function = new ExecuteContextImpl(CalciteSchema.createRootSchema(false)).childWithIsolatedReturn();
         Enumerable<Object[]> first = result(1);
 
         function.returnFromFunction(first);
@@ -80,8 +80,8 @@ class ExecuteContextReturnStateTest {
 
     @Test
     void committingIntoAnAlreadyReturnedFunctionIsRejected() {
-        ExecuteContextImpl function = new ExecuteContextImpl(CalciteSchema.createRootSchema(false)).createFunctionContext();
-        ExecuteContextImpl isolated = function.createFunctionContext();
+        ExecuteContextImpl function = new ExecuteContextImpl(CalciteSchema.createRootSchema(false)).childWithIsolatedReturn();
+        ExecuteContextImpl isolated = function.childWithIsolatedReturn();
         Enumerable<Object[]> first = result(1);
         function.returnFromFunction(first);
         isolated.returnFromFunction(result(2));
@@ -105,7 +105,7 @@ class ExecuteContextReturnStateTest {
     @Test
     void readingAnUnavailableOrIncompleteReturnStateIsRejected() {
         ExecuteContextImpl outer = new ExecuteContextImpl(CalciteSchema.createRootSchema(false));
-        ExecuteContextImpl function = outer.createFunctionContext();
+        ExecuteContextImpl function = outer.childWithIsolatedReturn();
 
         assertThrows(IllegalStateException.class, outer::getFunctionReturnResult);
         assertThrows(IllegalStateException.class, function::getFunctionReturnResult);
@@ -113,10 +113,10 @@ class ExecuteContextReturnStateTest {
 
     @Test
     void commitDefensivelyRejectsInvalidContexts() {
-        ExecuteContextImpl function = new ExecuteContextImpl(CalciteSchema.createRootSchema(false)).createFunctionContext();
+        ExecuteContextImpl function = new ExecuteContextImpl(CalciteSchema.createRootSchema(false)).childWithIsolatedReturn();
 
         assertThrows(IllegalArgumentException.class, () -> function.commitFunctionReturnFrom(null));
-        assertThrows(IllegalArgumentException.class, () -> function.commitFunctionReturnFrom(function.clone()));
+        assertThrows(IllegalArgumentException.class, () -> function.commitFunctionReturnFrom(function.child()));
         assertThrows(
                 IllegalArgumentException.class,
                 () -> function.commitFunctionReturnFrom(new ExecuteContextImpl(CalciteSchema.createRootSchema(false)))
@@ -125,9 +125,9 @@ class ExecuteContextReturnStateTest {
 
     @Test
     void concurrentReturnsAllowExactlyOneWinner() throws Exception {
-        ExecuteContextImpl function = new ExecuteContextImpl(CalciteSchema.createRootSchema(false)).createFunctionContext();
-        ExecuteContextImpl firstChild = function.clone();
-        ExecuteContextImpl secondChild = function.clone();
+        ExecuteContextImpl function = new ExecuteContextImpl(CalciteSchema.createRootSchema(false)).childWithIsolatedReturn();
+        ExecuteContextImpl firstChild = function.child();
+        ExecuteContextImpl secondChild = function.child();
         CountDownLatch start = new CountDownLatch(1);
         AtomicInteger successes = new AtomicInteger();
         AtomicInteger duplicates = new AtomicInteger();

@@ -56,12 +56,9 @@ public abstract class BindableInterface {
         return ignoreException;
     }
 
-    public Set<String> getDependencySqlFuncName() {
-        return new HashSet<>();
-    }
-
-    public Map<String, String> getAllDependSqlFunctionMap() {
-        return new HashMap<>();
+    /** SQL functions whose targets are resolved at compile time, in statement order. */
+    public List<SqlFunctionBindable> directCallees() {
+        return List.of();
     }
 
     public String getCacheTableName() {

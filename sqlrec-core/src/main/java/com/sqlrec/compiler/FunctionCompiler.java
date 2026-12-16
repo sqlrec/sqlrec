@@ -176,7 +176,7 @@ public class FunctionCompiler {
     }
 
     private void compileEmptyTerminatingReturn(SqlNode flinkSqlNode, String sql) throws Exception {
-        if (!(flinkSqlNode instanceof SqlReturn sqlReturn) || !isEmptyReturn(sqlReturn)) {
+        if (!(flinkSqlNode instanceof SqlReturn sqlReturn) || sqlReturn.getSource() != null) {
             throw new Exception(
                     "IF whose THEN and ELSE branches both RETURN must be followed by exactly one empty RETURN"
             );
@@ -193,12 +193,6 @@ public class FunctionCompiler {
         }
         return sqlIf.getThenClause() instanceof SqlReturn
                 && sqlIf.getElseClause() instanceof SqlReturn;
-    }
-
-    private boolean isEmptyReturn(SqlReturn sqlReturn) {
-        return sqlReturn.getTableName() == null
-                && sqlReturn.getSelect() == null
-                && sqlReturn.getCallSqlFunction() == null;
     }
 
     private void compileTopLevelReturn(SqlReturn sqlReturn, String sql) throws Exception {

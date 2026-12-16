@@ -24,7 +24,7 @@ class ExecuteContextImplVariableTest {
     void fallsBackWithoutAddingEnvironmentToExecutionVariables() {
         assertNotNull(System.getenv("PATH"));
         assertEquals(System.getenv("PATH"), context.getVariable("PATH"));
-        assertEquals(System.getenv("PATH"), context.clone().getVariable("PATH"));
+        assertEquals(System.getenv("PATH"), context.child().getVariable("PATH"));
         assertFalse(context.getVariables().containsKey("PATH"));
         var dataContext = new SqlRecDataContextImpl(Map.of(), schema, context);
         assertEquals(System.getenv("PATH"), GetFunction.evaluate(dataContext, "PATH"));

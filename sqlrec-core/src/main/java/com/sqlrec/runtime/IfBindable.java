@@ -13,10 +13,9 @@ import org.apache.calcite.rel.type.RelDataTypeField;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
-import java.util.HashMap;
+import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
-import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.TimeoutException;
 import java.util.function.Function;
@@ -190,8 +189,8 @@ public class IfBindable extends BindableInterface {
         ExecuteContextImpl functionContext = (ExecuteContextImpl) context;
         boolean containsReturn = containsReturn();
         ExecuteContextImpl thenContext = containsReturn
-                ? functionContext.createFunctionContext()
-                : functionContext.clone();
+                ? functionContext.childWithIsolatedReturn()
+                : functionContext.child();
         Enumerable<Object[]> result;
         try {
             result = ExecutorServiceUtils.execute(() -> thenClause.bind(schema, thenContext), thenContext, timeout);
@@ -285,8 +284,13 @@ public class IfBindable extends BindableInterface {
     }
 
     @Override
-    public Set<String> getDependencySqlFuncName() {
-        return collectBranchNames(BindableInterface::getDependencySqlFuncName);
+    public List<SqlFunctionBindable> directCallees() {
+        if (elseClause == null) {
+            return thenClause.directCallees();
+        }
+        List<SqlFunctionBindable> callees = new ArrayList<>(thenClause.directCallees());
+        callees.addAll(elseClause.directCallees());
+        return List.copyOf(callees);
     }
 
     private Set<String> collectBranchNames(Function<BindableInterface, Set<String>> namesForBranch) {
@@ -295,14 +299,5 @@ public class IfBindable extends BindableInterface {
             names.addAll(namesForBranch.apply(elseClause));
         }
         return names;
-    }
-
-    @Override
-    public Map<String, String> getAllDependSqlFunctionMap() {
-        Map<String, String> dependSqlFunctionMap = new HashMap<>(thenClause.getAllDependSqlFunctionMap());
-        if (elseClause != null) {
-            dependSqlFunctionMap.putAll(elseClause.getAllDependSqlFunctionMap());
-        }
-        return dependSqlFunctionMap;
     }
 }

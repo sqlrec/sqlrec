@@ -15,20 +15,20 @@ import java.util.*;
 import java.util.stream.Collectors;
 
 public class CallSqlFunctionBindable extends BindableInterface {
-    private final String funName;
+    private final SqlFunctionBindable callee;
     private final List<String> inputTables;
     private final List<InputTable> tablePlaceholders;
-    private final BindableInterface sqlFunctionBindable;
+    private final BindableInterface executionProxy;
 
-    public CallSqlFunctionBindable(String funName, List<String> inputTables, SqlFunctionBindable sqlFunctionBindable) {
-        if (sqlFunctionBindable.getInputTables().size() != inputTables.size()) {
-            throw new RuntimeException("function input table not match when compile call function: " + funName);
+    public CallSqlFunctionBindable(List<String> inputTables, SqlFunctionBindable callee) {
+        if (callee.getInputTables().size() != inputTables.size()) {
+            throw new RuntimeException("function input table not match when compile call function: " + callee.getName());
         }
 
-        this.funName = sqlFunctionBindable.getName();
+        this.callee = callee;
         this.inputTables = inputTables;
-        this.sqlFunctionBindable = ProxyAllBindable.wrap(sqlFunctionBindable);
-        this.tablePlaceholders = sqlFunctionBindable.getInputTables();
+        this.executionProxy = ProxyAllBindable.wrap(callee);
+        this.tablePlaceholders = callee.getInputTables();
     }
 
     @Override
@@ -38,14 +38,14 @@ public class CallSqlFunctionBindable extends BindableInterface {
         if (!(context instanceof ExecuteContextImpl)) {
             throw new RuntimeException("function call context must be ExecuteContextImpl");
         }
-        CalciteSchema tmpSchema = CalciteSchemaFactory.createCalciteSchema();
-        ExecuteContextImpl finalContext = ((ExecuteContextImpl) context).clone(tmpSchema);
-        finalContext.addFunNameToStack(funName);
+        CalciteSchema calleeSchema = CalciteSchemaFactory.createCalciteSchema();
+        ExecuteContextImpl calleeContext = ((ExecuteContextImpl) context).child(calleeSchema);
+        calleeContext.addFunNameToStack(callee.getName());
         for (int i = 0; i < resolvedInputs.size(); i++) {
-            tmpSchema.add(tablePlaceholders.get(i).name(), resolvedInputs.get(i));
+            calleeSchema.add(tablePlaceholders.get(i).name(), resolvedInputs.get(i));
         }
 
-        return sqlFunctionBindable.bind(tmpSchema, finalContext);
+        return executionProxy.bind(calleeSchema, calleeContext);
     }
 
     public void checkInputTable(CalciteSchema schema) {
@@ -79,22 +79,22 @@ public class CallSqlFunctionBindable extends BindableInterface {
 
     @Override
     public List<RelDataTypeField> getReturnDataFields() {
-        return sqlFunctionBindable.getReturnDataFields();
+        return callee.getReturnDataFields();
     }
 
     @Override
     public boolean isParallelizable() {
-        return sqlFunctionBindable.isParallelizable();
+        return callee.isParallelizable();
     }
 
     @Override
     public boolean isTimeoutAble(CalciteSchema schema, ExecuteContext context) {
-        return sqlFunctionBindable.isTimeoutAble(schema, context);
+        return callee.isTimeoutAble(schema, context);
     }
 
     @Override
     public Set<String> getReadTables() {
-        Set<String> readTables = new HashSet<>(sqlFunctionBindable.getReadTables());
+        Set<String> readTables = new HashSet<>(callee.getReadTables());
         // Remove callee-local names before adding caller inputs: an actual argument
         // may have the same name as any of the callee's parameters.
         readTables.removeAll(getPlaceholdersTableNames());
@@ -104,7 +104,7 @@ public class CallSqlFunctionBindable extends BindableInterface {
 
     @Override
     public Set<String> getWriteTables() {
-        Set<String> writeTables = new HashSet<>(sqlFunctionBindable.getWriteTables());
+        Set<String> writeTables = new HashSet<>(callee.getWriteTables());
         writeTables.removeAll(getPlaceholdersTableNames());
         return writeTables;
     }
@@ -117,11 +117,7 @@ public class CallSqlFunctionBindable extends BindableInterface {
     }
 
     @Override
-    public Set<String> getDependencySqlFuncName() {
-        return Set.of(funName);
-    }
-
-    public Map<String, String> getAllDependSqlFunctionMap() {
-        return sqlFunctionBindable.getAllDependSqlFunctionMap();
+    public List<SqlFunctionBindable> directCallees() {
+        return List.of(callee);
     }
 }

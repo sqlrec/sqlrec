@@ -33,8 +33,8 @@ class CachePublicationTest {
         for (boolean cancelParent : List.of(false, true)) {
             CalciteSchema schema = ConcurrentCalciteSchema.createRootSchema();
             ExecuteContextImpl root = new ExecuteContextImpl(schema);
-            ExecuteContextImpl node = root.clone();
-            ExecuteContextImpl worker = spy(node.clone());
+            ExecuteContextImpl node = root.child();
+            ExecuteContextImpl worker = spy(node.child());
             CountDownLatch checked = new CountDownLatch(1), release = new CountDownLatch(1);
             CountDownLatch cancelling = new CountDownLatch(1);
             doAnswer(invocation -> {
@@ -99,7 +99,7 @@ class CachePublicationTest {
         CalciteSchema callerSchema = ConcurrentCalciteSchema.createRootSchema();
         CalciteSchema calleeSchema = ConcurrentCalciteSchema.createRootSchema();
         ExecuteContextImpl caller = new ExecuteContextImpl(callerSchema);
-        ExecuteContextImpl callee = caller.clone(calleeSchema);
+        ExecuteContextImpl callee = caller.child(calleeSchema);
 
         synchronized (callerSchema) {
             ExecutorServiceUtils.submit(() -> {
@@ -118,7 +118,7 @@ class CachePublicationTest {
     void returnIsolationKeepsTheSchemaSynchronizationBoundary() throws Exception {
         CalciteSchema schema = ConcurrentCalciteSchema.createRootSchema();
         ExecuteContextImpl parent = new ExecuteContextImpl(schema);
-        ExecuteContextImpl isolated = parent.createFunctionContext().createFunctionContext();
+        ExecuteContextImpl isolated = parent.childWithIsolatedReturn().childWithIsolatedReturn();
         CompletableFuture<?> cancellation;
         CountDownLatch started = new CountDownLatch(1);
         synchronized (schema) {
@@ -140,7 +140,7 @@ class CachePublicationTest {
         CalciteSchema first = ConcurrentCalciteSchema.createRootSchema();
         CalciteSchema second = ConcurrentCalciteSchema.createRootSchema();
         ExecuteContextImpl parent = new ExecuteContextImpl(first);
-        ExecuteContextImpl child = parent.clone(second);
+        ExecuteContextImpl child = parent.child(second);
         parent.cancel();
         assertTrue(child.isCancelled());
         assertThrows(RuntimeException.class, () -> CacheTableBindable.publish(second, child, table(1)));

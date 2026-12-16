@@ -12,8 +12,8 @@ public class ExecuteContextImplCancelTest {
     @Test
     public void testCancelMarksSelfAndAllDescendants() {
         ExecuteContextImpl root = new ExecuteContextImpl(CalciteSchema.createRootSchema(false));
-        ExecuteContextImpl child = root.clone();
-        ExecuteContextImpl grandChild = child.clone();
+        ExecuteContextImpl child = root.child();
+        ExecuteContextImpl grandChild = child.child();
 
         assertFalse(root.isCancelled());
         assertFalse(child.isCancelled());
@@ -29,9 +29,9 @@ public class ExecuteContextImplCancelTest {
     @Test
     public void testCancelChildDoesNotAffectAncestorOrSibling() {
         ExecuteContextImpl root = new ExecuteContextImpl(CalciteSchema.createRootSchema(false));
-        ExecuteContextImpl childA = root.clone();
-        ExecuteContextImpl childB = root.clone();
-        ExecuteContextImpl grandChildOfA = childA.clone();
+        ExecuteContextImpl childA = root.child();
+        ExecuteContextImpl childB = root.child();
+        ExecuteContextImpl grandChildOfA = childA.child();
 
         childA.cancel();
 
@@ -42,11 +42,10 @@ public class ExecuteContextImplCancelTest {
     }
 
     @Test
-    public void testCloneAfterCancelSeesCancelled() {
-        // even if cancel races with clone, the newly cloned child context still sees the cancellation via the parent chain
+    public void childCreatedAfterCancellationSeesCancelled() {
         ExecuteContextImpl root = new ExecuteContextImpl(CalciteSchema.createRootSchema(false));
         root.cancel();
-        ExecuteContextImpl child = root.clone();
+        ExecuteContextImpl child = root.child();
         assertTrue(child.isCancelled());
     }
 
@@ -61,32 +60,31 @@ public class ExecuteContextImplCancelTest {
     @Test
     public void testDeepChainCancelled() {
         ExecuteContextImpl root = new ExecuteContextImpl(CalciteSchema.createRootSchema(false));
-        ExecuteContextImpl c1 = root.clone();
-        ExecuteContextImpl c2 = c1.clone();
-        ExecuteContextImpl c3 = c2.clone();
-        ExecuteContextImpl c4 = c3.clone();
-        ExecuteContextImpl siblingOfC2 = c1.clone();
+        ExecuteContextImpl c1 = root.child();
+        ExecuteContextImpl c2 = c1.child();
+        ExecuteContextImpl c3 = c2.child();
+        ExecuteContextImpl c4 = c3.child();
+        ExecuteContextImpl siblingOfC2 = c1.child();
 
         root.cancel();
         assertTrue(c4.isCancelled());
 
         root = new ExecuteContextImpl(CalciteSchema.createRootSchema(false));
-        c1 = root.clone();
-        c2 = c1.clone();
-        siblingOfC2 = c1.clone();
+        c1 = root.child();
+        c2 = c1.child();
+        siblingOfC2 = c1.child();
         c1.cancel();
         assertTrue(c2.isCancelled());
         assertTrue(siblingOfC2.isCancelled());
     }
 
     @Test
-    public void testCloneStillSharesVariablesAndFunNameStack() {
-        // regression: clone semantics unchanged (shares variables, copies funNameStack)
+    public void childSharesVariablesAndCopiesCallStack() {
         ExecuteContextImpl root = new ExecuteContextImpl(CalciteSchema.createRootSchema(false));
         root.setVariable("k", "v");
         root.addFunNameToStack("fun1");
 
-        ExecuteContextImpl child = root.clone();
+        ExecuteContextImpl child = root.child();
         child.setVariable("k2", "v2");
         child.addFunNameToStack("fun2");
 

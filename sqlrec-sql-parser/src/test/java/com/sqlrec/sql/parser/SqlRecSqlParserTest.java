@@ -158,8 +158,19 @@ class SqlRecSqlParserTest {
                 SqlCache.class,
                 SqlRecSqlParser.parse("CACHE TABLE cached_output AS SELECT 1"));
 
-        assertEquals(2, cache.getOperandList().size());
-        assertTrue(cache.getOperandList().contains(cache.getTableName()));
-        assertTrue(cache.getOperandList().contains(cache.getSelect()));
+        assertEquals(List.of(cache.getTableName(), cache.getSource()), cache.getOperandList());
+    }
+
+    @Test
+    void cacheCallRoundTripsWithItsOptions() throws Exception {
+        var cache = assertInstanceOf(SqlCache.class, SqlRecSqlParser.parse(
+                "CACHE TABLE cached_output AS CALL child_fun(input_table) "
+                        + "LIKE FUNCTION 'shape' PARTITION BY input_table SIZE 10"));
+        var reparsed = assertInstanceOf(SqlCache.class, SqlRecSqlParser.parse(SqlUnparseUtils.format(cache)));
+        var call = assertInstanceOf(SqlCallSqlFunction.class, reparsed.getSource());
+
+        assertEquals("cached_output", reparsed.getTableName().getSimple());
+        assertEquals("child_fun", call.getFuncName().getSimple());
+        assertEquals(SqlUnparseUtils.format(cache), SqlUnparseUtils.format(reparsed));
     }
 }

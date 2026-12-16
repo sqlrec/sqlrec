@@ -55,7 +55,7 @@ public class SqlFunctionBindableCancelTest {
     }
 
     private static SqlFunctionBindable newFunction(List<BindableInterface> bindableList) throws Exception {
-        bindableList.add(new ReturnBindable((BindableInterface) null));
+        bindableList.add(new ReturnBindable());
         return new SqlFunctionBindable("test_fn", List.of(), bindableList, null);
     }
 

@@ -3,7 +3,6 @@ package com.sqlrec.sql.parser;
 import org.apache.calcite.sql.*;
 import org.apache.calcite.sql.parser.SqlParserPos;
 
-import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
 
@@ -11,17 +10,12 @@ public class SqlCache extends SqlCall implements SqlRecStatement {
     public static final SqlSpecialOperator OPERATOR = new SqlSpecialOperator("CACHE", SqlKind.OTHER);
 
     private final SqlIdentifier tableName;
-    private final SqlNode select;
-    private final SqlCallSqlFunction callSqlFunction;
+    private final SqlNode source;
 
-    public SqlCache(SqlParserPos pos, SqlIdentifier tableName, SqlNode select, SqlCallSqlFunction callSqlFunction) {
+    public SqlCache(SqlParserPos pos, SqlIdentifier tableName, SqlNode source) {
         super(pos);
         this.tableName = Objects.requireNonNull(tableName, "tableName");
-        if ((select == null) == (callSqlFunction == null)) {
-            throw new IllegalArgumentException("cache statement requires exactly one source");
-        }
-        this.select = select;
-        this.callSqlFunction = callSqlFunction;
+        this.source = Objects.requireNonNull(source, "source");
     }
 
     @Override
@@ -31,15 +25,7 @@ public class SqlCache extends SqlCall implements SqlRecStatement {
 
     @Override
     public List<SqlNode> getOperandList() {
-        List<SqlNode> operands = new ArrayList<>();
-        operands.add(tableName);
-        if (select != null) {
-            operands.add(select);
-        }
-        if (callSqlFunction != null) {
-            operands.add(callSqlFunction);
-        }
-        return List.copyOf(operands);
+        return List.of(tableName, source);
     }
 
     @Override
@@ -48,22 +34,14 @@ public class SqlCache extends SqlCall implements SqlRecStatement {
         writer.keyword("TABLE");
         tableName.unparse(writer, leftPrec, rightPrec);
         writer.keyword("AS");
-        if (callSqlFunction != null) {
-            callSqlFunction.unparse(writer, leftPrec, rightPrec);
-        } else if (select != null) {
-            select.unparse(writer, leftPrec, rightPrec);
-        }
+        source.unparse(writer, leftPrec, rightPrec);
     }
 
     public SqlIdentifier getTableName() {
         return tableName;
     }
 
-    public SqlNode getSelect() {
-        return select;
-    }
-
-    public SqlCallSqlFunction getCallSqlFunction() {
-        return callSqlFunction;
+    public SqlNode getSource() {
+        return source;
     }
 }

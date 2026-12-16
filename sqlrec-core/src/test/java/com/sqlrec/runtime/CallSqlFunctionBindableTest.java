@@ -125,7 +125,7 @@ class CallSqlFunctionBindableTest {
     void calleePublishesIntoItsOwnSchemaWithoutLockingTheCallerSchema() throws Exception {
         SqlFunctionBindable child = compile("isolated_child",
                 "CACHE TABLE output_table AS SELECT 9 AS id", "RETURN output_table");
-        CallSqlFunctionBindable call = new CallSqlFunctionBindable("isolated_child", List.of(), child);
+        CallSqlFunctionBindable call = new CallSqlFunctionBindable(List.of(), child);
         CalciteSchema schema = ConcurrentCalciteSchema.createRootSchema();
         CacheTable previous = new CacheTable("output_table",
                 Linq4j.singletonEnumerable(new Object[]{7}), child.getReturnDataFields());
@@ -168,7 +168,7 @@ class CallSqlFunctionBindableTest {
             @Override public Set<String> getReadTables() { return Set.of(); }
             @Override public Set<String> getWriteTables() { return Set.of(); }
         };
-        CallSqlFunctionBindable call = new CallSqlFunctionBindable("waiting_child", List.of("input1"), child) {
+        CallSqlFunctionBindable call = new CallSqlFunctionBindable(List.of("input1"), child) {
             @Override
             public Enumerable<Object[]> bind(CalciteSchema schema, ExecuteContext context) {
                 callStarted.countDown();
@@ -212,7 +212,7 @@ class CallSqlFunctionBindableTest {
         for (int value : List.of(7, 9)) {
             SqlFunctionBindable cached = new CompileManager().getSqlFunction(name);
             assertSame(function, cached);
-            var call = new CallSqlFunctionBindable(name, List.of("source"), cached);
+            var call = new CallSqlFunctionBindable(List.of("source"), cached);
             CalciteSchema schema = ConcurrentCalciteSchema.createRootSchema();
             schema.add("source", new CacheTable("source", Linq4j.singletonEnumerable(new Object[]{value}),
                     function.getReturnDataFields()));
@@ -227,7 +227,7 @@ class CallSqlFunctionBindableTest {
     void executionUsesCurrentInputsAndRevalidatesThemAfterCompilation() throws Exception {
         SqlFunctionBindable child = compile("current_input_child",
                 "DEFINE INPUT TABLE input1(id integer)", "RETURN input1");
-        CallSqlFunctionBindable call = new CallSqlFunctionBindable("current_input_child", List.of("source"), child);
+        CallSqlFunctionBindable call = new CallSqlFunctionBindable(List.of("source"), child);
         CalciteSchema schema = ConcurrentCalciteSchema.createRootSchema();
         schema.add("source", new CacheTable("source", Linq4j.singletonEnumerable(new Object[]{7}),
                 child.getReturnDataFields()));

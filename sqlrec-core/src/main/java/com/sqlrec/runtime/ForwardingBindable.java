@@ -4,7 +4,7 @@ import com.sqlrec.common.runtime.ExecuteContext;
 import org.apache.calcite.jdbc.CalciteSchema;
 
 import java.util.HashSet;
-import java.util.Map;
+import java.util.List;
 import java.util.Set;
 
 /**
@@ -42,15 +42,9 @@ public abstract class ForwardingBindable extends BindableInterface {
     }
 
     @Override
-    public Set<String> getDependencySqlFuncName() {
+    public List<SqlFunctionBindable> directCallees() {
         BindableInterface delegate = metadataDelegate();
-        return delegate == null ? super.getDependencySqlFuncName() : delegate.getDependencySqlFuncName();
-    }
-
-    @Override
-    public Map<String, String> getAllDependSqlFunctionMap() {
-        BindableInterface delegate = metadataDelegate();
-        return delegate == null ? super.getAllDependSqlFunctionMap() : delegate.getAllDependSqlFunctionMap();
+        return delegate == null ? List.of() : delegate.directCallees();
     }
 
     @Override

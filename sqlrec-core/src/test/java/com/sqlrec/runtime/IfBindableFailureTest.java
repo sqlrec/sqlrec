@@ -44,7 +44,7 @@ class IfBindableFailureTest {
                 elseRan.set(true);
                 return row(2);
             });
-            ExecuteContextImpl parent = new ExecuteContextImpl(schema).createFunctionContext();
+            ExecuteContextImpl parent = new ExecuteContextImpl(schema).childWithIsolatedReturn();
             try {
                 assertFalse(Thread.currentThread().isInterrupted());
                 Enumerable<Object[]> result = bindable.bind(schema, parent);
@@ -69,7 +69,7 @@ class IfBindableFailureTest {
         MetricsUtils.getCompositeMeterRegistry().add(registry);
         try {
             for (long timeout : new long[]{0, -1}) {
-                ExecuteContextImpl parent = new ExecuteContextImpl(schema).createFunctionContext();
+                ExecuteContextImpl parent = new ExecuteContextImpl(schema).childWithIsolatedReturn();
                 Thread caller = Thread.currentThread();
                 IfBindable bindable = timein(timeout, context -> {
                     throw new AssertionError("non-positive TIMEIN must not start THEN");
@@ -108,7 +108,7 @@ class IfBindableFailureTest {
             }, context -> {
                 throw failure;
             });
-            ExecuteContextImpl parent = new ExecuteContextImpl(schema).createFunctionContext();
+            ExecuteContextImpl parent = new ExecuteContextImpl(schema).childWithIsolatedReturn();
 
             assertSame(failure, assertThrows(RuntimeException.class,
                     () -> bindable.bind(schema, parent)));
@@ -135,7 +135,7 @@ class IfBindableFailureTest {
             }, context -> row(2));
             String name = "waiting_timein_timeout_metric";
             bindable.setName(name);
-            ExecuteContextImpl parent = new ExecuteContextImpl(schema).createFunctionContext();
+            ExecuteContextImpl parent = new ExecuteContextImpl(schema).childWithIsolatedReturn();
 
             Enumerable<Object[]> result = bindable.bind(schema, parent);
 
@@ -157,7 +157,7 @@ class IfBindableFailureTest {
         CalciteSchema schema = CalciteSchema.createRootSchema(false);
         for (long timeout : new long[]{0, -1}) {
             ExecuteContextImpl ancestor = new ExecuteContextImpl(schema);
-            ExecuteContextImpl parent = ancestor.createFunctionContext();
+            ExecuteContextImpl parent = ancestor.childWithIsolatedReturn();
             ancestor.cancel();
             IfBindable bindable = timein(timeout, context -> {
                 throw new AssertionError("cancelled TIMEIN must not start THEN");
@@ -196,7 +196,7 @@ class IfBindableFailureTest {
                 });
                 String name = "internal_timeout_wrapped_" + wrapped;
                 bindable.setName(name);
-                ExecuteContextImpl parent = new ExecuteContextImpl(schema).createFunctionContext();
+                ExecuteContextImpl parent = new ExecuteContextImpl(schema).childWithIsolatedReturn();
 
                 Enumerable<Object[]> result = bindable.bind(schema, parent);
 

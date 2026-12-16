@@ -1,20 +1,18 @@
 package com.sqlrec.compiler;
 
+import com.sqlrec.sql.parser.SqlCallSqlFunction;
 import com.sqlrec.sql.parser.SqlRecSqlParser;
 import com.sqlrec.sql.parser.SqlReturn;
 import com.sqlrec.sql.parser.SqlUnparseUtils;
 import org.apache.calcite.sql.SqlIdentifier;
-import org.apache.calcite.sql.SqlLiteral;
 import org.apache.calcite.sql.SqlNode;
-import org.apache.calcite.sql.parser.SqlParserPos;
+import org.apache.calcite.sql.SqlSelect;
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
-import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
-import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class SqlReturnParserTest {
@@ -23,9 +21,7 @@ class SqlReturnParserTest {
     void parsesEmptyReturn() throws Exception {
         SqlReturn sqlReturn = parse("RETURN");
 
-        assertNull(sqlReturn.getTableName());
-        assertNull(sqlReturn.getSelect());
-        assertNull(sqlReturn.getCallSqlFunction());
+        assertNull(sqlReturn.getSource());
         assertTrue(sqlReturn.getOperandList().isEmpty());
         assertEquals("RETURN", plainSql(sqlReturn));
     }
@@ -34,9 +30,8 @@ class SqlReturnParserTest {
     void parsesTableReturn() throws Exception {
         SqlReturn sqlReturn = parse("RETURN result_table");
 
-        assertEquals("result_table", sqlReturn.getTableName().getSimple());
-        assertNull(sqlReturn.getSelect());
-        assertNull(sqlReturn.getCallSqlFunction());
+        var table = assertInstanceOf(SqlIdentifier.class, sqlReturn.getSource());
+        assertEquals("result_table", table.getSimple());
         assertEquals(1, sqlReturn.getOperandList().size());
         assertEquals("RETURNRESULT_TABLE", plainSql(sqlReturn));
     }
@@ -45,9 +40,7 @@ class SqlReturnParserTest {
     void parsesSelectReturn() throws Exception {
         SqlReturn sqlReturn = parse("RETURN SELECT id FROM source_table WHERE id > 1");
 
-        assertNull(sqlReturn.getTableName());
-        assertNotNull(sqlReturn.getSelect());
-        assertNull(sqlReturn.getCallSqlFunction());
+        assertInstanceOf(SqlSelect.class, sqlReturn.getSource());
         assertEquals(1, sqlReturn.getOperandList().size());
         assertEquals(
                 "RETURNSELECTIDFROMSOURCE_TABLEWHEREID>1",
@@ -61,10 +54,8 @@ class SqlReturnParserTest {
                 "RETURN CALL child(input_table) LIKE FUNCTION 'shape' PARTITION BY input_table SIZE 10"
         );
 
-        assertNull(sqlReturn.getTableName());
-        assertNull(sqlReturn.getSelect());
-        assertNotNull(sqlReturn.getCallSqlFunction());
-        assertFalse(sqlReturn.getCallSqlFunction().isAsync());
+        var call = assertInstanceOf(SqlCallSqlFunction.class, sqlReturn.getSource());
+        assertFalse(call.isAsync());
         assertEquals(1, sqlReturn.getOperandList().size());
         assertTrue(plainSql(sqlReturn).startsWith("RETURNCALLCHILD(INPUT_TABLE)"));
     }
@@ -73,22 +64,15 @@ class SqlReturnParserTest {
     void parsesAsyncCallSoCompilerCanRejectItExplicitly() throws Exception {
         SqlReturn sqlReturn = parse("RETURN CALL child(input_table) ASYNC");
 
-        assertTrue(sqlReturn.getCallSqlFunction().isAsync());
-    }
-
-    @Test
-    void constructorRejectsMultipleResultSources() {
-        assertThrows(IllegalArgumentException.class, () -> new SqlReturn(
-                SqlParserPos.ZERO,
-                new SqlIdentifier("result_table", SqlParserPos.ZERO),
-                SqlLiteral.createExactNumeric("1", SqlParserPos.ZERO),
-                null
-        ));
+        assertTrue(assertInstanceOf(SqlCallSqlFunction.class, sqlReturn.getSource()).isAsync());
     }
 
     private static SqlReturn parse(String sql) throws Exception {
         SqlNode node = SqlRecSqlParser.parse(sql);
-        return assertInstanceOf(SqlReturn.class, node);
+        SqlReturn statement = assertInstanceOf(SqlReturn.class, node);
+        String formatted = SqlUnparseUtils.format(statement);
+        assertEquals(formatted, SqlUnparseUtils.format(SqlRecSqlParser.parse(formatted)));
+        return statement;
     }
 
     private static String plainSql(SqlNode node) {

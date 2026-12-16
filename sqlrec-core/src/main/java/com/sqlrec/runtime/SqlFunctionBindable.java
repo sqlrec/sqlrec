@@ -28,7 +28,7 @@ public class SqlFunctionBindable extends BindableInterface {
     private final Set<String> readTables;
     private final Set<String> writeTables;
     private final TopologicalSortUtils.DependencyPlan dependencyPlan;
-    private final Map<String, String> allDependSqlFunctionMap; // function name to call path
+    private final Map<String, String> dependencyPaths;
 
     public SqlFunctionBindable(
             String name,
@@ -43,7 +43,7 @@ public class SqlFunctionBindable extends BindableInterface {
         this.readTables = Set.copyOf(getAccessTables(this.bindableList, BindableInterface::getReadTables));
         this.writeTables = Set.copyOf(getAccessTables(this.bindableList, BindableInterface::getWriteTables));
         this.dependencyPlan = TopologicalSortUtils.topologicalSort(this.bindableList);
-        this.allDependSqlFunctionMap = collectDependencyPaths(name);
+        this.dependencyPaths = collectDependencyPaths(name);
 
         // Mark structural UNION sources at compile time. Whether recovery is enabled is
         // evaluated from the execution context, so request-level SET values take effect.
@@ -52,7 +52,7 @@ public class SqlFunctionBindable extends BindableInterface {
 
     @Override
     public Enumerable<Object[]> bind(CalciteSchema schema, ExecuteContext context) {
-        ExecuteContextImpl functionContext = ((ExecuteContextImpl) context).createFunctionContext();
+        ExecuteContextImpl functionContext = ((ExecuteContextImpl) context).childWithIsolatedReturn();
         try {
             if (SqlRecConfigs.PARALLELISM_EXEC.getValue()) {
                 execInParallel(schema, functionContext);
@@ -167,36 +167,23 @@ public class SqlFunctionBindable extends BindableInterface {
         return dependencyPlan.dependencies();
     }
 
-    public Set<String> getDependencySqlFunctions() {
-        Set<String> dependencies = new HashSet<>();
-        for (BindableInterface bindable : bindableList) {
-            for (String name : bindable.getDependencySqlFuncName()) {
-                if (StringUtils.isNotEmpty(name)) {
-                    dependencies.add(name);
-                }
-            }
-        }
-        return dependencies;
+    @Override
+    public List<SqlFunctionBindable> directCallees() {
+        return bindableList.stream().flatMap(statement -> statement.directCallees().stream()).toList();
     }
 
-    public Map<String, String> getAllDependSqlFunctionMap() {
-        return allDependSqlFunctionMap;
+    public Map<String, String> dependencyPaths() {
+        return dependencyPaths;
     }
 
     private Map<String, String> collectDependencyPaths(String functionName) throws Exception {
         Map<String, String> paths = new HashMap<>();
 
-        for (BindableInterface bindable : bindableList) {
-            for (String directDependency : bindable.getDependencySqlFuncName()) {
-                if (StringUtils.isEmpty(directDependency)) {
-                    continue;
-                }
-                paths.put(directDependency, directDependency);
-                Map<String, String> transitiveDependencies = bindable.getAllDependSqlFunctionMap();
-                for (Map.Entry<String, String> entry : transitiveDependencies.entrySet()) {
-                    paths.putIfAbsent(entry.getKey(), directDependency + "->" + entry.getValue());
-                }
-            }
+        for (SqlFunctionBindable callee : directCallees()) {
+            String name = callee.getName();
+            paths.put(name, name);
+            callee.dependencyPaths().forEach((target, path) ->
+                    paths.putIfAbsent(target, name + "->" + path));
         }
 
         if (paths.containsKey(functionName)) {

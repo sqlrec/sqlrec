@@ -170,7 +170,7 @@ public class CacheTableBindableCancelTest {
         assertNull(directSchema.getTable("t", false));
 
         CalciteSchema proxySchema = CalciteSchema.createRootSchema(false);
-        Enumerable<Object[]> result = bindWithProxy(cacheTableBindable, proxySchema, context.clone(proxySchema));
+        Enumerable<Object[]> result = bindWithProxy(cacheTableBindable, proxySchema, context.child(proxySchema));
         List<Object[]> rows = result.toList();
         assertEquals(1, rows.size());
         assertEquals("t", rows.get(0)[0]);

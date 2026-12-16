@@ -77,7 +77,7 @@ public class ExecutorServiceUtilsTest {
     @Test
     void timeoutInterruptsWorkerAndCancelsOnlyChildScope() throws Exception {
         ExecuteContextImpl parent = new ExecuteContextImpl(CalciteSchema.createRootSchema(false));
-        ExecuteContextImpl child = parent.clone();
+        ExecuteContextImpl child = parent.child();
         CountDownLatch release = new CountDownLatch(1);
         CountDownLatch interrupted = new CountDownLatch(1);
         try {
@@ -104,7 +104,7 @@ public class ExecutorServiceUtilsTest {
     @Test
     void interruptedWaitRestoresInterruptAndCancelsOnlyChild() {
         ExecuteContextImpl parent = new ExecuteContextImpl(CalciteSchema.createRootSchema(false));
-        ExecuteContextImpl child = parent.clone();
+        ExecuteContextImpl child = parent.child();
         CountDownLatch release = new CountDownLatch(1);
         try {
             Thread.currentThread().interrupt();
@@ -151,7 +151,7 @@ public class ExecutorServiceUtilsTest {
     @Test
     void failedGroupWaitPreservesCauseAndCancelsOnlyChildScope() {
         ExecuteContextImpl parent = new ExecuteContextImpl(CalciteSchema.createRootSchema(false));
-        ExecuteContextImpl child = parent.clone();
+        ExecuteContextImpl child = parent.child();
         IllegalStateException failure = new IllegalStateException("failed");
         CompletableFuture<Void> failed = CompletableFuture.failedFuture(failure);
         CompletableFuture<Void> succeeded = CompletableFuture.completedFuture(null);
@@ -167,7 +167,7 @@ public class ExecutorServiceUtilsTest {
     @Test
     void failedGroupStopsWaitingForAnUnfinishedSibling() throws Exception {
         ExecuteContextImpl parent = new ExecuteContextImpl(CalciteSchema.createRootSchema(false));
-        ExecuteContextImpl child = parent.clone();
+        ExecuteContextImpl child = parent.child();
         CompletableFuture<Void> pending = new CompletableFuture<>();
         CompletableFuture<Void> failed = new CompletableFuture<>();
         IllegalStateException original = new IllegalStateException("first failure");
@@ -190,7 +190,7 @@ public class ExecutorServiceUtilsTest {
     @Test
     void interruptedGroupWaitPreservesInterruptAndCancelsOnlyItsScope() throws Exception {
         ExecuteContextImpl parent = new ExecuteContextImpl(CalciteSchema.createRootSchema(false));
-        ExecuteContextImpl child = parent.clone();
+        ExecuteContextImpl child = parent.child();
         CompletableFuture<Void> pending = new CompletableFuture<>();
         CountDownLatch started = new CountDownLatch(1);
         AtomicBoolean interrupted = new AtomicBoolean();
@@ -249,7 +249,7 @@ public class ExecutorServiceUtilsTest {
             ExecuteContextImpl parent = new ExecuteContextImpl(CalciteSchema.createRootSchema(false));
             parent.cancel();
             assertThrows(java.util.concurrent.CancellationException.class,
-                    () -> ExecutorServiceUtils.awaitAll(parent.clone(), futures));
+                    () -> ExecutorServiceUtils.awaitAll(parent.child(), futures));
         }
     }
 

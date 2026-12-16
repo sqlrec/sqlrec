@@ -14,23 +14,27 @@ import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
-import java.util.Map;
 import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.Mockito.mock;
 
 /**
  * Guard against forgotten forwarding overrides in wrapper bindables.
  * SQL function dependencies must survive every bindable wrapper layer.
  */
 public class BindableForwardingTest {
+    private final SqlFunctionBindable first = mock(SqlFunctionBindable.class);
+    private final SqlFunctionBindable second = mock(SqlFunctionBindable.class);
+    private final SqlFunctionBindable shared = mock(SqlFunctionBindable.class);
+
 
     @Test
     void cacheWrapperKeepsItsIdentityOutputAndReturnSemantics() {
-        StubBindable inner = new StubBindable(Set.of("FUN_A"), Map.of(), "plan");
+        StubBindable inner = new StubBindable(List.of(first), "plan");
         inner.setName("inner");
         inner.setSql("inner SQL");
         CacheTableBindable cache = new CacheTableBindable("cached", new ReturnBindable(inner));
@@ -50,17 +54,14 @@ public class BindableForwardingTest {
                 .map(RelDataTypeField::getName).toList());
         assertEquals(Set.of("cached"), proxy.getWriteTables());
         assertEquals("cached", proxy.getCacheTableName());
-        assertEquals(Set.of("FUN_A"), proxy.getDependencySqlFuncName());
+        assertEquals(List.of(first), proxy.directCallees());
         assertEquals("plan", proxy.getLogicalPlan());
     }
 
     @Test
-    void tableReturnHasIndependentDefaultDependencyMetadata() {
+    void tableReturnHasNoCallees() {
         ReturnBindable tableReturn = new ReturnBindable("input", Collections.emptyList());
-        tableReturn.getDependencySqlFuncName().add("temporary");
-        tableReturn.getAllDependSqlFunctionMap().put("temporary", "DDL");
-        assertTrue(tableReturn.getDependencySqlFuncName().isEmpty());
-        assertTrue(tableReturn.getAllDependSqlFunctionMap().isEmpty());
+        assertTrue(tableReturn.directCallees().isEmpty());
         assertNull(tableReturn.getLogicalPlan());
         assertFalse(tableReturn.isUnionSql());
         assertTrue(tableReturn.containsReturn());
@@ -70,17 +71,11 @@ public class BindableForwardingTest {
     }
 
     private static class StubBindable extends BindableInterface {
-        private final Set<String> dependencySqlFuncName;
-        private final Map<String, String> allDependSqlFunctionMap;
+        private final List<SqlFunctionBindable> callees;
         private final String logicalPlan;
 
-        StubBindable(
-                Set<String> dependencySqlFuncName,
-                Map<String, String> allDependSqlFunctionMap,
-                String logicalPlan
-        ) {
-            this.dependencySqlFuncName = dependencySqlFuncName;
-            this.allDependSqlFunctionMap = allDependSqlFunctionMap;
+        StubBindable(List<SqlFunctionBindable> callees, String logicalPlan) {
+            this.callees = callees;
             this.logicalPlan = logicalPlan;
         }
 
@@ -117,13 +112,8 @@ public class BindableForwardingTest {
         }
 
         @Override
-        public Set<String> getDependencySqlFuncName() {
-            return dependencySqlFuncName;
-        }
-
-        @Override
-        public Map<String, String> getAllDependSqlFunctionMap() {
-            return allDependSqlFunctionMap;
+        public List<SqlFunctionBindable> directCallees() {
+            return callees;
         }
 
         @Override
@@ -152,15 +142,10 @@ public class BindableForwardingTest {
 
     @Test
     void cacheTableBindableForwardsDependencyAndPlanMetadata() {
-        StubBindable inner = new StubBindable(
-                Collections.singleton("FUN_A"),
-                Collections.singletonMap("FUN_C", "FUN_A->FUN_C"),
-                "logical-a"
-        );
+        StubBindable inner = new StubBindable(List.of(first), "logical-a");
         CacheTableBindable cacheTable = new CacheTableBindable("t", inner);
 
-        assertEquals(Collections.singleton("FUN_A"), cacheTable.getDependencySqlFuncName());
-        assertEquals(Collections.singletonMap("FUN_C", "FUN_A->FUN_C"), cacheTable.getAllDependSqlFunctionMap());
+        assertEquals(List.of(first), cacheTable.directCallees());
         assertEquals(Collections.singleton("SRC"), cacheTable.getReadTables());
         assertEquals(Collections.singleton("t"), cacheTable.getWriteTables());
         assertTrue(cacheTable.isParallelizable());
@@ -172,16 +157,8 @@ public class BindableForwardingTest {
 
     @Test
     void ifCacheBindableMergesBothBranchDependencies() {
-        StubBindable thenInner = new StubBindable(
-                new HashSet<>(Arrays.asList("FUN_A", "FUN_SHARED")),
-                Collections.singletonMap("FUN_C", "FUN_A->FUN_C"),
-                null
-        );
-        StubBindable elseInner = new StubBindable(
-                new HashSet<>(Arrays.asList("FUN_B", "FUN_SHARED")),
-                Collections.singletonMap("FUN_D", "FUN_B->FUN_D"),
-                null
-        );
+        StubBindable thenInner = new StubBindable(List.of(first, shared), null);
+        StubBindable elseInner = new StubBindable(List.of(second, shared), null);
         IfBindable ifCache = new IfBindable(
                 newConditionBindable(),
                 new CacheTableBindable("t", thenInner),
@@ -189,23 +166,12 @@ public class BindableForwardingTest {
                 false
         );
 
-        assertEquals(
-                new HashSet<>(Arrays.asList("FUN_A", "FUN_B", "FUN_SHARED")),
-                ifCache.getDependencySqlFuncName()
-        );
-        Map<String, String> expectedAllDepend = new HashMap<>();
-        expectedAllDepend.put("FUN_C", "FUN_A->FUN_C");
-        expectedAllDepend.put("FUN_D", "FUN_B->FUN_D");
-        assertEquals(expectedAllDepend, ifCache.getAllDependSqlFunctionMap());
+        assertEquals(List.of(first, shared, second, shared), ifCache.directCallees());
     }
 
     @Test
     void ifCacheBindableWithoutElseKeepsThenDependency() {
-        StubBindable thenInner = new StubBindable(
-                Collections.singleton("FUN_A"),
-                Collections.emptyMap(),
-                null
-        );
+        StubBindable thenInner = new StubBindable(List.of(first), null);
         IfBindable ifCache = new IfBindable(
                 newConditionBindable(),
                 new CacheTableBindable("t", thenInner),
@@ -213,21 +179,15 @@ public class BindableForwardingTest {
                 false
         );
 
-        assertEquals(Collections.singleton("FUN_A"), ifCache.getDependencySqlFuncName());
-        assertEquals(Collections.emptyMap(), ifCache.getAllDependSqlFunctionMap());
+        assertEquals(List.of(first), ifCache.directCallees());
     }
 
     @Test
     void proxyAllBindableForwardsDependencyAndPlanMetadata() {
-        StubBindable inner = new StubBindable(
-                Collections.singleton("FUN_A"),
-                Collections.singletonMap("FUN_C", "FUN_A->FUN_C"),
-                "logical-a"
-        );
+        StubBindable inner = new StubBindable(List.of(first), "logical-a");
         ProxyAllBindable proxy = new ProxyAllBindable(inner);
 
-        assertEquals(Collections.singleton("FUN_A"), proxy.getDependencySqlFuncName());
-        assertEquals(Collections.singletonMap("FUN_C", "FUN_A->FUN_C"), proxy.getAllDependSqlFunctionMap());
+        assertEquals(List.of(first), proxy.directCallees());
         assertEquals(Collections.singleton("SRC"), proxy.getReadTables());
         assertTrue(proxy.isParallelizable());
         assertTrue(proxy.isUnionSql());
@@ -239,30 +199,19 @@ public class BindableForwardingTest {
     @Test
     void wrapperChainKeepsDependencyEndToEnd() {
         // simulates a function body node: proxy -> cache table -> call function
-        StubBindable callNode = new StubBindable(
-                Collections.singleton("FUN_A"),
-                Collections.singletonMap("FUN_C", "FUN_A->FUN_C"),
-                null
-        );
+        StubBindable callNode = new StubBindable(List.of(first), null);
         ProxyAllBindable node = new ProxyAllBindable(new CacheTableBindable("t", callNode));
 
-        assertEquals(Collections.singleton("FUN_A"), node.getDependencySqlFuncName());
-        assertEquals(Collections.singletonMap("FUN_C", "FUN_A->FUN_C"), node.getAllDependSqlFunctionMap());
+        assertEquals(List.of(first), node.directCallees());
     }
 
     @Test
     void returnBindableForwardsDependencyAndPlanMetadata() {
-        StubBindable inner = new StubBindable(
-                Collections.singleton("FUN_A"),
-                Collections.singletonMap("FUN_C", "FUN_A->FUN_C"),
-                "logical-a"
-        );
+        StubBindable inner = new StubBindable(List.of(first), "logical-a");
         ReturnBindable returnBindable = new ReturnBindable(inner);
 
         assertTrue(returnBindable.containsReturn());
-        assertEquals(Collections.singleton("FUN_A"), returnBindable.getDependencySqlFuncName());
-        assertEquals(Collections.singletonMap("FUN_C", "FUN_A->FUN_C"),
-                returnBindable.getAllDependSqlFunctionMap());
+        assertEquals(List.of(first), returnBindable.directCallees());
         assertEquals(Collections.singleton("SRC"), returnBindable.getReadTables());
         assertEquals("logical-a", returnBindable.getLogicalPlan());
         assertEquals("logical-a-physical", returnBindable.getPhysicalPlan());
@@ -271,16 +220,8 @@ public class BindableForwardingTest {
 
     @Test
     void ifReturnMergesDependenciesFromBothBranches() {
-        ReturnBindable thenReturn = new ReturnBindable(new StubBindable(
-                Collections.singleton("FUN_A"),
-                Collections.singletonMap("FUN_C", "FUN_A->FUN_C"),
-                null
-        ));
-        ReturnBindable elseReturn = new ReturnBindable(new StubBindable(
-                Collections.singleton("FUN_B"),
-                Collections.singletonMap("FUN_D", "FUN_B->FUN_D"),
-                null
-        ));
+        ReturnBindable thenReturn = new ReturnBindable(new StubBindable(List.of(first), null));
+        ReturnBindable elseReturn = new ReturnBindable(new StubBindable(List.of(second), null));
         IfBindable ifReturn = new IfBindable(
                 newConditionBindable(),
                 thenReturn,
@@ -289,22 +230,13 @@ public class BindableForwardingTest {
         );
 
         assertTrue(ifReturn.containsReturn());
-        assertEquals(new HashSet<>(Arrays.asList("FUN_A", "FUN_B")),
-                ifReturn.getDependencySqlFuncName());
-        assertEquals(new HashSet<>(Collections.singletonList("SRC")), ifReturn.getReadTables());
-        Map<String, String> expected = new HashMap<>();
-        expected.put("FUN_C", "FUN_A->FUN_C");
-        expected.put("FUN_D", "FUN_B->FUN_D");
-        assertEquals(expected, ifReturn.getAllDependSqlFunctionMap());
+        assertEquals(List.of(first, second), ifReturn.directCallees());
+        assertEquals(Set.of("SRC"), ifReturn.getReadTables());
     }
 
     @Test
     void proxyForwardsContainsReturn() {
-        ProxyAllBindable proxy = new ProxyAllBindable(new ReturnBindable(new StubBindable(
-                Collections.emptySet(),
-                Collections.emptyMap(),
-                null
-        )));
+        ProxyAllBindable proxy = new ProxyAllBindable(new ReturnBindable());
 
         assertTrue(proxy.containsReturn());
     }
