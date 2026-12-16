@@ -55,7 +55,7 @@ public class CacheTableBindable extends ForwardingBindable {
     }
 
     void ensureTable(CalciteSchema schema, ExecuteContext context) {
-        publish(schema, context, new CacheTable(tableName, Linq4j.emptyEnumerable(), getTableDataFields()), true);
+        publish(schema, context, new CacheTable(tableName, Linq4j.emptyEnumerable(), getCacheTableDataFields()), true);
     }
 
     static void publish(CalciteSchema schema, ExecuteContext context, CacheTable table) {
@@ -94,15 +94,12 @@ public class CacheTableBindable extends ForwardingBindable {
         return writeTables;
     }
 
-    public List<RelDataTypeField> getTableDataFields() {
-        return bindable.getReturnDataFields();
-    }
-
     @Override
     public String getCacheTableName() {
         return tableName;
     }
 
+    @Override
     public List<RelDataTypeField> getCacheTableDataFields() {
         return bindable.getReturnDataFields();
     }

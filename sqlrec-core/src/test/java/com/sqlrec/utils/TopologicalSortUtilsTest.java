@@ -303,7 +303,8 @@ public class TopologicalSortUtilsTest {
 
         assertEquals(Set.of(0), function.getBindableDependency().get(1));
         assertTrue(function.getBindableDependency().get(2).contains(1));
-        assertFalse(function.getAccessTables().contains("source_table"));
+        assertFalse(function.getReadTables().contains("source_table"));
+        assertFalse(function.getWriteTables().contains("source_table"));
     }
 
     @Test

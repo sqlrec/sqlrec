@@ -25,63 +25,33 @@ public class TopologicalSortUtils {
 
     static DependencyPlan planDependencies(Map<Integer, Set<Integer>> dependencies) {
         List<Integer> executionOrder = topologicalSort(dependencies);
-        return new DependencyPlan(executionOrder, removeRedundantEdges(dependencies));
+        return new DependencyPlan(executionOrder, removeRedundantEdges(dependencies, executionOrder));
     }
 
-    private static Map<Integer, Set<Integer>> removeRedundantEdges(Map<Integer, Set<Integer>> bindableDependency) {
-        Map<Integer, Set<Integer>> optimized = new HashMap<>();
-        for (Map.Entry<Integer, Set<Integer>> entry : bindableDependency.entrySet()) {
-            optimized.put(entry.getKey(), new HashSet<>(entry.getValue()));
-        }
-
-        for (Set<Integer> directDeps : optimized.values()) {
-            if (directDeps.size() < 2) {
+    private static Map<Integer, Set<Integer>> removeRedundantEdges(
+            Map<Integer, Set<Integer>> dependencies, List<Integer> executionOrder) {
+        Map<Integer, Set<Integer>> reduced = new HashMap<>();
+        for (int node : executionOrder) {
+            Set<Integer> parents = dependencies.get(node);
+            if (parents.size() < 2) {
+                reduced.put(node, parents);
                 continue;
             }
-            Set<Integer> toRemove = new HashSet<>();
-
-            for (Integer dep : directDeps) {
-                if (hasIndirectPath(optimized, directDeps, dep)) {
-                    toRemove.add(dep);
+            // All parents are already reduced. Only paths of length two or more are indirect.
+            Set<Integer> indirect = new HashSet<>();
+            Deque<Integer> pending = new ArrayDeque<>(parents);
+            while (!pending.isEmpty()) {
+                for (int ancestor : reduced.get(pending.removeFirst())) {
+                    if (indirect.add(ancestor)) {
+                        pending.addLast(ancestor);
+                    }
                 }
             }
-
-            directDeps.removeAll(toRemove);
+            Set<Integer> direct = new HashSet<>(parents);
+            direct.removeAll(indirect);
+            reduced.put(node, direct);
         }
-
-        return optimized;
-    }
-
-    private static boolean hasIndirectPath(
-            Map<Integer, Set<Integer>> dependency,
-            Set<Integer> directDeps,
-            Integer target
-    ) {
-        Set<Integer> visited = new HashSet<>();
-        Queue<Integer> queue = new ArrayDeque<>();
-
-        for (Integer dep : directDeps) {
-            if (!dep.equals(target)) {
-                visited.add(dep);
-                queue.add(dep);
-            }
-        }
-
-        while (!queue.isEmpty()) {
-            Integer current = queue.remove();
-
-            if (current.equals(target)) {
-                return true;
-            }
-
-            for (Integer next : dependency.get(current)) {
-                if (visited.add(next)) {
-                    queue.add(next);
-                }
-            }
-        }
-
-        return false;
+        return reduced;
     }
 
     public static List<Integer> topologicalSort(Map<Integer, Set<Integer>> bindableDependency) {

@@ -20,7 +20,6 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.util.List;
-import java.util.Set;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 
@@ -244,16 +243,6 @@ public class ProxyAllBindable extends ForwardingBindable {
     @Override
     public List<RelDataTypeField> getReturnDataFields() {
         return delegate.getReturnDataFields();
-    }
-
-    @Override
-    public long getCreateTime() {
-        return delegate.getCreateTime();
-    }
-
-    @Override
-    public Set<String> getAccessTables() {
-        return delegate.getAccessTables();
     }
 
     @Override

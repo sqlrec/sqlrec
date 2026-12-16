@@ -22,10 +22,8 @@ class CompileManagerTest {
         sqlFunction.setUpdatedAt(System.currentTimeMillis());
         db.upsertSqlFunction(sqlFunction);
 
-        SqlFunctionBindable sqlFunctionBindable1 = new CompileManager().getSqlFunction("test");
-        Thread.sleep(1);
-        SqlFunctionBindable sqlFunctionBindable2 = new CompileManager().getSqlFunction("test");
-        assertEquals(sqlFunctionBindable1, sqlFunctionBindable2);
+        SqlFunctionBindable original = new CompileManager().getSqlFunction("test");
+        assertSame(original, new CompileManager().getSqlFunction("test"));
 
         sqlFunction.setUpdatedAt(System.currentTimeMillis());
         db.upsertSqlFunction(sqlFunction);
@@ -33,9 +31,8 @@ class CompileManagerTest {
         assertEquals(sqlFunction2.getUpdatedAt(), sqlFunction.getUpdatedAt());
 
         SqlFunctionCache.invalidateAll();
-        SqlFunctionBindable sqlFunctionBindable3 = new CompileManager().getSqlFunction("test");
-        assertNotEquals(sqlFunctionBindable1, sqlFunctionBindable3);
-        assertTrue(sqlFunctionBindable3.getCreateTime() > sqlFunctionBindable1.getCreateTime());
+        SqlFunctionBindable recompiled = new CompileManager().getSqlFunction("test");
+        assertNotSame(original, recompiled);
 
         db.deleteSqlFunction("test");
         SqlFunctionCache.invalidateAll();

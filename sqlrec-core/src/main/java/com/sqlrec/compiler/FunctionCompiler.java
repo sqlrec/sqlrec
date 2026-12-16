@@ -148,19 +148,17 @@ public class FunctionCompiler {
         return rowType.getFieldList();
     }
 
-    private void compileFunctionBody(SqlNode flinkSqlNode, String sql) throws Exception {
-        rejectUseDatabase(flinkSqlNode);
-        if (flinkSqlNode instanceof SqlReturn sqlReturn) {
-            compileTopLevelReturn(sqlReturn, sql);
-        } else {
-            BindableInterface bindable = compileManager.compileSql(
-                    flinkSqlNode, schema, Consts.DEFAULT_SCHEMA_NAME, sql
-            );
-            collectReturnDataFields(bindable);
-            addBodyBindable(bindable, sql, false);
-            if (isExhaustiveReturnIf(flinkSqlNode)) {
-                stage = FunctionCompileStage.EXPECT_EMPTY_RETURN;
-            }
+    private void compileFunctionBody(SqlNode node, String sql) throws Exception {
+        rejectUseDatabase(node);
+        var statement = compileManager.compileSql(node, schema, Consts.DEFAULT_SCHEMA_NAME, sql);
+        collectReturnDataFields(statement);
+        if (node instanceof SqlReturn) {
+            finishFunction(statement);
+            return;
+        }
+        addStatement(statement, sql);
+        if (isExhaustiveReturnIf(node)) {
+            stage = FunctionCompileStage.EXPECT_EMPTY_RETURN;
         }
     }
 
@@ -184,7 +182,7 @@ public class FunctionCompiler {
 
         // The empty RETURN is only the syntactic function terminator. Both IF branches
         // already determine the function's result schema and return at runtime.
-        compileTopLevelReturn(sqlReturn, sql, false);
+        finishFunction(compileManager.compileSql(sqlReturn, schema, Consts.DEFAULT_SCHEMA_NAME, sql));
     }
 
     private boolean isExhaustiveReturnIf(SqlNode sqlNode) {
@@ -195,47 +193,24 @@ public class FunctionCompiler {
                 && sqlIf.getElseClause() instanceof SqlReturn;
     }
 
-    private void compileTopLevelReturn(SqlReturn sqlReturn, String sql) throws Exception {
-        compileTopLevelReturn(sqlReturn, sql, true);
-    }
-
-    private void compileTopLevelReturn(
-            SqlReturn sqlReturn,
-            String sql,
-            boolean collectDataFields
-    ) throws Exception {
-        BindableInterface returnBindable = compileManager.compileSql(
-                sqlReturn, schema, Consts.DEFAULT_SCHEMA_NAME, sql
-        );
-        if (collectDataFields) {
-            collectReturnDataFields(returnBindable);
-        }
-        addBodyBindable(returnBindable, sql, true);
+    private void finishFunction(BindableInterface terminator) throws Exception {
+        terminator.setName(functionName + ":RETURN");
+        statements.add(terminator);
         compiledFunction = new SqlFunctionBindable(functionName, inputs, statements, returnDataFields);
         stage = FunctionCompileStage.FUNCTION_RETURN;
     }
 
-    private void addBodyBindable(BindableInterface bindable, String sql, boolean returnNode) {
-        statements.add(bindable);
-        int bindableIndex = statements.size();
-        String tableName = bindable.getCacheTableName();
-        if (returnNode) {
-            bindable.setName(functionName + ":RETURN");
-        } else if (StringUtils.isNotEmpty(tableName)) {
-            CacheTable tmpTable = new CacheTable(
-                    tableName,
-                    null,
-                    bindable.getCacheTableDataFields()
-            );
-            schema.add(tableName, tmpTable);
-            if (cacheTableNames.add(tableName)) {
-                bindable.setName(functionName + ":" + tableName);
-            } else {
-                bindable.setName(functionName + ":" + tableName + ":" + bindableIndex);
-            }
+    private void addStatement(BindableInterface statement, String sql) {
+        statements.add(statement);
+        int index = statements.size();
+        String table = statement.getCacheTableName();
+        if (StringUtils.isNotEmpty(table)) {
+            schema.add(table, new CacheTable(table, null, statement.getCacheTableDataFields()));
+            String suffix = cacheTableNames.add(table) ? "" : ":" + index;
+            statement.setName(functionName + ":" + table + suffix);
         } else {
-            bindable.setName(functionName + ":" +
-                    SqlStatementUtils.firstWord(sql).toLowerCase(Locale.ROOT) + ":" + bindableIndex);
+            String keyword = SqlStatementUtils.firstWord(sql).toLowerCase(Locale.ROOT);
+            statement.setName(functionName + ":" + keyword + ":" + index);
         }
     }
 
