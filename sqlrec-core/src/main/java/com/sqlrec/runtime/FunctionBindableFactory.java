@@ -5,7 +5,6 @@ import com.sqlrec.common.utils.DataTypeUtils;
 import com.sqlrec.compiler.CompileManager;
 import com.sqlrec.schema.JavaFunctionUtils;
 import com.sqlrec.sql.parser.SqlCallSqlFunction;
-import com.sqlrec.sql.parser.SqlGetVariable;
 import com.sqlrec.utils.SchemaUtils;
 import org.apache.calcite.jdbc.CalciteSchema;
 import org.apache.calcite.jdbc.JavaTypeFactoryImpl;
@@ -27,18 +26,15 @@ final class FunctionBindableFactory {
             CalciteSchema schema,
             CompileManager compileManager
     ) throws Exception {
-        List<SqlNode> inputs = call.getInputTableList();
-        SqlGetVariable functionVariable = call.getFuncNameVariable();
         List<RelDataTypeField> returnFields = resolveReturnFields(call, schema, compileManager);
 
-        if (functionVariable != null) {
-            return new FunctionProxyBindable(
-                    call, inputs, functionVariable, returnFields, call.isAsync());
+        if (call.getFuncNameVariable() != null) {
+            return new FunctionProxyBindable(call, returnFields);
         }
 
         BindableInterface delegate = createByName(
-                call.getFuncName().getSimple(), schema, inputs, returnFields, compileManager);
-        return new FunctionProxyBindable(call, inputs, delegate, call.isAsync());
+                call.getFuncName().getSimple(), schema, call.getInputTableList(), returnFields, compileManager);
+        return new FunctionProxyBindable(call, delegate);
     }
 
     private static List<RelDataTypeField> resolveReturnFields(

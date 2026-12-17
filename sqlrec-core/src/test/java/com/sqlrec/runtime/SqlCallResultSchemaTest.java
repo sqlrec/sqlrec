@@ -15,6 +15,7 @@ import org.apache.calcite.linq4j.Linq4j;
 import org.apache.calcite.schema.Table;
 import org.apache.calcite.schema.impl.AbstractSchema;
 import org.apache.calcite.sql.type.SqlTypeName;
+import org.apache.commons.lang3.exception.ExceptionUtils;
 import org.junit.jupiter.api.*;
 
 import java.math.BigDecimal;
@@ -74,6 +75,22 @@ class SqlCallResultSchemaTest {
                         "CACHE TABLE template AS SELECT 1 AS left_id, 2 AS right_id",
                         "CACHE TABLE output_table AS CALL static_schema_child() LIKE template", "RETURN output_table"));
         assertTrue(failure.getMessage().contains("return schema does not match LIKE"));
+    }
+
+    @Test
+    void directEntryDetectsRecursionBeforeReenteringTheRoot() throws Exception {
+        var root = compile("entry_a", "CACHE TABLE template AS SELECT 1 AS id",
+                "RETURN CALL GET('target', 'entry_b')() LIKE template");
+        compile("entry_b", "RETURN CALL entry_a()");
+
+        for (boolean parallel : List.of(false, true)) {
+            SqlRecConfigs.PARALLELISM_EXEC.setDefaultValue(parallel);
+            var schema = CalciteSchemaFactory.createCalciteSchema();
+            var failure = assertThrows(RuntimeException.class,
+                    () -> ProxyAllBindable.wrap(root).bind(schema, context(schema)));
+            assertTrue(hasMessage(failure, "Circular dependency detected: entry_a in stack: entry_a->entry_b"),
+                    () -> ExceptionUtils.getRootCauseMessage(failure));
+        }
     }
 
     @Test

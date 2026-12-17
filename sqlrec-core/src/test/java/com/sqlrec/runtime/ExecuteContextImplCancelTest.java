@@ -5,6 +5,7 @@ import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 public class ExecuteContextImplCancelTest {
@@ -79,20 +80,16 @@ public class ExecuteContextImplCancelTest {
     }
 
     @Test
-    public void childSharesVariablesAndCopiesCallStack() {
-        ExecuteContextImpl root = new ExecuteContextImpl(CalciteSchema.createRootSchema(false));
+    public void nestedCallsShareVariablesButKeepIndependentPaths() {
+        var root = new ExecuteContextImpl(CalciteSchema.createRootSchema(false)).enterFunction("fun1");
         root.setVariable("k", "v");
-        root.addFunNameToStack("fun1");
-
-        ExecuteContextImpl child = root.child();
+        var child = root.child().enterFunction("fun2");
         child.setVariable("k2", "v2");
-        child.addFunNameToStack("fun2");
 
-        assertEquals("v", root.getVariable("k"));
-        assertEquals("v2", child.getVariable("k2"));
+        assertEquals("v", child.getVariable("k"));
         assertEquals("v2", root.getVariable("k2"));
-        // stack changes on the child do not affect the parent context
-        assertEquals(1, root.getFunNameStack().size());
-        assertEquals(2, child.getFunNameStack().size());
+        assertThrows(RuntimeException.class, () -> child.enterFunction("fun1"));
+        assertThrows(RuntimeException.class, () -> child.childWithIsolatedReturn().enterFunction("fun2"));
+        root.enterFunction("fun2");
     }
 }

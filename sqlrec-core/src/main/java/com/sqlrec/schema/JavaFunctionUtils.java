@@ -60,6 +60,10 @@ public class JavaFunctionUtils {
         skipHmsQuery = skip;
     }
 
+    public static boolean hasTableFunction(String db, String funName) {
+        return getTableFunctionClass(db, funName, javaFunctionClassCache) != null;
+    }
+
     public static Object getTableFunction(String db, String funName) throws Exception {
         Class<?> clazz = getTableFunctionClass(db, funName, javaFunctionClassCache);
         if (clazz == null) {

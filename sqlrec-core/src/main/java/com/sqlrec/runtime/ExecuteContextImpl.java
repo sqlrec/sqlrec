@@ -20,7 +20,7 @@ import java.util.concurrent.ConcurrentHashMap;
 
 public class ExecuteContextImpl implements ExecuteContext {
     private final Map<String, String> variableMap;
-    private final List<String> funNameStack;
+    private final List<String> callPath;
     private Object traceContext;
     private final FunctionReturnState functionReturnState;
 
@@ -32,16 +32,17 @@ public class ExecuteContextImpl implements ExecuteContext {
         executionSchema = Objects.requireNonNull(schema, "schema");
         variableMap = new ConcurrentHashMap<>();
         variableMap.put(Consts.LOG_ID, UUID.randomUUID().toString());
-        funNameStack = new ArrayList<>();
+        callPath = List.of();
         functionReturnState = null;
         parent = null;
     }
 
     private ExecuteContextImpl(
-            ExecuteContextImpl parentContext, CalciteSchema schema, FunctionReturnState functionReturnState
+            ExecuteContextImpl parentContext, CalciteSchema schema,
+            FunctionReturnState functionReturnState, List<String> callPath
     ) {
         variableMap = parentContext.variableMap;
-        funNameStack = new ArrayList<>(parentContext.funNameStack);
+        this.callPath = callPath;
         traceContext = parentContext.traceContext;
         this.functionReturnState = functionReturnState;
         executionSchema = Objects.requireNonNull(schema, "schema");
@@ -94,21 +95,19 @@ public class ExecuteContextImpl implements ExecuteContext {
         return ModelControllerFactory.getModelController(modelConfig);
     }
 
-    public void addFunNameToStack(String funName) {
-        if (funNameStack.contains(funName)) {
-            throw new RuntimeException("Circular dependency detected: " + funName +
-                    " in stack: " + String.join("->", funNameStack));
+    ExecuteContextImpl enterFunction(String name) {
+        if (callPath.contains(name)) {
+            throw new RuntimeException("Circular dependency detected: " + name +
+                    " in stack: " + String.join("->", callPath));
         }
-        funNameStack.add(funName);
-    }
-
-    public List<String> getFunNameStack() {
-        return funNameStack;
+        var path = new ArrayList<>(callPath);
+        path.add(name);
+        return new ExecuteContextImpl(this, executionSchema, new FunctionReturnState(), List.copyOf(path));
     }
 
     /** Starts a new RETURN scope while sharing session variables and ancestor cancellation. */
     public ExecuteContextImpl childWithIsolatedReturn() {
-        return new ExecuteContextImpl(this, executionSchema, new FunctionReturnState());
+        return new ExecuteContextImpl(this, executionSchema, new FunctionReturnState(), callPath);
     }
 
     public void commitFunctionReturnFrom(ExecuteContextImpl isolatedContext) {
@@ -162,14 +161,14 @@ public class ExecuteContextImpl implements ExecuteContext {
         return false;
     }
 
-    /** Shares session variables, schema and RETURN state, and copies the call stack. */
+    /** Shares session variables, schema, RETURN state and the immutable call path. */
     public ExecuteContextImpl child() {
         return child(executionSchema);
     }
 
     /** Uses a different schema while retaining the parent's RETURN state and cancellation. */
     ExecuteContextImpl child(CalciteSchema schema) {
-        return new ExecuteContextImpl(this, schema, functionReturnState);
+        return new ExecuteContextImpl(this, schema, functionReturnState, callPath);
     }
 
     private static class FunctionReturnState {

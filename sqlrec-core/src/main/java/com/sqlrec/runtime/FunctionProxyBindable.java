@@ -17,68 +17,44 @@ import org.apache.calcite.sql.SqlNode;
 import java.util.*;
 
 public class FunctionProxyBindable extends ForwardingBindable {
-    private final List<SqlNode> inputList;
-    private final SqlGetVariable funcNameVariable;
+    private final SqlCallSqlFunction call;
     private final BindableInterface delegate;
     private final List<RelDataTypeField> declaredReturnFields;
-    private final boolean async;
     private final PartitionExecutor partitionExecutor;
 
-    public FunctionProxyBindable(
-            SqlCallSqlFunction callSqlFunction,
-            List<SqlNode> inputList,
-            SqlGetVariable funcNameVariable,
-            List<RelDataTypeField> declaredReturnFields,
-            boolean isAsync
-    ) {
+    FunctionProxyBindable(SqlCallSqlFunction call, List<RelDataTypeField> declaredReturnFields) {
         if (declaredReturnFields == null) {
             throw new RuntimeException("return data fields is null");
         }
-
-        this.inputList = inputList;
+        this.call = call;
         this.delegate = null;
-        this.funcNameVariable = funcNameVariable;
         this.declaredReturnFields = declaredReturnFields;
-        this.async = isAsync;
-        this.partitionExecutor = createPartitionExecutor(callSqlFunction, inputList);
+        this.partitionExecutor = createPartitionExecutor(call);
     }
 
-    public FunctionProxyBindable(
-            SqlCallSqlFunction callSqlFunction,
-            List<SqlNode> inputList,
-            BindableInterface delegate,
-            boolean isAsync
-    ) {
-        this.inputList = inputList;
+    FunctionProxyBindable(SqlCallSqlFunction call, BindableInterface delegate) {
+        this.call = call;
         this.delegate = Objects.requireNonNull(delegate);
-        this.funcNameVariable = null;
         this.declaredReturnFields = null;
-        this.async = isAsync;
-        this.partitionExecutor = createPartitionExecutor(callSqlFunction, inputList);
+        this.partitionExecutor = createPartitionExecutor(call);
     }
 
-    private static PartitionExecutor createPartitionExecutor(
-            SqlCallSqlFunction callSqlFunction,
-            List<SqlNode> inputList
-    ) {
-        SqlNode partitionByNode = callSqlFunction.getPartitionBy();
-        String partitionTable = null;
-        if (partitionByNode != null) {
-            if (!(partitionByNode instanceof SqlIdentifier identifier)) {
-                throw new RuntimeException("PARTITION BY must be a simple identifier");
-            }
-            partitionTable = identifier.getSimple();
-            if (!inputTableNames(inputList).contains(NodeUtils.normalizeTableName(partitionTable))) {
-                throw new RuntimeException("PARTITION BY table '" + partitionTable
-                        + "' must be one of the function input tables");
-            }
+    private static PartitionExecutor createPartitionExecutor(SqlCallSqlFunction call) {
+        if (call.getPartitionBy() == null) {
+            return null;
         }
-
-        SqlNode sizeNode = callSqlFunction.getPartitionSize();
-        if (sizeNode != null && !(sizeNode instanceof SqlLiteral) && !(sizeNode instanceof SqlGetVariable)) {
+        if (!(call.getPartitionBy() instanceof SqlIdentifier identifier)) {
+            throw new RuntimeException("PARTITION BY must be a simple identifier");
+        }
+        String table = identifier.getSimple();
+        if (!inputTableNames(call.getInputTableList()).contains(NodeUtils.normalizeTableName(table))) {
+            throw new RuntimeException("PARTITION BY table '" + table + "' must be one of the function input tables");
+        }
+        SqlNode size = call.getPartitionSize();
+        if (!(size instanceof SqlLiteral || size instanceof SqlGetVariable)) {
             throw new RuntimeException("SIZE must be an integer literal or get()");
         }
-        return partitionTable == null ? null : new PartitionExecutor(partitionTable, sizeNode);
+        return new PartitionExecutor(table, size);
     }
 
     public static BindableInterface getFunctionBindable(
@@ -98,7 +74,7 @@ public class FunctionProxyBindable extends ForwardingBindable {
     public Enumerable<Object[]> bind(CalciteSchema schema, ExecuteContext context) {
         BindableInterface targetBindable = resolveBindable(schema, context);
 
-        if (async) {
+        if (call.isAsync()) {
             ExecutorServiceUtils.submit(() -> executeTarget(targetBindable, schema, context));
             return null;
         }
@@ -120,7 +96,7 @@ public class FunctionProxyBindable extends ForwardingBindable {
         String functionName = resolveFunctionName(context);
         try {
             return FunctionBindableFactory.createByName(
-                    functionName, schema, inputList, declaredReturnFields, new CompileManager()
+                    functionName, schema, call.getInputTableList(), declaredReturnFields, new CompileManager()
             );
         } catch (Exception e) {
             throw new RuntimeException(e);
@@ -128,6 +104,7 @@ public class FunctionProxyBindable extends ForwardingBindable {
     }
 
     private String resolveFunctionName(ExecuteContext context) {
+        SqlGetVariable funcNameVariable = call.getFuncNameVariable();
         String functionName = RuntimeValueResolver.resolveVariable(funcNameVariable, context,
                 RuntimeValueResolver.MissingValuePolicy.NULL_OR_EMPTY);
         // A declared default is returned even when it is empty, matching dynamic call semantics.
@@ -145,7 +122,7 @@ public class FunctionProxyBindable extends ForwardingBindable {
 
     @Override
     public boolean isParallelizable() {
-        return async || super.isParallelizable();
+        return call.isAsync() || super.isParallelizable();
     }
 
     @Override
@@ -154,52 +131,24 @@ public class FunctionProxyBindable extends ForwardingBindable {
             return delegate.isTimeoutAble(schema, context);
         }
         try {
-            String functionName = resolveFunctionName(context);
-            Object javaFunctionObj = JavaFunctionUtils.getTableFunction(Consts.DEFAULT_SCHEMA_NAME, functionName);
-            return javaFunctionObj != null;
-        } catch (Exception e) {
+            return JavaFunctionUtils.hasTableFunction(Consts.DEFAULT_SCHEMA_NAME, resolveFunctionName(context));
+        } catch (RuntimeException e) {
             return false;
         }
     }
 
     @Override
     public Set<String> getReadTables() {
-        return delegate == null ? inputTableNames(inputList) : delegate.getReadTables();
+        return delegate == null ? inputTableNames(call.getInputTableList()) : delegate.getReadTables();
     }
 
     private static Set<String> inputTableNames(List<SqlNode> inputList) {
         Set<String> names = new HashSet<>();
-        if (inputList != null) {
-            for (SqlNode input : inputList) {
-                if (input instanceof SqlIdentifier identifier) {
-                    names.add(NodeUtils.normalizeTableName(identifier.getSimple()));
-                }
+        for (SqlNode input : inputList) {
+            if (input instanceof SqlIdentifier identifier) {
+                names.add(NodeUtils.normalizeTableName(identifier.getSimple()));
             }
         }
         return names;
-    }
-
-    @Override
-    public Set<String> getWriteTables() {
-        if (delegate != null) {
-            return delegate.getWriteTables();
-        }
-        return Set.of();
-    }
-
-    @Override
-    public String getCacheTableName() {
-        if (delegate != null) {
-            return delegate.getCacheTableName();
-        }
-        return null;
-    }
-
-    @Override
-    public List<RelDataTypeField> getCacheTableDataFields() {
-        if (delegate != null) {
-            return delegate.getCacheTableDataFields();
-        }
-        return null;
     }
 }

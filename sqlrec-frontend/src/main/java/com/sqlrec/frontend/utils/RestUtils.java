@@ -8,6 +8,7 @@ import com.google.gson.stream.JsonReader;
 import com.google.gson.stream.JsonWriter;
 import com.sqlrec.common.rest.ExecuteData;
 import com.sqlrec.common.rest.RequestData;
+import com.sqlrec.common.schema.CacheTable;
 import com.sqlrec.common.utils.JsonUtils;
 import com.sqlrec.common.utils.RowTransformUtils;
 import io.netty.buffer.Unpooled;
@@ -31,9 +32,14 @@ public class RestUtils {
         return ok(FUNCTION_RESPONSE_JSON.toJson(result));
     }
 
-    public static List<Map<String, Object>> resultRows(
-            Iterable<Object[]> rows, List<RelDataTypeField> fields, boolean includeNulls) {
-        return RowTransformUtils.convertToMapList(rows, fields, includeNulls, ResultValueFormatter::forRest);
+    public static List<Map<String, Object>> functionRows(
+            Iterable<Object[]> rows, List<RelDataTypeField> fields) {
+        return RowTransformUtils.convertToMapList(rows, fields, true, ResultValueFormatter::forRest);
+    }
+
+    public static List<Map<String, Object>> sqlRows(CacheTable table) {
+        return RowTransformUtils.convertToMapList(
+                table.scan(null), table.getDataFields(), false, ResultValueFormatter::forRest);
     }
 
     public static FullHttpResponse ok(String content, String contentType) {

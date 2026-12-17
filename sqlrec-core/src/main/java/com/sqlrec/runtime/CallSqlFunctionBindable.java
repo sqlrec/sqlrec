@@ -40,7 +40,6 @@ public class CallSqlFunctionBindable extends BindableInterface {
         }
         CalciteSchema calleeSchema = CalciteSchemaFactory.createCalciteSchema();
         ExecuteContextImpl calleeContext = ((ExecuteContextImpl) context).child(calleeSchema);
-        calleeContext.addFunNameToStack(callee.getName());
         for (int i = 0; i < resolvedInputs.size(); i++) {
             calleeSchema.add(tablePlaceholders.get(i).name(), resolvedInputs.get(i));
         }

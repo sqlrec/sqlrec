@@ -52,7 +52,7 @@ public class SqlFunctionBindable extends BindableInterface {
 
     @Override
     public Enumerable<Object[]> bind(CalciteSchema schema, ExecuteContext context) {
-        ExecuteContextImpl functionContext = ((ExecuteContextImpl) context).childWithIsolatedReturn();
+        ExecuteContextImpl functionContext = ((ExecuteContextImpl) context).enterFunction(getName());
         try {
             if (SqlRecConfigs.PARALLELISM_EXEC.getValue()) {
                 execInParallel(schema, functionContext);

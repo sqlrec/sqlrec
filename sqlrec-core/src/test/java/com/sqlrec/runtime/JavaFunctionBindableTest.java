@@ -30,6 +30,7 @@ import org.junit.jupiter.api.Test;
 import java.util.*;
 
 import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.Mockito.mockConstruction;
 
 public class JavaFunctionBindableTest {
     private final boolean originalSchemaInference =
@@ -462,8 +463,7 @@ public class JavaFunctionBindableTest {
         ExecuteContext context = new ExecuteContextImpl(schema);
         SqlCallSqlFunction call = (SqlCallSqlFunction) SqlRecSqlParser.parse(
                 "call get('target')() like output async");
-        FunctionProxyBindable bindable = new FunctionProxyBindable(
-                call, call.getInputTableList(), call.getFuncNameVariable(), createStringField("result"), true);
+        var bindable = new FunctionProxyBindable(call, createStringField("result"));
 
         for (String value : Arrays.asList(null, "")) {
             context.setVariable("target", value);
@@ -471,6 +471,24 @@ public class JavaFunctionBindableTest {
             RuntimeException error = assertThrows(RuntimeException.class, () -> bindable.bind(schema, context));
             assertEquals("cant get function name from variable: target", error.getMessage());
             assertNull(error.getCause());
+        }
+    }
+
+    @Test
+    void timeoutCheckDoesNotConstructTheDynamicTarget() throws Exception {
+        var schema = CalciteSchema.createRootSchema(false);
+        JavaFunctionUtils.registerTableFunction("default", "timeout_probe", TestOverloadFun.class);
+        var call = (SqlCallSqlFunction) SqlRecSqlParser.parse(
+                "call get('target', 'timeout_probe')() like output");
+        schema.add("output", new CacheTable("output", null, createStringField("result")));
+        var bindable = FunctionBindableFactory.create(call, schema, new CompileManager());
+        var context = new ExecuteContextImpl(schema);
+
+        try (var instances = mockConstruction(TestOverloadFun.class)) {
+            assertTrue(bindable.isTimeoutAble(schema, context));
+            assertEquals(0, instances.constructed().size());
+            bindable.bind(schema, context);
+            assertEquals(1, instances.constructed().size());
         }
     }
 
@@ -483,8 +501,7 @@ public class JavaFunctionBindableTest {
         ExecuteContext context = new ExecuteContextImpl(schema);
         SqlCallSqlFunction call = (SqlCallSqlFunction) SqlRecSqlParser.parse(
                 "call get('target', 'dynamic_default')() like output");
-        FunctionProxyBindable bindable = new FunctionProxyBindable(
-                call, call.getInputTableList(), call.getFuncNameVariable(), createStringField("result"), false);
+        var bindable = new FunctionProxyBindable(call, createStringField("result"));
 
         for (String value : Arrays.asList(null, "")) {
             context.setVariable("target", value);

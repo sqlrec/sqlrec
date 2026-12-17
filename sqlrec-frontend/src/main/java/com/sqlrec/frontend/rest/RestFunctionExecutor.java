@@ -79,7 +79,7 @@ public class RestFunctionExecutor {
                 result.setParams(context.getVariables());
             }
             if (rows != null) {
-                result.setData(RestUtils.resultRows(rows, bindable.getReturnDataFields(), true));
+                result.setData(RestUtils.functionRows(rows, bindable.getReturnDataFields()));
             } else {
                 result.setMsg("API '" + apiName + "' returned no result");
             }

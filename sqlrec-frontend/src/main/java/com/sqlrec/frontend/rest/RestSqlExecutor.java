@@ -58,11 +58,7 @@ public class RestSqlExecutor {
             if (lastStatement) {
                 sqlExecutor.requireCompleteFunctionDefinition();
             }
-            executeData.setData(RestUtils.resultRows(
-                    result.scan(null),
-                    result.getDataFields(),
-                    false
-            ));
+            executeData.setData(RestUtils.sqlRows(result));
             if (SqlRecConfigs.EXECUTE_RESULT_INCLUDE_PARAMS.getValue()) {
                 executeData.setParams(sqlExecutor.getExecuteContext().getVariables());
             }

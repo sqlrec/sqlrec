@@ -204,11 +204,27 @@ public class BatchCallServiceUDTF extends TableFunction<Row> {
 
     private void outputResults(Map<String, Object> predictions) {
         PredictionResult result = new PredictionResult(predictions, buffer.size());
-        // Only numeric arrays participate in promotion. Other rows keep their own conversion rules.
-        Map<String, ArrayType> numericArrayTypes = new LinkedHashMap<>();
         for (int i = 0; i < buffer.size(); i++) {
-            Map<String, Object> values = buffer.get(i);
-            result.forEachValue(i, values::put);
+            result.forEachValue(i, buffer.get(i)::put);
+        }
+        Map<String, ArrayType> numericArrayTypes = inferNumericArrayTypes(buffer);
+
+        // Convert the whole batch before emitting any rows.
+        List<Row> output = new ArrayList<>(buffer.size());
+        for (Map<String, Object> values : buffer) {
+            OutputFields fields = new OutputFields();
+            for (Map.Entry<String, Object> entry : values.entrySet()) {
+                String field = entry.getKey();
+                fields.add(field, entry.getValue(), numericArrayTypes.get(field));
+            }
+            output.add(fields.toRow());
+        }
+        output.forEach(this::collect);
+    }
+
+    private static Map<String, ArrayType> inferNumericArrayTypes(List<Map<String, Object>> rows) {
+        Map<String, ArrayType> numericArrayTypes = new LinkedHashMap<>();
+        for (Map<String, Object> values : rows) {
             for (Map.Entry<String, Object> entry : values.entrySet()) {
                 String field = entry.getKey();
                 if (numericArrayTypes.get(field) == ArrayType.DOUBLE) {
@@ -225,17 +241,7 @@ public class BatchCallServiceUDTF extends TableFunction<Row> {
                 }
             }
         }
-
-        List<Row> output = new ArrayList<>(buffer.size());
-        for (Map<String, Object> values : buffer) {
-            OutputFields fields = new OutputFields();
-            for (Map.Entry<String, Object> entry : values.entrySet()) {
-                String field = entry.getKey();
-                fields.add(field, entry.getValue(), numericArrayTypes.get(field));
-            }
-            output.add(fields.toRow());
-        }
-        output.forEach(this::collect);
+        return numericArrayTypes;
     }
 
     private static boolean isInteger(Object value) {
