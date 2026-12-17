@@ -14,7 +14,6 @@ import io.opentelemetry.api.trace.Span;
 import org.apache.calcite.jdbc.CalciteSchema;
 import org.apache.calcite.linq4j.Enumerable;
 import org.apache.calcite.rel.type.RelDataTypeField;
-import org.apache.calcite.sql.SqlSelect;
 import org.apache.commons.lang3.StringUtils;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -213,29 +212,21 @@ public class ProxyAllBindable extends ForwardingBindable {
             return 0;
         }
 
-        boolean isSelect = delegate instanceof CalciteBindable
-                && ((CalciteBindable) delegate).getSqlNode() instanceof SqlSelect;
-        if (debugPrint && isSelect) {
-            printNodeResult(context, nodeName, result, delegate.getReturnDataFields());
-        }
-
-        String cacheTableName = delegate.getCacheTableName();
-        if (StringUtils.isNotEmpty(cacheTableName)) {
-            CacheTable cacheTable = SchemaUtils.tryGetCacheTable(cacheTableName, schema);
-            if (cacheTable == null) {
+        // CACHE returns a one-row receipt. Report the rows it published instead.
+        String tableName = delegate.getCacheTableName();
+        CacheTable table = null;
+        if (StringUtils.isNotEmpty(tableName)) {
+            table = SchemaUtils.tryGetCacheTable(tableName, schema);
+            if (table == null) {
                 return 0;
             }
-            Enumerable<Object[]> cacheData = cacheTable.scan(null);
-            long count = cacheData.count();
-            if (debugPrint) {
-                printNodeResult(context, nodeName, cacheData, cacheTable.getDataFields());
-            }
-            return count;
         }
 
-        long count = result.count();
-        if (debugPrint && !isSelect) {
-            printNodeResult(context, nodeName, result, delegate.getReturnDataFields());
+        var rows = table == null ? result : table.scan(null);
+        long count = rows.count();
+        if (debugPrint) {
+            var fields = table == null ? delegate.getReturnDataFields() : table.getDataFields();
+            printNodeResult(context, nodeName, rows, fields);
         }
         return count;
     }

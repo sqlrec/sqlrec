@@ -14,6 +14,7 @@ import org.apache.calcite.sql.SqlNode;
 import org.junit.jupiter.api.Test;
 
 import java.util.Arrays;
+import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -91,6 +92,21 @@ class CompileManagerProxyTest {
         ProxyAllBindable functionProxy = assertInstanceOf(ProxyAllBindable.class, executableFunction);
         assertSame(function, functionProxy.getDelegate());
         assertEquals("proxy_test", executableFunction.getName());
+    }
+
+    @Test
+    void functionLabelsNumberStatementsAndRepeatedCacheWrites() throws Exception {
+        var compiler = new FunctionCompiler(CalciteSchema.createRootSchema(false), new CompileManager());
+        compiler.compileAllSql(List.of(
+                "CREATE SQL FUNCTION ranking",
+                "CACHE TABLE items AS SELECT 1 AS id",
+                "/* tune */ SET proxy_key=proxy_value",
+                "IF (SELECT TRUE) THEN (CACHE TABLE items AS SELECT 2 AS id)",
+                "RETURN items"
+        ));
+
+        assertEquals(List.of("ranking:items", "ranking:set:2", "ranking:items:3", "ranking:RETURN"),
+                compiler.getFunctionBindable().getBindableList().stream().map(BindableInterface::getName).toList());
     }
 
     @Test

@@ -2,7 +2,6 @@ package com.sqlrec.frontend.rest;
 
 import com.sqlrec.common.config.Consts;
 import com.sqlrec.common.utils.MetricsUtils;
-import com.sqlrec.common.utils.ResourceNames;
 import com.sqlrec.runtime.BindableInterface;
 import com.sqlrec.runtime.CacheTableBindable;
 import com.sqlrec.runtime.CalciteBindable;
@@ -17,6 +16,7 @@ import io.micrometer.core.instrument.Tags;
 import io.micrometer.core.instrument.Timer;
 import io.micrometer.core.instrument.search.Search;
 import org.apache.calcite.rel.type.RelDataTypeField;
+import org.apache.commons.lang3.StringUtils;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -25,7 +25,6 @@ import java.util.Collection;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Set;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Function;
 import java.util.function.ToDoubleFunction;
@@ -38,30 +37,20 @@ final class FunctionDagBuilder {
     private FunctionDagBuilder() {
     }
 
-    static Map<String, Object> build(String functionName, SqlFunctionBindable sqlFunctionBindable) {
-        String functionNamePrefix = ResourceNames.normalize(functionName) + ":";
-        List<BindableInterface> bindables = sqlFunctionBindable.getBindableList();
-        Map<Integer, Set<Integer>> dependencies = sqlFunctionBindable.getBindableDependency();
+    static Map<String, Object> build(SqlFunctionBindable function) {
+        String prefix = function.getName() + ":";
+        var statements = function.getBindableList();
         List<Map<String, Object>> nodes = new ArrayList<>();
         List<Map<String, Object>> edges = new ArrayList<>();
-
-        for (int i = 0; i < bindables.size(); i++) {
-            nodes.add(createDagNode(bindables.get(i), i, functionNamePrefix));
+        for (int i = 0; i < statements.size(); i++) {
+            nodes.add(createDagNode(statements.get(i), i, prefix));
         }
-
-        if (dependencies != null) {
-            for (Map.Entry<Integer, Set<Integer>> entry : dependencies.entrySet()) {
-                int targetId = entry.getKey();
-                for (int sourceId : entry.getValue()) {
-                    edges.add(createDagEdge(sourceId, targetId));
-                }
+        function.getBindableDependency().forEach((target, sources) -> {
+            for (int source : sources) {
+                edges.add(createDagEdge(source, target));
             }
-        }
-
-        Map<String, Object> result = new HashMap<>();
-        result.put("nodes", nodes);
-        result.put("edges", edges);
-        return result;
+        });
+        return Map.of("nodes", nodes, "edges", edges);
     }
 
     private static Map<String, Object> createDagNode(
@@ -69,19 +58,18 @@ final class FunctionDagBuilder {
             int index,
             String functionNamePrefix
     ) {
-        String type = getBindableType(bindable);
-        String originalName = getBindableLabel(bindable, index, type);
+        String name = bindable.getName();
         Map<String, Object> node = new HashMap<>();
         node.put("id", String.valueOf(index));
-        node.put("type", type);
-        node.put("label", stripFunctionNamePrefix(originalName, functionNamePrefix));
+        node.put("type", getBindableType(bindable));
+        node.put("label", StringUtils.removeStart(name, functionNamePrefix));
         node.put("sql", bindable.getSql());
         node.put("dependencyFunction", bindable.directCallees().stream()
                 .map(SqlFunctionBindable::getName)
                 .distinct()
                 .collect(Collectors.joining(",")));
-        node.put("avgExecTimeMs", getNodeAvgExecTime(originalName));
-        node.put("avgDataCount", getNodeAvgDataCount(originalName));
+        node.put("avgExecTimeMs", getNodeAvgExecTime(name));
+        node.put("avgDataCount", getNodeAvgDataCount(name));
         node.put("logicalPlan", bindable.getLogicalPlan());
         node.put("physicalPlan", bindable.getPhysicalPlan());
         node.put("javaExpression", bindable.getJavaExpression());
@@ -139,29 +127,6 @@ final class FunctionDagBuilder {
             return "return";
         }
         return "unknown";
-    }
-
-    private static String getBindableLabel(BindableInterface bindable, int index, String type) {
-        String name = bindable.getName();
-        if (name != null && !name.isEmpty()) {
-            return name;
-        }
-
-        String cacheTableName = bindable.getCacheTableName();
-        if (cacheTableName != null && !cacheTableName.isEmpty()) {
-            return cacheTableName;
-        }
-        if ("set".equals(type)) {
-            return "SET";
-        }
-        return "Node " + index;
-    }
-
-    private static String stripFunctionNamePrefix(String name, String prefix) {
-        if (name == null || name.isEmpty()) {
-            return name;
-        }
-        return name.startsWith(prefix) ? name.substring(prefix.length()) : name;
     }
 
     private static double getNodeAvgExecTime(String nodeName) {

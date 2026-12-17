@@ -10,18 +10,17 @@ import org.apache.calcite.rel.RelNode;
 import org.apache.calcite.rel.core.Union;
 import org.apache.calcite.rel.type.RelDataTypeField;
 import org.apache.calcite.runtime.Bindable;
-import org.apache.calcite.sql.SqlNode;
 
-import java.util.*;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
 
 public class CalciteBindable extends BindableInterface {
     private final Map<String, Object> parameters;
     private final Bindable<Object[]> bindable;
-    private final RelNode bestExp;
     private final List<RelDataTypeField> outputFields;
-    private final SqlNode sqlNode;
-    private final Set<String> readTables;
-    private final Set<String> writeTables;
+    private final boolean union;
+    private final NodeUtils.TableAccess tables;
 
     private final String logicalPlan;
     private final String physicalPlan;
@@ -31,38 +30,19 @@ public class CalciteBindable extends BindableInterface {
             Map<String, Object> parameters,
             Bindable<Object[]> bindable,
             RelNode bestExp,
-            SqlNode sqlNode,
-            String logicalPlan,
-            String physicalPlan,
-            String javaExpression
-    ) {
-        this(parameters, bindable, bestExp, null, sqlNode, logicalPlan, physicalPlan, javaExpression);
-    }
-
-    public CalciteBindable(
-            Map<String, Object> parameters,
-            Bindable<Object[]> bindable,
-            RelNode bestExp,
             List<RelDataTypeField> outputFields,
-            SqlNode sqlNode,
             String logicalPlan,
             String physicalPlan,
             String javaExpression
     ) {
         this.parameters = parameters;
         this.bindable = bindable;
-        this.bestExp = bestExp;
         this.outputFields = outputFields;
-        this.sqlNode = sqlNode;
+        this.union = hasUnionRoot(bestExp);
+        this.tables = NodeUtils.tableAccess(bestExp);
         this.logicalPlan = logicalPlan;
         this.physicalPlan = physicalPlan;
         this.javaExpression = javaExpression;
-
-        List<String> readTables = NodeUtils.getTableFromRelNode(bestExp);
-        this.readTables = new HashSet<>(readTables);
-
-        List<String> writeTables = NodeUtils.getModifyTablesFromRelNode(bestExp);
-        this.writeTables = new HashSet<>(writeTables);
     }
 
     @Override
@@ -73,7 +53,7 @@ public class CalciteBindable extends BindableInterface {
 
     @Override
     public List<RelDataTypeField> getReturnDataFields() {
-        return outputFields == null ? bestExp.getRowType().getFieldList() : outputFields;
+        return outputFields;
     }
 
     @Override
@@ -83,20 +63,21 @@ public class CalciteBindable extends BindableInterface {
 
     @Override
     public Set<String> getReadTables() {
-        return readTables;
+        return tables.reads();
     }
 
     @Override
     public Set<String> getWriteTables() {
-        return writeTables;
+        return tables.writes();
     }
 
-    public SqlNode getSqlNode() {
-        return sqlNode;
-    }
-
+    @Override
     public boolean isUnionSql() {
-        RelNode current = bestExp;
+        return union;
+    }
+
+    // A sort or projection can wrap a UNION. Never descend into one side of a join.
+    private static boolean hasUnionRoot(RelNode current) {
         while (current != null) {
             if (current instanceof Union) {
                 return true;
@@ -105,7 +86,7 @@ public class CalciteBindable extends BindableInterface {
             if (inputs.size() != 1) {
                 return false;
             }
-            current = inputs.get(0);
+            current = inputs.getFirst();
         }
         return false;
     }

@@ -4,7 +4,6 @@ import com.sqlrec.common.config.Consts;
 import com.sqlrec.common.schema.CacheTable;
 import com.sqlrec.common.utils.DataTypeUtils;
 import com.sqlrec.common.utils.ResourceNames;
-import com.sqlrec.common.utils.SqlStatementUtils;
 import com.sqlrec.runtime.BindableInterface;
 import com.sqlrec.runtime.SqlFunctionBindable;
 import com.sqlrec.runtime.SqlFunctionBindable.InputTable;
@@ -31,7 +30,6 @@ import org.apache.flink.sql.parser.ddl.SqlUseDatabase;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
-import java.util.Locale;
 import java.util.Set;
 
 public class FunctionCompiler {
@@ -156,7 +154,7 @@ public class FunctionCompiler {
             finishFunction(statement);
             return;
         }
-        addStatement(statement, sql);
+        addStatement(statement);
         if (isExhaustiveReturnIf(node)) {
             stage = FunctionCompileStage.EXPECT_EMPTY_RETURN;
         }
@@ -200,18 +198,17 @@ public class FunctionCompiler {
         stage = FunctionCompileStage.FUNCTION_RETURN;
     }
 
-    private void addStatement(BindableInterface statement, String sql) {
+    private void addStatement(BindableInterface statement) {
         statements.add(statement);
-        int index = statements.size();
+        String suffix = ":" + statements.size();
         String table = statement.getCacheTableName();
         if (StringUtils.isNotEmpty(table)) {
             schema.add(table, new CacheTable(table, null, statement.getCacheTableDataFields()));
-            String suffix = cacheTableNames.add(table) ? "" : ":" + index;
-            statement.setName(functionName + ":" + table + suffix);
-        } else {
-            String keyword = SqlStatementUtils.firstWord(sql).toLowerCase(Locale.ROOT);
-            statement.setName(functionName + ":" + keyword + ":" + index);
+            if (cacheTableNames.add(table)) {
+                suffix = "";
+            }
         }
+        statement.setName(functionName + ":" + statement.getName() + suffix);
     }
 
     private void collectReturnDataFields(BindableInterface bindable) {

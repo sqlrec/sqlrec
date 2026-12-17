@@ -26,9 +26,11 @@ import org.checkerframework.checker.nullness.qual.Nullable;
 
 import java.math.BigDecimal;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 
 public class NodeUtils {
     public static boolean isScanKVTable(RelNode relNode) {
@@ -166,46 +168,27 @@ public class NodeUtils {
         }
     }
 
-    /**
-     * Extracts read dependencies from a validated relational plan. Unlike the SQL
-     * AST, table scans in the relational plan are unaffected by aliases and query
-     * wrappers.
-     */
-    public static List<String> getTableFromRelNode(RelNode relNode) {
-        List<String> tableNames = new ArrayList<>();
-        if (relNode == null) {
-            return tableNames;
-        }
+    public record TableAccess(Set<String> reads, Set<String> writes) {}
 
+    /** Use resolved tables so SQL aliases never become dependencies. */
+    public static TableAccess tableAccess(RelNode plan) {
+        if (plan == null) {
+            return new TableAccess(Set.of(), Set.of());
+        }
+        Set<String> reads = new HashSet<>();
+        Set<String> writes = new HashSet<>();
         new RelVisitor() {
             @Override
             public void visit(RelNode node, int ordinal, RelNode parent) {
-                if (node instanceof TableScan tableScan) {
-                    tableNames.add(normalizeTableName(tableScan.getTable().getQualifiedName()));
+                if (node instanceof TableScan scan) {
+                    reads.add(normalizeTableName(scan.getTable().getQualifiedName()));
+                } else if (node instanceof TableModify modify) {
+                    writes.add(normalizeTableName(modify.getTable().getQualifiedName()));
                 }
                 super.visit(node, ordinal, parent);
             }
-        }.go(relNode);
-        return tableNames;
-    }
-
-    /** Extracts write targets from a validated relational plan. */
-    public static List<String> getModifyTablesFromRelNode(RelNode relNode) {
-        List<String> tableNames = new ArrayList<>();
-        if (relNode == null) {
-            return tableNames;
-        }
-
-        new RelVisitor() {
-            @Override
-            public void visit(RelNode node, int ordinal, RelNode parent) {
-                if (node instanceof TableModify tableModify) {
-                    tableNames.add(normalizeTableName(tableModify.getTable().getQualifiedName()));
-                }
-                super.visit(node, ordinal, parent);
-            }
-        }.go(relNode);
-        return tableNames;
+        }.go(plan);
+        return new TableAccess(Set.copyOf(reads), Set.copyOf(writes));
     }
 
     public static String normalizeTableName(String tableName) {

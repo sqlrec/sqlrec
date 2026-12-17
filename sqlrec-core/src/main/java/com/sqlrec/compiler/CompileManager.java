@@ -64,10 +64,9 @@ public class CompileManager {
         }
 
         BindableInterface bindable = compileRawSql(node, schema, defaultSchema, originSql);
-        bindable.setName(StringUtils.defaultIfEmpty(
-                bindable.getCacheTableName(),
-                SqlStatementUtils.firstWord(originSql).toLowerCase(Locale.ROOT)
-        ));
+        String table = bindable.getCacheTableName();
+        bindable.setName(StringUtils.isNotEmpty(table)
+                ? table : SqlStatementUtils.firstWord(originSql).toLowerCase(Locale.ROOT));
         return Optional.of(ProxyAllBindable.wrap(bindable));
     }
 

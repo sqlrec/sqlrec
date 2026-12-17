@@ -127,7 +127,7 @@ public class NormalSqlCompiler {
         );
 
         return new CalciteBindable(parameters, bindable, bestExp, outputType.getFieldList(),
-                sqlNode, logicalPlan, physicalPlan, javaExpression);
+                logicalPlan, physicalPlan, javaExpression);
     }
 
     private static void applyWindowNullOrdering(SqlNode sqlNode) {

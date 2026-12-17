@@ -50,7 +50,7 @@ final class UiApiService {
             return null;
         }
 
-        return FunctionDagBuilder.build(functionName, sqlFunctionBindable);
+        return FunctionDagBuilder.build(sqlFunctionBindable);
     }
 
     List<Map<String, Object>> listDatabases() throws Exception {

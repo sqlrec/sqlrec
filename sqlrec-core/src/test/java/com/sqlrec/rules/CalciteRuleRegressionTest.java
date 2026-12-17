@@ -252,6 +252,10 @@ public class CalciteRuleRegressionTest {
                 UNION ALL SELECT id FROM kv_table
                 ORDER BY id
                 """);
+        assertTrue(bindable.isUnionSql());
+        String db = Consts.DEFAULT_SCHEMA_NAME + ".";
+        assertEquals(Set.of(db + "left_table", db + "right_table", db + "kv_table"), bindable.getReadTables());
+        assertTrue(bindable.getWriteTables().isEmpty());
         assertEquals(List.of(1, 1, 2, 3), execute(bindable).stream().map(row -> row[0]).toList());
     }
 
@@ -308,6 +312,7 @@ public class CalciteRuleRegressionTest {
         BindableInterface update = compile(
                 "update kv_table set label = 'Updated' where id = 4");
         assertTrue(update.getPhysicalPlan().contains("SqlrecEnumerableTableModify"));
+        assertEquals(target, update.getReadTables());
         assertEquals(target, update.getWriteTables());
         assertArrayEquals(new Object[]{0L}, execute(update).get(0));
         assertArrayEquals(new Object[]{4, "Updated"}, kvTable.row(4));
