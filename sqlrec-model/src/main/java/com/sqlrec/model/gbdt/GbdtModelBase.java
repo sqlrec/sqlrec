@@ -11,16 +11,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 
-/**
- * Shared {@link ModelController} implementation for GBDT models (CatBoost / LightGBM / XGBoost).
- *
- * <p>Concrete subclasses only need to provide a model name (e.g. {@code gbdt.lightgbm},
- * {@code gbdt.xgboost}, {@code gbdt.catboost}) and the corresponding {@link ModelType}. All K8s YAML / pipeline
- * config / shell generation logic is identical across GBDT backends and lives here.
- *
- * <p>GBDT models output a single {@code probs} (FLOAT) prediction column for binary / regression
- * objectives. Multi-class objectives are not exposed in the default output schema.
- */
+/** Shared training, export and scalar prediction for the three GBDT backends. */
 public abstract class GbdtModelBase implements ModelController {
 
     static final String MISSING_FEATURE_COLUMNS = "GBDT model must declare at least one feature column besides the label";
@@ -31,11 +22,9 @@ public abstract class GbdtModelBase implements ModelController {
         this.modelType = modelType;
     }
 
-    protected abstract String getModelNameSuffix();
-
     @Override
     public final String getModelName() {
-        return "gbdt." + getModelNameSuffix();
+        return "gbdt." + modelType.getKey();
     }
 
     @Override

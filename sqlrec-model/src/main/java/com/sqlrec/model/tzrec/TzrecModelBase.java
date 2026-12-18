@@ -6,16 +6,51 @@ import com.sqlrec.common.model.ModelExportConf;
 import com.sqlrec.common.model.ModelTrainConf;
 import com.sqlrec.common.model.ServiceConf;
 import com.sqlrec.model.common.ModelConfigUtils;
+
+import java.util.List;
 import java.util.Map;
 
 /** Assembles the pipeline config and Kubernetes resources for TZRec models. */
 public abstract class TzrecModelBase implements ModelController {
 
-    protected abstract String getModelNameSuffix();
+    protected enum ModelType {
+        WIDE_AND_DEEP("tzrec.wide_and_deep"),
+        DEEP_FM("tzrec.deepfm"),
+        DSSM("tzrec.dssm"),
+        MMOE("tzrec.mmoe"),
+        ROCKET_LAUNCHING("tzrec.rocket_launching");
+
+        final String modelName;
+
+        ModelType(String modelName) {
+            this.modelName = modelName;
+        }
+
+        boolean matches(ModelConf model) {
+            return model.getParams() != null && modelName.equals(model.getParams().get("model"));
+        }
+    }
+
+    protected abstract ModelType modelType();
 
     @Override
     public final String getModelName() {
-        return "tzrec." + getModelNameSuffix();
+        return modelType().modelName;
+    }
+
+    @Override
+    public String checkModel(ModelConf model) {
+        return FeatureOptions.validate(model, modelType());
+    }
+
+    @Override
+    public List<String> getExportCheckpoints(ModelExportConf export) {
+        return List.of(export.getCheckpointName() + "_export");
+    }
+
+    @Override
+    public String getExportCleanPath(ModelExportConf export) {
+        return null;
     }
 
     /** Generates the model-specific section of the pipeline config. */

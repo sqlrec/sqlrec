@@ -1,7 +1,6 @@
 package com.sqlrec.model;
 
 import com.sqlrec.common.config.Consts;
-import com.sqlrec.common.config.ModelConfigs;
 import com.sqlrec.common.model.*;
 import com.sqlrec.common.schema.FieldSchema;
 import com.sqlrec.common.utils.ResourceNames;
@@ -29,7 +28,6 @@ import org.slf4j.LoggerFactory;
 import java.util.*;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.Executor;
-import java.util.stream.Collectors;
 
 public class ModelManager {
     private static final Logger log = LoggerFactory.getLogger(ModelManager.class);
@@ -96,158 +94,145 @@ public class ModelManager {
         db.insertModel(Model.create(modelConfig.getModelName(), modelConfig.getDdl()));
     }
 
-    public static List<CheckpointInfo> trainModel(SqlTrainModel sqlTrainModel, String defaultSchema) throws Exception {
+    public static List<CheckpointInfo> trainModel(SqlTrainModel sql, String defaultSchema) throws Exception {
         MetadataAccess db = MetadataAccessFactory.getInstance();
-        ModelTrainConf modelTrainConf = ModelEntityConverter.convertToModelTrainConf(sqlTrainModel);
+        ModelTrainConf train = ModelEntityConverter.convertToModelTrainConf(sql);
+        String modelName = train.getModelName();
+        String modelDdl = getRequiredModel(db, modelName).getDdl();
+        ModelConf model = ModelEntityConverter.convertToModel(modelDdl);
 
-        Model modelEntity = getRequiredModel(db, modelTrainConf.getModelName());
-        ModelConf modelConfig = ModelEntityConverter.convertToModel(modelEntity.getDdl());
-        Checkpoint existingCheckpoint = db.getCheckpoint(modelTrainConf.getModelName(), modelTrainConf.getCheckpointName());
-        modelTrainConf.setModelDir(checkpointPath(modelConfig, existingCheckpoint, modelTrainConf.getCheckpointName()));
-        PathUtils.validateModelPath(modelTrainConf.getModelDir(), modelConfig.getPath());
-        ModelController modelController = ModelControllerFactory.getRequiredModelController(modelConfig);
-
-        if (existingCheckpoint != null) {
-            if (Consts.CHECKPOINT_TYPE_EXPORT.equals(existingCheckpoint.getCheckpointType())) {
-                throw new IllegalArgumentException("TRAIN MODEL target cannot be an export checkpoint; use a new checkpoint name");
-            }
-            String status = existingCheckpoint.getStatus();
-            if (Consts.CHECKPOINT_STATUS_SUCCEEDED.equals(status)
-                    || (Consts.CHECKPOINT_STATUS_CREATED.equals(status)
-                    && CheckpointCompletion.canReuseCreated(db, existingCheckpoint))) {
-                log.info("Model {} reuses checkpoint {} with status {}",
-                        modelTrainConf.getModelName(), existingCheckpoint.getCheckpointName(), status);
-                List<CheckpointInfo> checkpointInfos = new ArrayList<>();
-                checkpointInfos.add(new CheckpointInfo(existingCheckpoint.getModelName(), existingCheckpoint.getCheckpointName()));
-                return checkpointInfos;
-            }
-        } else {
-            validateNewCheckpointPath(db, modelTrainConf.getModelDir());
+        Checkpoint previous = db.getCheckpoint(modelName, train.getCheckpointName());
+        train.setModelDir(checkpointPath(model, previous, train.getCheckpointName()));
+        PathUtils.validateModelPath(train.getModelDir(), model.getPath());
+        ModelController controller = ModelControllerFactory.getRequiredModelController(model);
+        if (previous == null) {
+            validateNewCheckpointPath(db, train.getModelDir());
+        } else if (canReuseTraining(db, previous)) {
+            log.info("Model {} reuses checkpoint {} with status {}",
+                    modelName, previous.getCheckpointName(), previous.getStatus());
+            return List.of(infoOf(previous));
         }
 
-        if (sqlTrainModel.getExistingCheckpoint() != null) {
-            String sourceName = ResourceNames.normalize(
-                    SchemaUtils.removeQuotes(sqlTrainModel.getExistingCheckpoint().toString()));
-            modelTrainConf.setBaseModelDir(requireTrainingSource(db, modelTrainConf, sourceName));
+        resolveTrainingInputs(db, sql, defaultSchema, train, controller);
+        String yaml = controller.genModelTrainK8sYaml(model, train);
+        yaml = K8sYamlUtils.injectPodConfig(yaml, train.getParams());
+        if (previous != null) {
+            stopCheckpointJobs(db, List.of(previous));
         }
-        if (modelController.requiresTrainingData() && sqlTrainModel.getDataSource() == null) {
-            throw new IllegalArgumentException("TRAIN MODEL ON data source is required for model type: "
-                    + ModelConfigs.MODEL.getValue(modelConfig.getParams()));
-        }
-        modelTrainConf.setTrainDataPaths(loadTrainingDataPaths(
-                db, sqlTrainModel.getDataSource(), sqlTrainModel.getWhereCondition(), defaultSchema));
-        if (sqlTrainModel.getDataSource() != null && modelTrainConf.getTrainDataPaths().isEmpty()) {
-            throw new IllegalArgumentException("No training data partitions found for " + sqlTrainModel.getDataSource()
-                    + (sqlTrainModel.getWhereCondition() == null ? "" : " with WHERE " + sqlTrainModel.getWhereCondition()));
-        }
-        String k8sYaml = modelController.genModelTrainK8sYaml(modelConfig, modelTrainConf);
-        k8sYaml = K8sYamlUtils.injectPodConfig(k8sYaml, modelTrainConf.getParams());
+        yaml = K8sManager.validateYaml(yaml);
 
-        if (existingCheckpoint != null) {
-            validateCheckpointModification(db, existingCheckpoint);
-            if (StringUtils.isNotEmpty(existingCheckpoint.getYaml())) {
-                K8sManager.deleteYamlAndWait(existingCheckpoint.getYaml());
-            }
-        }
-        k8sYaml = K8sManager.validateYaml(k8sYaml);
-        Checkpoint checkpoint = createCheckpoint(
-                modelTrainConf.getModelName(),
-                modelTrainConf.getCheckpointName(),
-                modelEntity.getDdl(),
-                k8sYaml,
-                SqlUnparseUtils.format(sqlTrainModel),
-                Consts.CHECKPOINT_TYPE_ORIGIN
-        );
-
-        if (existingCheckpoint == null) {
+        Checkpoint checkpoint = createCheckpoint(modelName, train.getCheckpointName(), modelDdl,
+                yaml, SqlUnparseUtils.format(sql), Consts.CHECKPOINT_TYPE_ORIGIN);
+        if (previous == null) {
             db.insertCheckpoint(checkpoint);
         } else {
-            checkpoint.setCreatedAt(existingCheckpoint.getCreatedAt());
-            checkpoint.setModelDdl(existingCheckpoint.getModelDdl());
+            checkpoint.setCreatedAt(previous.getCreatedAt());
+            checkpoint.setModelDdl(previous.getModelDdl());
             db.upsertCheckpoint(checkpoint);
         }
-        submitCheckpoints(db, k8sYaml, List.of(checkpoint));
-
-        List<CheckpointInfo> checkpointInfos = new ArrayList<>();
-        checkpointInfos.add(new CheckpointInfo(modelTrainConf.getModelName(), modelTrainConf.getCheckpointName()));
-        return checkpointInfos;
+        return submitCheckpoints(db, yaml, List.of(checkpoint));
     }
 
-    public static List<CheckpointInfo> exportModel(SqlExportModel sqlExportModel, String defaultSchema) throws Exception {
+    private static boolean canReuseTraining(MetadataAccess db, Checkpoint previous) {
+        if (Consts.CHECKPOINT_TYPE_EXPORT.equals(previous.getCheckpointType())) {
+            throw new IllegalArgumentException("TRAIN MODEL target cannot be an export checkpoint; use a new checkpoint name");
+        }
+        String status = previous.getStatus();
+        return Consts.CHECKPOINT_STATUS_SUCCEEDED.equals(status)
+                || (Consts.CHECKPOINT_STATUS_CREATED.equals(status) && CheckpointCompletion.canReuseCreated(db, previous));
+    }
+
+    private static void resolveTrainingInputs(MetadataAccess db, SqlTrainModel sql, String defaultSchema,
+                                              ModelTrainConf train, ModelController controller) throws Exception {
+        if (sql.getExistingCheckpoint() != null) {
+            String sourceName = ResourceNames.normalize(
+                    SchemaUtils.removeQuotes(sql.getExistingCheckpoint().toString()));
+            train.setBaseModelDir(requireTrainingSource(db, train, sourceName));
+        }
+        if (controller.requiresTrainingData() && sql.getDataSource() == null) {
+            throw new IllegalArgumentException("TRAIN MODEL ON data source is required for model type: "
+                    + controller.getModelName());
+        }
+        train.setTrainDataPaths(loadTrainingDataPaths(
+                db, sql.getDataSource(), sql.getWhereCondition(), defaultSchema));
+        if (sql.getDataSource() != null && train.getTrainDataPaths().isEmpty()) {
+            throw new IllegalArgumentException("No training data partitions found for " + sql.getDataSource()
+                    + (sql.getWhereCondition() == null ? "" : " with WHERE " + sql.getWhereCondition()));
+        }
+    }
+
+    public static List<CheckpointInfo> exportModel(SqlExportModel sql, String defaultSchema) throws Exception {
         MetadataAccess db = MetadataAccessFactory.getInstance();
-        ModelExportConf modelExportConf = ModelEntityConverter.convertToModelExportConf(sqlExportModel);
+        ModelExportConf export = ModelEntityConverter.convertToModelExportConf(sql);
+        String modelName = export.getModelName();
+        String modelDdl = getRequiredModel(db, modelName).getDdl();
+        ModelConf model = ModelEntityConverter.convertToModel(modelDdl);
 
-        Model modelEntity = getRequiredModel(db, modelExportConf.getModelName());
-        ModelConf modelConfig = ModelEntityConverter.convertToModel(modelEntity.getDdl());
-        Checkpoint sourceCheckpoint = db.getCheckpoint(modelExportConf.getModelName(), modelExportConf.getCheckpointName());
-        if (sourceCheckpoint == null) {
-            throw new IllegalArgumentException("checkpoint not exists: " + modelExportConf.getCheckpointName() + " for model " + modelExportConf.getModelName());
-        }
-        modelExportConf.setBaseModelDir(checkpointPath(modelConfig, sourceCheckpoint, modelExportConf.getCheckpointName()));
-        modelExportConf.setTrainDataPaths(loadTrainingDataPaths(
-                db, sqlExportModel.getDataSource(), sqlExportModel.getWhereCondition(), defaultSchema));
-
-        CheckpointCompletion.refresh(db, sourceCheckpoint);
-        if (!Consts.CHECKPOINT_STATUS_SUCCEEDED.equals(sourceCheckpoint.getStatus())) {
-            throw new IllegalArgumentException("Export source checkpoint must be succeeded: "
-                    + sourceCheckpoint.getCheckpointName());
-        }
-        if (Consts.CHECKPOINT_TYPE_EXPORT.equals(sourceCheckpoint.getCheckpointType())) {
-            throw new IllegalArgumentException("Export source must be an origin checkpoint");
-        }
-        ModelController modelController = ModelControllerFactory.getRequiredModelController(modelConfig);
-
-        List<String> exportCheckpointNames = modelController.getExportCheckpoints(modelExportConf);
-        ExportCheckpoints checkpoints = findExportCheckpoints(
-                db, modelExportConf.getModelName(), modelConfig.getPath(), exportCheckpointNames);
+        resolveExportInputs(db, sql, defaultSchema, export);
+        ModelController controller = ModelControllerFactory.getRequiredModelController(model);
+        List<String> targets = controller.getExportCheckpoints(export);
+        ExportCheckpoints checkpoints = findExportCheckpoints(db, modelName, model.getPath(), targets);
 
         if (!checkpoints.inProgress().isEmpty()) {
             log.info("Model {} has {} export checkpoints in progress, returning existing checkpoint infos",
-                    modelExportConf.getModelName(), checkpoints.inProgress().size());
+                    modelName, checkpoints.inProgress().size());
             return checkpoints.inProgress();
         }
 
-        String cleanPath = modelController.getExportCleanPath(modelExportConf);
+        String cleanPath = controller.getExportCleanPath(export);
         if (StringUtils.isNotEmpty(cleanPath)) {
-            PathUtils.validateModelPath(cleanPath, modelConfig.getPath());
+            PathUtils.validateModelPath(cleanPath, model.getPath());
             if (checkpoints.existing().isEmpty()) {
                 validateNewCheckpointPath(db, cleanPath);
             }
         }
 
-        String k8sYaml = modelController.genModelExportK8sYaml(modelConfig, modelExportConf);
-        k8sYaml = K8sYamlUtils.injectPodConfig(k8sYaml, modelExportConf.getParams());
+        String yaml = controller.genModelExportK8sYaml(model, export);
+        yaml = K8sYamlUtils.injectPodConfig(yaml, export.getParams());
 
-        stopExportJobs(db, checkpoints.existing());
-        k8sYaml = K8sManager.validateYaml(k8sYaml);
+        stopCheckpointJobs(db, checkpoints.existing());
+        yaml = K8sManager.validateYaml(yaml);
         deleteExportCheckpoints(db, checkpoints.existing());
-        if (StringUtils.isNotEmpty(cleanPath)) db.hdfsDeletePath(cleanPath);
+        if (StringUtils.isNotEmpty(cleanPath)) {
+            db.hdfsDeletePath(cleanPath);
+        }
 
-        String modelName = modelExportConf.getModelName();
-        String checkpointDdl = SqlUnparseUtils.format(sqlExportModel);
-        List<Checkpoint> submitted = new ArrayList<>(exportCheckpointNames.size());
-        for (String exportCheckpointName : exportCheckpointNames) {
-            Checkpoint checkpoint = createCheckpoint(
-                    modelName,
-                    exportCheckpointName,
-                    modelEntity.getDdl(),
-                    k8sYaml,
-                    checkpointDdl,
-                    Consts.CHECKPOINT_TYPE_EXPORT
-            );
-
+        String ddl = SqlUnparseUtils.format(sql);
+        List<Checkpoint> submitted = new ArrayList<>(targets.size());
+        for (String name : targets) {
+            Checkpoint checkpoint = createCheckpoint(modelName, name, modelDdl, yaml, ddl, Consts.CHECKPOINT_TYPE_EXPORT);
             db.insertCheckpoint(checkpoint);
             submitted.add(checkpoint);
         }
-
-        submitCheckpoints(db, k8sYaml, submitted);
-
-        return exportCheckpointNames.stream()
-                .map(name -> new CheckpointInfo(modelName, name))
-                .collect(Collectors.toCollection(ArrayList::new));
+        return submitCheckpoints(db, yaml, submitted);
     }
 
-    private static void submitCheckpoints(MetadataAccess db, String yaml, List<Checkpoint> checkpoints) {
+    private static void resolveExportInputs(MetadataAccess db, SqlExportModel sql, String defaultSchema,
+                                            ModelExportConf export) throws Exception {
+        Checkpoint source = db.getCheckpoint(export.getModelName(), export.getCheckpointName());
+        if (source == null) {
+            throw new IllegalArgumentException("checkpoint not exists: " + export.getCheckpointName()
+                    + " for model " + export.getModelName());
+        }
+        export.setBaseModelDir(ModelEntityConverter.getModelCheckpointPath(source));
+        export.setTrainDataPaths(loadTrainingDataPaths(
+                db, sql.getDataSource(), sql.getWhereCondition(), defaultSchema));
+
+        CheckpointCompletion.refresh(db, source);
+        if (!Consts.CHECKPOINT_STATUS_SUCCEEDED.equals(source.getStatus())) {
+            throw new IllegalArgumentException("Export source checkpoint must be succeeded: "
+                    + source.getCheckpointName());
+        }
+        if (Consts.CHECKPOINT_TYPE_EXPORT.equals(source.getCheckpointType())) {
+            throw new IllegalArgumentException("Export source must be an origin checkpoint");
+        }
+    }
+
+    private static CheckpointInfo infoOf(Checkpoint checkpoint) {
+        return new CheckpointInfo(checkpoint.getModelName(), checkpoint.getCheckpointName());
+    }
+
+    private static List<CheckpointInfo> submitCheckpoints(MetadataAccess db, String yaml, List<Checkpoint> checkpoints) {
         try {
             K8sManager.applyYaml(yaml);
         } catch (RuntimeException failure) {
@@ -262,6 +247,7 @@ public class ModelManager {
             }
             throw failure;
         }
+        return checkpoints.stream().map(ModelManager::infoOf).toList();
     }
 
     static Model getRequiredModel(MetadataAccess db, String modelName) {
@@ -341,10 +327,10 @@ public class ModelManager {
             if (Consts.CHECKPOINT_STATUS_CREATED.equals(checkpoint.getStatus())
                     && CheckpointCompletion.canReuseCreated(db, checkpoint)) {
                 log.info("Model {} has export checkpoint {} in progress", modelName, checkpoint.getCheckpointName());
-                inProgress.add(new CheckpointInfo(checkpoint.getModelName(), checkpoint.getCheckpointName()));
+                inProgress.add(infoOf(checkpoint));
             }
         }
-        return new ExportCheckpoints(existing, inProgress);
+        return new ExportCheckpoints(existing, List.copyOf(inProgress));
     }
 
     private static void validateNewCheckpointPath(MetadataAccess db, String path) {
@@ -353,7 +339,7 @@ public class ModelManager {
         }
     }
 
-    private static void stopExportJobs(MetadataAccess db, List<Checkpoint> checkpoints) throws Exception {
+    private static void stopCheckpointJobs(MetadataAccess db, List<Checkpoint> checkpoints) throws Exception {
         Set<String> oldYamls = new LinkedHashSet<>();
         // Preflight every output before deleting the first one.
         for (Checkpoint checkpoint : checkpoints) {

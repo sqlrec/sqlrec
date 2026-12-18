@@ -8,18 +8,12 @@ import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 
-/**
- * DSSM two-tower model based on TZRec.
- *
- * <p>Model name: {@code tzrec.dssm}. Training/export/serving YAML generation is delegated to
- * {@link TzrecModelBase}; only the DSSM-specific pipeline.config, output schema and export
- * checkpoints live here.
- */
+/** One training job produces two independently served towers. */
 public class DSSMModel extends TzrecModelBase {
 
     @Override
-    protected String getModelNameSuffix() {
-        return "dssm";
+    protected ModelType modelType() {
+        return ModelType.DSSM;
     }
 
     @Override
@@ -28,11 +22,6 @@ public class DSSMModel extends TzrecModelBase {
                 new FieldSchema("user_tower_emb", "ARRAY<FLOAT>"),
                 new FieldSchema("item_tower_emb", "ARRAY<FLOAT>")
         );
-    }
-
-    @Override
-    public String checkModel(ModelConf model) {
-        return FeatureOptions.validate(model, FeatureOptions.ModelType.DSSM);
     }
 
     @Override

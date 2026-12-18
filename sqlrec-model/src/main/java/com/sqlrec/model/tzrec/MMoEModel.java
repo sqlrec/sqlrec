@@ -1,7 +1,6 @@
 package com.sqlrec.model.tzrec;
 
 import com.sqlrec.common.model.ModelConf;
-import com.sqlrec.common.model.ModelExportConf;
 import com.sqlrec.common.schema.FieldSchema;
 
 import java.util.List;
@@ -10,18 +9,13 @@ import java.util.Map;
 /** Multi-target ranking with one service and an ordered output for every task. */
 public class MMoEModel extends TzrecModelBase {
     @Override
-    protected String getModelNameSuffix() {
-        return "mmoe";
+    protected ModelType modelType() {
+        return ModelType.MMOE;
     }
 
     @Override
     public List<FieldSchema> getOutputFields(ModelConf model) {
         return MultiTaskOptions.parse(model).stream().map(task -> new FieldSchema(task.outputName(), "FLOAT")).toList();
-    }
-
-    @Override
-    public String checkModel(ModelConf model) {
-        return FeatureOptions.validate(model, FeatureOptions.ModelType.MMOE);
     }
 
     @Override
@@ -46,15 +40,5 @@ public class MMoEModel extends TzrecModelBase {
             config.append("        }\n");
         }
         return config.append("    }\n}\n").toString();
-    }
-
-    @Override
-    public List<String> getExportCheckpoints(ModelExportConf export) {
-        return List.of(export.getCheckpointName() + "_export");
-    }
-
-    @Override
-    public String getExportCleanPath(ModelExportConf export) {
-        return null;
     }
 }

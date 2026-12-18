@@ -90,23 +90,28 @@ public class ServiceManager {
         }
 
         Service service = buildService(sqlCreateService, db, BuildMode.DEPLOYMENT);
-        String newYaml = StringUtils.isBlank(service.getYaml()) ? "" : K8sManager.validateYaml(service.getYaml());
         String oldYaml = existing == null ? null : existing.getYaml();
-        if (StringUtils.isNotBlank(oldYaml)) {
-            if (newYaml.isEmpty()) {
-                K8sManager.deleteYaml(oldYaml);
-            } else if (!K8sYamlUtils.hasSameResources(oldYaml, newYaml)) {
-                K8sManager.deleteYamlAndWait(oldYaml);
-            }
-        }
-        if (!newYaml.isEmpty()) {
-            K8sManager.applyYaml(newYaml);
-        }
-        service.setYaml(newYaml);
+        service.setYaml(deploy(oldYaml, service.getYaml()));
         db.upsertService(service);
         serviceConfigCache.invalidate(service.getName());
 
         return service.getName();
+    }
+
+    private static String deploy(String oldYaml, String newYaml) {
+        if (StringUtils.isBlank(newYaml)) {
+            if (StringUtils.isNotBlank(oldYaml)) {
+                K8sManager.deleteYaml(oldYaml);
+            }
+            return "";
+        }
+
+        String validated = K8sManager.validateYaml(newYaml);
+        if (StringUtils.isNotBlank(oldYaml) && !K8sYamlUtils.hasSameResources(oldYaml, validated)) {
+            K8sManager.deleteYamlAndWait(oldYaml);
+        }
+        K8sManager.applyYaml(validated);
+        return validated;
     }
 
     /** Populates file metadata during initialization, before it is published to service lookups. */
@@ -125,59 +130,64 @@ public class ServiceManager {
             MetadataAccess db,
             BuildMode mode
     ) throws Exception {
-        ServiceConf serviceConfig = ModelEntityConverter.convertToServiceConf(sqlCreateService);
+        ServiceConf config = ModelEntityConverter.convertToServiceConf(sqlCreateService);
+        Model model = ModelManager.getRequiredModel(db, config.getModelName());
+        ModelConf definition = ModelEntityConverter.convertToModel(model.getDdl());
+        config.setModelConfig(definition);
 
-        Model modelEntity = ModelManager.getRequiredModel(db, serviceConfig.getModelName());
-        serviceConfig.setModelConfig(ModelEntityConverter.convertToModel(modelEntity.getDdl()));
+        String name = config.getCheckpointName();
         Checkpoint checkpoint = null;
-        if (serviceConfig.getCheckpointName() != null) {
-            checkpoint = db.getCheckpoint(serviceConfig.getModelName(), serviceConfig.getCheckpointName());
-            serviceConfig.setModelCheckpointDir(ModelManager.checkpointPath(
-                    serviceConfig.getModelConfig(), checkpoint, serviceConfig.getCheckpointName()));
+        if (name != null) {
+            checkpoint = db.getCheckpoint(config.getModelName(), name);
+            config.setModelCheckpointDir(ModelManager.checkpointPath(definition, checkpoint, name));
         }
 
-        ModelController modelController = ModelControllerFactory.getRequiredModelController(
-                serviceConfig.getModelConfig()
-        );
-
-        String modelDdl = modelEntity.getDdl();
-        if (StringUtils.isNotEmpty(serviceConfig.getCheckpointName()) && mode == BuildMode.DEPLOYMENT) {
-            if (checkpoint == null) {
-                throw new IllegalArgumentException("checkpoint not exists: " + serviceConfig.getCheckpointName() + " for model " + serviceConfig.getModelName());
-            }
-            CheckpointCompletion.refresh(db, checkpoint);
-            if (!Consts.CHECKPOINT_STATUS_SUCCEEDED.equals(checkpoint.getStatus())) {
-                throw new IllegalArgumentException("checkpoint status is not succeeded: " + checkpoint.getStatus() + " for checkpoint " + serviceConfig.getCheckpointName() + " for model " + serviceConfig.getModelName());
-            }
-            String checkpointError = modelController.validateServiceCheckpointType(checkpoint.getCheckpointType());
-            if (checkpointError != null) {
-                throw new IllegalArgumentException(checkpointError);
-            }
+        ModelController controller = ModelControllerFactory.getRequiredModelController(definition);
+        String modelDdl = model.getDdl();
+        if (mode == BuildMode.DEPLOYMENT && StringUtils.isNotEmpty(name)) {
+            requireServingCheckpoint(db, config, controller, checkpoint);
             modelDdl = checkpoint.getModelDdl();
         }
 
-        String serviceUrl = modelController.getServiceUrl(serviceConfig.getModelConfig(), serviceConfig);
-        String k8sYaml = "";
+        String url = controller.getServiceUrl(definition, config);
+        String yaml = "";
         if (mode == BuildMode.DEPLOYMENT) {
-            k8sYaml = modelController.getServiceK8sYaml(serviceConfig.getModelConfig(), serviceConfig);
-            if (!StringUtils.isEmpty(k8sYaml)) {
-                k8sYaml = K8sYamlUtils.injectPodConfig(k8sYaml, serviceConfig.getParams());
+            yaml = controller.getServiceK8sYaml(definition, config);
+            if (StringUtils.isNotEmpty(yaml)) {
+                yaml = K8sYamlUtils.injectPodConfig(yaml, config.getParams());
             }
         }
 
         Service service = new Service();
-        service.setName(serviceConfig.getServiceName());
-        service.setModelName(serviceConfig.getModelName());
+        service.setName(config.getServiceName());
+        service.setModelName(config.getModelName());
         service.setModelDdl(modelDdl);
-        service.setCheckpointName(serviceConfig.getCheckpointName());
+        service.setCheckpointName(config.getCheckpointName());
         service.setDdl(SqlUnparseUtils.format(sqlCreateService));
-        service.setYaml(k8sYaml);
-        service.setUrl(serviceUrl);
+        service.setYaml(yaml);
+        service.setUrl(url);
         service.setCreatedAt(System.currentTimeMillis());
         service.setUpdatedAt(System.currentTimeMillis());
         service.setIfNotExists(sqlCreateService.isIfNotExists());
 
         return service;
+    }
+
+    private static void requireServingCheckpoint(MetadataAccess db, ServiceConf config,
+                                                 ModelController controller, Checkpoint checkpoint) {
+        if (checkpoint == null) {
+            throw new IllegalArgumentException("checkpoint not exists: " + config.getCheckpointName()
+                    + " for model " + config.getModelName());
+        }
+        CheckpointCompletion.refresh(db, checkpoint);
+        if (!Consts.CHECKPOINT_STATUS_SUCCEEDED.equals(checkpoint.getStatus())) {
+            throw new IllegalArgumentException("checkpoint status is not succeeded: " + checkpoint.getStatus()
+                    + " for checkpoint " + config.getCheckpointName() + " for model " + config.getModelName());
+        }
+        String error = controller.validateServiceCheckpointType(checkpoint.getCheckpointType());
+        if (error != null) {
+            throw new IllegalArgumentException(error);
+        }
     }
 
     public static void deleteService(String serviceName) {

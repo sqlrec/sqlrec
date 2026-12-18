@@ -4,6 +4,7 @@ import com.sqlrec.common.model.ModelConf;
 import com.sqlrec.common.schema.FieldSchema;
 import com.sqlrec.common.utils.DataTypeUtils;
 import com.sqlrec.model.common.FieldTypeUtils;
+import com.sqlrec.model.tzrec.TzrecModelBase.ModelType;
 import org.apache.calcite.sql.type.SqlTypeName;
 
 import java.util.ArrayList;
@@ -131,10 +132,6 @@ final class FeatureOptions {
         if ("minmax".equals(method) && !Float.isFinite(finiteFloat(parts.get("max")) - finiteFloat(parts.get("min")))) {
             throw new IllegalArgumentException("Normalizer scale must be finite float32");
         }
-    }
-
-    enum ModelType {
-        WIDE_AND_DEEP, DEEP_FM, DSSM, MMOE, ROCKET_LAUNCHING
     }
 
     static String validate(ModelConf model, ModelType modelType) {

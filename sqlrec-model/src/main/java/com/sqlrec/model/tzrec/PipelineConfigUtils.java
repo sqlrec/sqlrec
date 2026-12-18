@@ -5,6 +5,7 @@ import com.sqlrec.common.model.ModelExportConf;
 import com.sqlrec.common.model.ModelTrainConf;
 import com.sqlrec.common.schema.FieldSchema;
 import com.sqlrec.model.common.FieldTypeUtils;
+import com.sqlrec.model.tzrec.TzrecModelBase.ModelType;
 
 import java.util.Arrays;
 import java.util.List;
@@ -150,7 +151,7 @@ public class PipelineConfigUtils {
             config.append("    label_fields: ").append(quoted(label)).append("\n");
         }
         config.append("    num_workers: " + numWorkers + "\n");
-        if ("tzrec.dssm".equals(model.getParams().get("model"))
+        if (ModelType.DSSM.matches(model)
                 && "pool".equals(Config.NEGATIVE_SAMPLING.getValue(params))) {
             Map<String, String> modelParams = model.getParams();
             List<String> users = FieldTypeUtils.parseCsvList(Config.USER_FEATURES.getValueOrNull(modelParams));
@@ -253,7 +254,7 @@ public class PipelineConfigUtils {
         addDeepFeatureGroup(config, model);
 
         String hiddenUnits = Config.HIDDEN_UNITS.getValue(model.getParams());
-        boolean deepfm = model.getParams() != null && "tzrec.deepfm".equals(model.getParams().get("model"));
+        boolean deepfm = ModelType.DEEP_FM.matches(model);
         if (deepfm) addFeatureGroup(config, "fm", sparse, "DEEP");
         config.append(deepfm ? "    deepfm {\n" : "    wide_and_deep {\n");
         config.append("        deep {\n");

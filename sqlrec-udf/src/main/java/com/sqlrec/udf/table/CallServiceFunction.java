@@ -20,6 +20,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
+import java.util.function.Function;
 
 public class CallServiceFunction {
     private final PredictionClient predictionClient;
@@ -34,48 +35,30 @@ public class CallServiceFunction {
 
     public CacheTable evaluate(ReadonlyContext context, String serviceName, CacheTable input) {
         ResolvedService service = resolveService(context, serviceName);
-        ServiceConf serviceConfig = service.config;
-        List<FieldSchema> modelOutputFields = service.outputFields;
-        List<RelDataTypeField> newDataFields = DataTypeUtils.addTypeFields(input.getDataFields(), modelOutputFields);
-
-        List<Object[]> inputData = RowTransformUtils.materializeRows(input);
-        if (inputData.isEmpty()) {
-            return resultTable(inputData, newDataFields);
-        }
-
-        List<FieldSchema> inputFields = serviceConfig.getModelConfig().getInputFields();
-        String jsonData = JsonRows.encodeRows(inputData, inputFields, input.getDataFields());
-
-        return predictAndMerge(service, jsonData, inputData, newDataFields);
+        return predict(service, input, rows -> JsonRows.encodeRows(
+                rows, service.inputFields(), input.getDataFields()));
     }
 
     public CacheTable evaluate(ReadonlyContext context, String serviceName, CacheTable user, CacheTable item) {
         ResolvedService service = resolveService(context, serviceName);
-        ServiceConf serviceConfig = service.config;
-        List<FieldSchema> modelOutputFields = service.outputFields;
-
-        List<Object[]> userData = RowTransformUtils.materializeRows(user);
-        if (userData.size() != 1) {
+        List<Object[]> userRows = RowTransformUtils.materializeRows(user);
+        if (userRows.size() != 1) {
             throw new RuntimeException("User table must have exactly one row");
         }
-
-        List<Object[]> itemData = RowTransformUtils.materializeRows(item);
-        List<RelDataTypeField> newDataFields = DataTypeUtils.addTypeFields(item.getDataFields(), modelOutputFields);
-        if (itemData.isEmpty()) {
-            return resultTable(itemData, newDataFields);
-        }
-
-        String jsonData = PredictionRequestEncoder.encodeUserItems(userData, itemData,
-                serviceConfig.getModelConfig().getInputFields(), user.getDataFields(), item.getDataFields());
-
-        return predictAndMerge(service, jsonData, itemData, newDataFields);
+        return predict(service, item, rows -> PredictionRequestEncoder.encodeUserItems(
+                userRows, rows, service.inputFields(), user.getDataFields(), item.getDataFields()));
     }
 
-    private CacheTable predictAndMerge(ResolvedService service, String jsonData,
-                                       List<Object[]> inputData, List<RelDataTypeField> resultFields) {
-        Map<String, Object> predictions = predictionClient.predict(
-                service.config.getUrl(), jsonData, service.config.getParams());
-        return resultTable(mergePredictions(inputData, predictions, service.outputFields), resultFields);
+    private CacheTable predict(ResolvedService service, CacheTable input, Function<List<Object[]>, String> encode) {
+        List<RelDataTypeField> fields = DataTypeUtils.addTypeFields(input.getDataFields(), service.outputFields);
+        List<Object[]> rows = RowTransformUtils.materializeRows(input);
+        if (rows.isEmpty()) {
+            return resultTable(rows, fields);
+        }
+
+        ServiceConf config = service.config;
+        Map<String, Object> predictions = predictionClient.predict(config.getUrl(), encode.apply(rows), config.getParams());
+        return resultTable(mergePredictions(rows, predictions, service.outputFields), fields);
     }
 
     private static ResolvedService resolveService(ReadonlyContext context, String serviceName) {
@@ -107,7 +90,7 @@ public class CallServiceFunction {
             List<Object[]> inputData,
             Map<String, Object> predictions,
             List<FieldSchema> outputFields) {
-        List<Object[]> newData = new ArrayList<>();
+        List<Object[]> newData = new ArrayList<>(inputData.size());
         PredictionResult result = new PredictionResult(predictions, inputData.size());
 
         for (int i = 0; i < inputData.size(); i++) {
@@ -132,6 +115,10 @@ public class CallServiceFunction {
         private ResolvedService(ServiceConf config, List<FieldSchema> outputFields) {
             this.config = config;
             this.outputFields = outputFields;
+        }
+
+        private List<FieldSchema> inputFields() {
+            return config.getModelConfig().getInputFields();
         }
     }
 }

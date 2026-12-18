@@ -3,6 +3,7 @@ package com.sqlrec.model.tzrec;
 import com.sqlrec.common.model.ModelConf;
 import com.sqlrec.common.schema.FieldSchema;
 import com.sqlrec.model.common.FieldTypeUtils;
+import com.sqlrec.model.tzrec.TzrecModelBase.ModelType;
 
 import java.util.Arrays;
 import java.util.Collections;
@@ -45,10 +46,10 @@ final class TrainingOptions {
                 && !Set.of("BF16", "FP16").contains(precision.trim().toUpperCase(Locale.ROOT))) {
             throw new IllegalArgumentException("mixed_precision must be BF16 or FP16");
         }
-        if ("tzrec.mmoe".equals(model.getParams().get("model"))) {
+        if (ModelType.MMOE.matches(model)) {
             MultiTaskOptions.parse(model, params);
         }
-        if (!"tzrec.dssm".equals(model.getParams().get("model"))) {
+        if (!ModelType.DSSM.matches(model)) {
             return;
         }
         String mode = Config.NEGATIVE_SAMPLING.getValue(params);

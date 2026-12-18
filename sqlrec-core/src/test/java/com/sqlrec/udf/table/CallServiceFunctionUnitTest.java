@@ -48,6 +48,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.spy;
@@ -327,6 +328,60 @@ public class CallServiceFunctionUnitTest {
     private static RelDataTypeField field(String name, SqlTypeName typeName) {
         return new RelDataTypeFieldImpl(
                 name, 0, new BasicSqlType(RelDataTypeSystem.DEFAULT, typeName));
+    }
+
+    @Test
+    void emptyInputReturnsPredictionSchemaWithoutCallingService() {
+        ReadonlyContext context = mock(ReadonlyContext.class);
+        ModelConf model = new ModelConf();
+        model.setInputFields(List.of(new FieldSchema("user_id", "BIGINT"), new FieldSchema("item_id", "BIGINT")));
+        ServiceConf service = new ServiceConf();
+        service.setModelConfig(model);
+        service.setUrl("http://test");
+        ModelController controller = mock(ModelController.class);
+        when(context.getServiceConfig("rank")).thenReturn(service);
+        when(context.getModelController(model)).thenReturn(controller);
+        when(controller.getOutputFields(model)).thenReturn(List.of(new FieldSchema("score", "DOUBLE")));
+
+        CacheTable items = new CacheTable("items", Linq4j.emptyEnumerable(),
+                List.of(field("item_id", SqlTypeName.BIGINT)));
+        CacheTable user = new CacheTable("user", Linq4j.asEnumerable(Collections.singletonList(new Object[]{7L})),
+                List.of(field("user_id", SqlTypeName.BIGINT)));
+        CallServiceFunction function = new CallServiceFunction(mockHttpClient);
+
+        for (CacheTable result : List.of(function.evaluate(context, "rank", items),
+                function.evaluate(context, "rank", user, items))) {
+            assertTrue(result.scan(null).toList().isEmpty());
+            assertEquals(2, result.getDataFields().size());
+            assertEquals("item_id", result.getDataFields().get(0).getName());
+            assertEquals("score", result.getDataFields().get(1).getName());
+            assertEquals(SqlTypeName.DOUBLE, result.getDataFields().get(1).getType().getSqlTypeName());
+        }
+        verifyNoInteractions(mockHttpClient);
+    }
+
+    @Test
+    void emptyItemsStillRequireExactlyOneUser() {
+        ReadonlyContext context = mock(ReadonlyContext.class);
+        ModelConf model = new ModelConf();
+        ServiceConf service = new ServiceConf();
+        service.setModelConfig(model);
+        service.setUrl("http://test");
+        ModelController controller = mock(ModelController.class);
+        when(context.getServiceConfig("rank")).thenReturn(service);
+        when(context.getModelController(model)).thenReturn(controller);
+        when(controller.getOutputFields(model)).thenReturn(List.of(new FieldSchema("score", "DOUBLE")));
+
+        CacheTable items = new CacheTable("items", Linq4j.emptyEnumerable(),
+                List.of(field("item_id", SqlTypeName.BIGINT)));
+        CacheTable users = new CacheTable("users", Linq4j.asEnumerable(List.of(new Object[]{7L}, new Object[]{8L})),
+                List.of(field("user_id", SqlTypeName.BIGINT)));
+        CallServiceFunction function = new CallServiceFunction(mockHttpClient);
+
+        RuntimeException error = assertThrows(RuntimeException.class,
+                () -> function.evaluate(context, "rank", users, items));
+        assertEquals("User table must have exactly one row", error.getMessage());
+        verifyNoInteractions(mockHttpClient);
     }
 
     @Test

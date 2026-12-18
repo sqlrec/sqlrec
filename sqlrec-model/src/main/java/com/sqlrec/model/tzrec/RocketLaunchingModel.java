@@ -1,7 +1,6 @@
 package com.sqlrec.model.tzrec;
 
 import com.sqlrec.common.model.ModelConf;
-import com.sqlrec.common.model.ModelExportConf;
 import com.sqlrec.common.schema.FieldSchema;
 
 import java.util.List;
@@ -10,7 +9,9 @@ import java.util.Map;
 /** Native booster/light training with a single light prediction service. */
 public class RocketLaunchingModel extends TzrecModelBase {
     @Override
-    protected String getModelNameSuffix() { return "rocket_launching"; }
+    protected ModelType modelType() {
+        return ModelType.ROCKET_LAUNCHING;
+    }
 
     @Override
     public List<FieldSchema> getOutputFields(ModelConf model) {
@@ -19,7 +20,7 @@ public class RocketLaunchingModel extends TzrecModelBase {
 
     @Override
     public String checkModel(ModelConf model) {
-        String error = FeatureOptions.validate(model, FeatureOptions.ModelType.ROCKET_LAUNCHING);
+        String error = super.checkModel(model);
         if (error != null) return error;
         try {
             RocketLaunchingOptions.validate(model);
@@ -51,12 +52,4 @@ public class RocketLaunchingModel extends TzrecModelBase {
         config.append("        ").append(name).append("_mlp { hidden_units: [")
                 .append(RocketLaunchingOptions.hiddenUnits(widths)).append("] }\n");
     }
-
-    @Override
-    public List<String> getExportCheckpoints(ModelExportConf export) {
-        return List.of(export.getCheckpointName() + "_export");
-    }
-
-    @Override
-    public String getExportCleanPath(ModelExportConf export) { return null; }
 }
