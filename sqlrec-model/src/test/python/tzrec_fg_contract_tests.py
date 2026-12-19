@@ -16,12 +16,26 @@ from tzrec.protos import data_pb2, feature_pb2
 from tzrec_feature_assertions import assert_feature_tensors
 
 
-def parse(feature, column):
+def parse(feature, column, mode=Mode.PREDICT):
     features = create_features([feature], fg_mode=data_pb2.FG_NORMAL)
-    return DataParser(features, labels=[], mode=Mode.PREDICT, fg_threads=1).parse({"input": column})
+    return DataParser(features, labels=[], mode=mode, fg_threads=1).parse({"input": column})
 
 
 class FgContractTest(unittest.TestCase):
+    def test_integer_ids_match_training_with_a_digit_separator(self):
+        feature = feature_pb2.FeatureConfig(id_feature=feature_pb2.IdFeature(
+            feature_name="id", expression="item:input", num_buckets=1000,
+            embedding_dim=8, separator="1", default_value="7"))
+        spec = {"input": {"feature_type": "id_feature", "num_buckets": 1000, "separator": "1"}}
+        values = [213, -1, 999, 1000, None]
+        trained = parse(feature, pa.array(values, type=pa.int64()), Mode.TRAIN)
+        self.assertEqual(trained["id.values"].tolist(), [213, 0, 999, 0, 7])
+        for missing in (None, "", []):
+            rows = [{"input": value} for value in [*values[:-1], missing]]
+            served = parse(feature, json_to_array_map(rows, spec)["input"])
+            for key in ("id.values", "id.lengths"):
+                self.assertEqual(served[key].tolist(), trained[key].tolist())
+
     def test_log10_omitted_parameters_and_encoded_defaults(self):
         for normalizer, expected in (
                 ("method=log10", [0, 0, 0, 0, 1, 0.25]),

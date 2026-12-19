@@ -147,7 +147,7 @@ WideAndDeep, DeepFM and DSSM require exactly one `label_columns` entry. The labe
 
 | SQL type | Feature handling |
 |----------|------------------|
-| INT / INTEGER / BIGINT | Original ID in `[0, bucket_size)`; INT and INTEGER are aliases for the same integer type |
+| INT / INTEGER / BIGINT | Training and serving preserve IDs in `[0, bucket_size)` and map out-of-range IDs to zero. Only missing values use the configured default. INT and INTEGER are aliases. |
 | `VARCHAR` / `STRING` / `ARRAY<STRING>` | FarmHash ID; lists or separator-delimited strings |
 | FLOAT / DOUBLE | Continuous RawFeature converted to float32 |
 | `ARRAY<FLOAT>` / `ARRAY<DOUBLE>` | Fixed-size raw vector requiring `column.{name}.value_dim` |
@@ -159,7 +159,7 @@ Convert multivalue integer IDs to `ARRAY<STRING>`; `ARRAY<INT>` and `ARRAY<BIGIN
 | `column.{name}.bucket_size` | Positive ID/hash bucket count |
 | `column.{name}.embedding_dim` | Sparse embedding dimension: positive multiple of 4; MLP/AutoDis: positive |
 | `column.{name}.default_value` | ID default empty; a nonempty ID default is one token; raw default zero per dimension; separator-delimited vector defaults |
-| `column.{name}.separator` | Single ASCII character; default ASCII 29 (`\035`); multivalue strings and vector defaults |
+| `column.{name}.separator` | Single ASCII character, default ASCII 29 (`\035`). Splits multivalue strings and vector defaults. Integer IDs and individual ID array elements stay intact. |
 | `column.{name}.value_dim` | Required for float arrays; scalar floats must use 1 |
 | `column.{name}.normalizer` | Raw zscore, minmax, or log10 normalization |
 | `column.{name}.boundaries` | Comma-separated, finite, strictly increasing raw bucket boundaries; equality selects the right bucket |

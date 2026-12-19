@@ -141,7 +141,7 @@ WideAndDeep、DeepFM 和 DSSM 的 `label_columns` 必须是单个标签列。标
 
 | SQL 类型 | 处理方式 |
 |----------|----------|
-| INT / INTEGER / BIGINT | 保留原始 ID，必须在 `[0, bucket_size)` 范围内；INT 与 INTEGER 是同一整数类型 |
+| INT / INTEGER / BIGINT | 训练和推理均保留 `[0, bucket_size)` 内的 ID，越界 ID 映射到 0。只有缺失值使用配置的默认值。INT 与 INTEGER 等价 |
 | `VARCHAR` / `STRING` / `ARRAY<STRING>` | FarmHash ID，可使用字符串数组或按 separator 分隔的字符串 |
 | FLOAT / DOUBLE | 连续 RawFeature，推理使用 float32 |
 | `ARRAY<FLOAT>` / `ARRAY<DOUBLE>` | 固定维度连续向量，必须指定 `column.{name}.value_dim` |
@@ -153,7 +153,7 @@ WideAndDeep、DeepFM 和 DSSM 的 `label_columns` 必须是单个标签列。标
 | `column.{name}.bucket_size` | ID 桶数量，正整数；字符串列表示哈希桶数量 |
 | `column.{name}.embedding_dim` | ID/分桶特征的嵌入维度须为正数且为 4 的倍数；MLP/AutoDis 须为正数 |
 | `column.{name}.default_value` | ID 默认空，非空 ID 默认值始终是单个 token；连续特征默认 0，向量默认各维为 0，向量默认值用 separator 分隔 |
-| `column.{name}.separator` | 单个 ASCII 字符，默认 `\035`（ASCII 29）；用于分隔多值字符串与向量默认值 |
+| `column.{name}.separator` | 单个 ASCII 字符，默认 `\035`（ASCII 29）。用于拆分多值字符串与向量默认值。整数 ID 和数组中的单个 ID 不拆分 |
 | `column.{name}.value_dim` | 连续向量维度；连续标量必须为 1 |
 | `column.{name}.normalizer` | 连续特征支持 zscore、minmax、log10，见下例 |
 | `column.{name}.boundaries` | 连续特征的逗号分隔、严格递增有限边界；相等值进入右侧桶 |

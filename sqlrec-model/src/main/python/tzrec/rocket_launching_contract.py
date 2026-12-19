@@ -57,7 +57,7 @@ def validate_scripted_export(directory, contract):
     from tzrec.datasets.data_parser import DataParser
     from tzrec.features.feature import create_features
     from tzrec.utils import config_util
-    from request_data import json_to_array_map
+    from request_data import json_to_array_map, warmup_row
 
     root = Path(directory)
     config = config_util.load_pipeline_config(str(root / "pipeline.config"))
@@ -65,7 +65,7 @@ def validate_scripted_export(directory, contract):
         raise ValueError("Exported RocketLaunching pipeline does not match requested output contract")
     specs = {feature["expression"].split(":", 1)[1]: feature
              for feature in json.loads((root / "fg.json").read_text())["features"]}
-    row = {key: None if spec["feature_type"] == "raw_feature" else "0" for key, spec in specs.items()}
+    row = warmup_row(specs)
     parser = DataParser(create_features(list(config.feature_configs), config.data_config.fg_mode),
                         labels=[], sample_weights=[], mode=Mode.PREDICT, fg_threads=1)
     model = torch.jit.load(str(root / "scripted_model.pt"), map_location="cpu").eval()

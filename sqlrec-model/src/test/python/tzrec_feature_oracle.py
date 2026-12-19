@@ -1,9 +1,8 @@
 """Replay the serving-compatible ARM/x86 FG oracle against the C++ parser.
 
 Raw HTTP columns are numeric Arrow scalars/lists. Raw string training columns,
-scalar-list empty-default bucket inputs, Arrow-only type errors, empty HTTP
-batches and out-of-range integer IDs are outside this gate: SQL rejects the
-ambiguous scalar-list default and the native endpoint requires in-range IDs.
+scalar-list empty-default bucket inputs, Arrow-only type errors and empty HTTP
+batches are outside this gate.
 """
 
 import argparse
@@ -12,7 +11,6 @@ import copy
 import json
 import os
 from pathlib import Path
-import re
 import subprocess
 import sys
 import tempfile
@@ -40,17 +38,6 @@ def exclusion(case):
             if (case["types"][name].startswith("list<") and feature.get("value_dim", 1) == 1
                     and feature.get("boundaries") and not feature.get("default_value", "0")):
                 return "raw scalar list nulls differ from HTTP numeric scalars"
-        elif "num_buckets" in feature:
-            default = feature.get("default_value", "")
-            tokens = [default] if default else []
-            for value in case["data"][name]:
-                if isinstance(value, list):
-                    tokens.extend(value or ([default] if default else []))
-                elif value is not None and value != "":
-                    tokens.extend(str(value).split(feature.get("separator", "\x1d")) if isinstance(value, str) else [str(value)])
-            if any(not re.fullmatch(r"\s*[+-]?[0-9]+\s*", token)
-                   or not 0 <= int(token) < feature["num_buckets"] for token in tokens):
-                return "native strict integer ID range"
     return None
 
 
@@ -121,7 +108,8 @@ def main():
                         reference_values = {"values": baseline["dense_values"]} if dense else baseline
                         assert_feature_tensors(actual[name], reference_values, dense=dense, context=case["id"])
             checked.add(case["id"])
-    required = {"differential-log10_defaults", "differential-log10_default_fallback",
+    required = {"differential-int_out_of_range", "differential-int_string_out_of_range",
+                "differential-log10_defaults", "differential-log10_default_fallback",
                 "differential-log10_default_threshold", "multivalue-default-hash_bucket_size",
                 "multivalue-default-num_buckets", "differential-bucket_zero_boundary",
                 "differential-zscore_empty_bucket", "shared-column-mixed"}

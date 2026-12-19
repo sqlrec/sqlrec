@@ -56,6 +56,10 @@ def main():
         else:
             second["movie_id"] = 101
         cases = {"sql": [row], "batch2": [row, second], "metadata": [{**row, "rating": 1}]}
+        for feature in fg["features"]:
+            if "num_buckets" in feature:
+                key = feature["expression"].split(":", 1)[1]
+                cases[f"out_of_range_{key}"] = [{**row, key: value} for value in (-1, feature["num_buckets"])]
         for key in ["gender", "genres"]:
             if key in row:
                 cases[f"null_{key}"] = [{**row, key: None}]
@@ -108,8 +112,6 @@ def main():
                 first_key = next(iter(row))
                 invalid = [[], {}, [1], [True], [{k: v for k, v in row.items() if k != first_key}],
                            [{**row, first_key: True}], {first_key: [], "other": [1]}]
-                integer_key = "user_id" if "user_id" in row else "movie_id"
-                invalid += [[{**row, integer_key: -1}], [{**row, integer_key: 1000000}]]
                 for payload in invalid:
                     status, actual = request(url + "/predict", payload)
                     assert status == 400 and "error" in actual, (payload, status, actual)

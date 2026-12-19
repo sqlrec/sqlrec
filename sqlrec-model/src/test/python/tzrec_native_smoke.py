@@ -108,7 +108,10 @@ def main():
                 assert predict([{"input": 99}])[0] == 500
                 assert predict([{"input": 98}])[0] == 500
                 assert predict([{"input": 1}])[0] == 200
-                assert predict([{"input": -1}])[0] == 400
+                boundary_rows = [{"input": -1}, {"input": 100}, {"input": "101"}]
+                status, boundary_output = predict(boundary_rows)
+                assert status == 200 and boundary_output["half"] == [0., 0., 0.]
+                assert predict([{"input": "1\x1d\x1d2"}])[0] == 400
                 assert predict({"input": [], "other": [1]})[0] == 400
                 with socket.socket() as listener:
                     listener.bind(("127.0.0.1", 0))
@@ -132,6 +135,9 @@ def main():
             assert client.post("/predict", json=[{"input": 99}]).status_code == 500
             assert client.post("/predict", json=[{"input": 98}]).status_code == 500
             assert client.post("/predict", json=[{"input": 1}]).status_code == 200
+            response = client.post("/predict", json=boundary_rows)
+            assert response.status_code == 200 and response.get_json() == boundary_output
+            assert client.post("/predict", json=[{"input": "1\x1d\x1d2"}]).status_code == 400
             assert client.post("/predict", data="{", content_type="application/json").status_code == 400
             assert client.post("/predict", data="[]", content_type="text/plain").status_code == 400
         print("Python FP16/BF16/integer/bool serialization and HTTP smoke test passed")

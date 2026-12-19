@@ -35,6 +35,45 @@ def parse_request_data(request_data: Any) -> list[dict[str, Any]]:
     raise ValueError("Input data must be a list of JSON objects or a map with string keys and list values")
 
 
+def warmup_row(input_specs: dict[str, dict]) -> dict[str, Any]:
+    # A string "0" would be split when the configured separator is "0".
+    return {key: None if spec["feature_type"] == "raw_feature" else 0 for key, spec in input_specs.items()}
+
+
+def _id_array(key: str, values: list[Any], spec: dict) -> Array:
+    # Keep integer columns numeric, as in Parquet. FG splits string inputs.
+    if "num_buckets" in spec and all(
+        value is None or (type(value) is int and -(2**63) <= value < 2**63)
+        for value in values
+    ):
+        return pa.array(values, type=pa.int64())
+
+    separator = spec.get("separator", "\x1d")
+    if all(value is None or (isinstance(value, str) and separator not in value) for value in values):
+        return pa.array(values, type=pa.string())
+
+    # In mixed batches only string scalars are delimited. List elements are already tokens.
+    ids = []
+    for value in values:
+        if value is None or value == "" or value == []:
+            ids.append(None if value is None else [])
+            continue
+        if type(value) is int:
+            if not -(2**63) <= value < 2**64:
+                raise ValueError(f"{key}: ID is outside the JSON integer range")
+            tokens = [str(value)]
+        elif isinstance(value, str):
+            tokens = value.split(separator)
+        elif isinstance(value, list):
+            tokens = value
+        else:
+            raise ValueError(f"{key}: expected an integer, string or string list")
+        if any(not isinstance(token, str) or not token for token in tokens):
+            raise ValueError(f"{key}: IDs must be nonempty strings")
+        ids.append(tokens)
+    return pa.array(ids, type=pa.list_(pa.string()))
+
+
 def json_to_array_map(
     data: list[dict[str, Any]], input_specs: dict[str, dict],
 ) -> dict[str, Array]:
@@ -78,22 +117,5 @@ def json_to_array_map(
                 normalized.append(converted[0] if dim == 1 else converted)
             result[key] = pa.array(normalized, type=pa.float32() if dim == 1 else pa.list_(pa.float32()))
             continue
-        scalar = []
-        has_list = any(isinstance(value, list) for value in values)
-        for value in values:
-            if value is None or value == "" or value == []:
-                scalar.append(None if value is None else [] if has_list else "")
-                continue
-            tokens = value if isinstance(value, list) else [value]
-            if any(isinstance(token, bool) or not isinstance(token, (int, str)) for token in tokens):
-                raise ValueError(f"{key}: expected an integer, string or string list")
-            if isinstance(value, list) and any(not isinstance(token, str) or not token for token in tokens):
-                raise ValueError(f"{key}: list IDs must be nonempty strings")
-            if any(isinstance(token, int) and not -(2**63) <= token < 2**64 for token in tokens):
-                raise ValueError(f"{key}: ID is outside the JSON integer range")
-            if has_list:
-                scalar.append(value if isinstance(value, list) else str(value).split(spec.get("separator", "\x1d")))
-            else:
-                scalar.append(str(value))
-        result[key] = pa.array(scalar, type=pa.list_(pa.string()) if has_list else pa.string())
+        result[key] = _id_array(key, values, spec)
     return result

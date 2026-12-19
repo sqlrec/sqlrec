@@ -77,7 +77,7 @@ class TzrecRequestTest(unittest.TestCase):
         arrays = json_to_array_map([{"id": 1, "price": 1.25, "metadata": {}},
                                    {"id": "2", "price": None, "metadata": "text"}], input_specs=specs)
         self.assertEqual(set(arrays), {"id", "price"})
-        self.assertEqual(arrays["id"].to_pylist(), ["1", "2"])
+        self.assertEqual(arrays["id"].to_pylist(), [["1"], ["2"]])
         self.assertEqual(arrays["price"].type, pa.float32())
         self.assertEqual(arrays["price"].to_pylist(), [1.25, None])
 
@@ -99,6 +99,32 @@ class TzrecRequestTest(unittest.TestCase):
         specs = {"tags": {"feature_type": "id_feature"}}
         arrays = json_to_array_map([{"tags": ["a", "b"]}, {"tags": "c\x1dd"}, {"tags": None}], input_specs=specs)
         self.assertEqual(arrays["tags"].to_pylist(), [["a", "b"], ["c", "d"], None])
+
+    def test_digit_separator_only_splits_strings(self):
+        specs = {"tags": {"feature_type": "id_feature", "separator": "1"}}
+        rows = [{"tags": value} for value in (213, "213", ["213", "a"], None)]
+        self.assertEqual(json_to_array_map(rows, specs)["tags"].to_pylist(),
+                         [["213"], ["2", "3"], ["213", "a"], None])
+
+    def test_integer_ids_keep_the_training_column_type(self):
+        specs = {"id": {"feature_type": "id_feature", "num_buckets": 1000, "separator": "1"}}
+        values = [213, -1, 1000, 2**63 - 1, None]
+        column = json_to_array_map([{"id": value} for value in values], specs)["id"]
+        self.assertEqual(column.type, pa.int64())
+        self.assertEqual(column.to_pylist(), values)
+
+    def test_warmup_id_is_one_token_even_when_zero_is_the_separator(self):
+        specs = {"id": {"feature_type": "id_feature", "num_buckets": 100, "separator": "0"},
+                 "tags": {"feature_type": "id_feature", "hash_bucket_size": 100, "separator": "0"}}
+        columns = json_to_array_map([REQUEST_DATA["warmup_row"](specs)], specs)
+        self.assertEqual(columns["id"].to_pylist(), [0])
+        self.assertEqual(columns["tags"].to_pylist(), [["0"]])
+
+    def test_invalid_id_tokens_are_rejected_before_fg(self):
+        specs = {"id": {"feature_type": "id_feature", "num_buckets": 100, "separator": "|"}}
+        for value in (True, 1.5, 2**64, "|1", "1||2", "1|", ["1", ""], [1]):
+            with self.subTest(value=value), self.assertRaises(ValueError):
+                json_to_array_map([{"id": value}], specs)
 
 
 if __name__ == "__main__":

@@ -11,7 +11,7 @@ import pyarrow as pa
 from pyarrow import Array
 from werkzeug.exceptions import HTTPException
 
-from request_data import json_to_array_map, parse_request_data
+from request_data import json_to_array_map, parse_request_data, warmup_row
 
 from tzrec.datasets.data_parser import DataParser
 from tzrec.features.feature import create_features
@@ -64,8 +64,7 @@ def _init_model(scripted_model_path: str) -> None:
         mode=Mode.PREDICT,
         fg_threads=1,
     )
-    warmup = {key: None if spec["feature_type"] == "raw_feature" else "0" for key, spec in input_specs.items()}
-    parsed = data_parser.parse(json_to_array_map([warmup], input_specs=input_specs))
+    parsed = data_parser.parse(json_to_array_map([warmup_row(input_specs)], input_specs))
     with torch.inference_mode():
         warmup_outputs = model({key: value.to(device) for key, value in parsed.items()}, device)
         if contract is not None:

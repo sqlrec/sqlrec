@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cerrno>
 #include <cctype>
 #include <algorithm>
 #include <cmath>
@@ -187,7 +188,7 @@ public:
 
     json warmup_row() const {
         json row = json::object();
-        for (const auto& feature : features_) row[feature.input_name] = feature.raw ? json(nullptr) : json("0");
+        for (const auto& feature : features_) row[feature.input_name] = feature.raw ? json(nullptr) : json(0);
         return row;
     }
 
@@ -292,19 +293,18 @@ private:
                                                  feature.bucket_count));
             return;
         }
-        int64_t id;
-        try {
-            size_t end = 0;
-            id = std::stoll(value, &end, 10);
-            while (end < value.size() && std::isspace(static_cast<unsigned char>(value[end]))) ++end;
-            if (end != value.size()) fail(feature.name, "expected an integer ID: " + value);
-        } catch (const std::exception&) {
+        char* tail = nullptr;
+        errno = 0;
+        const auto id = std::strtoll(value.c_str(), &tail, 10);
+        const bool overflow = errno == ERANGE;
+        const auto end = value.c_str() + value.size();
+        if (tail == value.c_str()) fail(feature.name, "expected an int64 ID: " + value);
+        while (tail < end && std::isspace(static_cast<unsigned char>(*tail))) ++tail;
+        if (tail != end) {
             fail(feature.name, "expected an int64 ID: " + value);
         }
-        if (id < 0 || static_cast<uint64_t>(id) >= feature.bucket_count) {
-            fail(feature.name, "ID outside [0, " + std::to_string(feature.bucket_count) + "): " + value);
-        }
-        output.push_back(id);
+        // FG maps out-of-range IDs to zero. Only missing inputs use the default.
+        output.push_back(overflow || id < 0 || static_cast<uint64_t>(id) >= feature.bucket_count ? 0 : id);
     }
 
     static void encode(const Feature& feature, const json& value, std::vector<int64_t>& output) {

@@ -185,16 +185,16 @@ void test_input_edges() {
     parsed = ids.parse(json::array({{{"input", " 0 | +99 \t"}}}));
     require(parsed[0].values == std::vector<int64_t>({0, 99}) && parsed[0].lengths == std::vector<int32_t>({2}),
             "separator and integer whitespace");
-    for (const json value : {json("|1"), json("1|"), json("1||2"), json("oops"),
-             json(UINT64_MAX), json::object(), json::array({1})}) {
+    for (const json value : {json("|1"), json("1|"), json("1||2"), json("oops"), json("1.2"),
+             json("9223372036854775808x"), json::object(), json::array({1})}) {
         rejects([&] { ids.parse(json::array({{{"input", value}}})); }, "Feature 'encoded'");
     }
     cfg = config("num_buckets");
     cfg["features"][0]["num_buckets"] = INT64_MAX;
     tzrec::FeatureParser large_ids(cfg);
-    parsed = large_ids.parse(json::array({{{"input", std::to_string(INT64_MAX - 1)}}}));
-    require(parsed[0].values == std::vector<int64_t>({INT64_MAX - 1}), "maximum bucket count");
-    rejects([&] { large_ids.parse(json::array({{{"input", std::to_string(INT64_MAX)}}})); }, "ID outside");
+    parsed = large_ids.parse(json::array({{{"input", std::to_string(INT64_MAX - 1)}},
+                 {{"input", std::to_string(INT64_MAX)}}, {{"input", UINT64_MAX}}}));
+    require(parsed[0].values == std::vector<int64_t>({INT64_MAX - 1, 0, 0}), "maximum bucket count");
     unsetenv("USE_FARM_HASH_TO_BUCKETIZE");
     tzrec::FeatureParser default_hash(config("hash_bucket_size"));
     setenv("USE_FARM_HASH_TO_BUCKETIZE", "TrUe", 1);
@@ -254,8 +254,11 @@ void test_id_defaults() {
             parsed[0].lengths == std::vector<int32_t>({2, 1, 1, 1, 1}), "hash default is one token");
     cfg = config("num_buckets", "1");
     cfg["features"][0]["separator"] = "1";
-    parsed = tzrec::FeatureParser(cfg).parse(json::array({{{"input", "2"}}, {{"input", nullptr}}}));
-    require(parsed[0].values == std::vector<int64_t>({2, 1}), "default containing separator is not split");
+    parsed = tzrec::FeatureParser(cfg).parse(json::array({{{"input", 21}}, {{"input", "213"}},
+                 {{"input", nullptr}}, {{"input", -1}}, {{"input", 100}}, {{"input", json::array({"99", "101"})}}}));
+    require(parsed[0].values == std::vector<int64_t>({21, 2, 3, 1, 0, 0, 99, 0}) &&
+            parsed[0].lengths == std::vector<int32_t>({1, 2, 1, 1, 1, 2}),
+            "only strings split, missing IDs use the default and out-of-range IDs use zero");
 }
 
 void test_mixed_features_and_warmup() {
@@ -277,7 +280,7 @@ void test_mixed_features_and_warmup() {
     require(parsed[2].values == std::vector<int64_t>({2, 1}) && parsed[2].lengths == std::vector<int32_t>({1, 1}),
             "mixed bucket rows");
     auto warmup = parser.warmup_row();
-    require(warmup == json({{"input", "0"}, {"vector", nullptr}, {"score", nullptr}}), "warmup input mapping");
+    require(warmup == json({{"input", 0}, {"vector", nullptr}, {"score", nullptr}}), "warmup input mapping");
     parsed = parser.parse(json::array({warmup}));
     require(parsed[0].values == std::vector<int64_t>({0}) && parsed[0].lengths == std::vector<int32_t>({1}), "warmup ID");
     require_dense(parsed[1], 2, {1, 2}, "warmup dense default");
@@ -377,9 +380,6 @@ int main(int argc, char** argv) {
         setenv("USE_FARM_HASH_TO_BUCKETIZE", "false", 1);
         rejects([&] { tzrec::FeatureParser hashed(config("hash_bucket_size")); });
         setenv("USE_FARM_HASH_TO_BUCKETIZE", "true", 1);
-        for (const json value : {json(-1), json(100), json("9223372036854775808"), json("1.2")}) {
-            rejects([&] { integer.parse(json::array({{{"input", value}}})); });
-        }
         auto empty = integer.parse(json::array({{{"input", nullptr}}, {{"input", json::array()}}}));
         require(empty[0].values.empty() && empty[0].lengths == std::vector<int32_t>({0, 0}), "all empty column");
         auto list = integer.parse(json::array({{{"input", json::array({"0", "99"})}}}));
@@ -397,7 +397,8 @@ int main(int argc, char** argv) {
             invalid["features"][0]["num_buckets"] = bucket;
             rejects([&] { tzrec::FeatureParser parser(invalid); });
         }
-        rejects([&] { tzrec::FeatureParser parser(config("num_buckets", "100")); });
+        auto fallback = tzrec::FeatureParser(config("num_buckets", "100")).parse(json::array({{{"input", nullptr}}}));
+        require(fallback[0].values == std::vector<int64_t>({0}), "FG also bucketizes the missing ID default");
         rejects([&] { integer.parse(json::array({1})); });
         rejects([&] { integer.parse(json::array()); });
         auto duplicate = config("num_buckets");
