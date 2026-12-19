@@ -267,6 +267,16 @@ class JdbcFilterBuilderTest {
     }
 
     @Test
+    void rejectsUnknownFunctionsWithAnArrayContainsPrefix() {
+        var function = new SqlFunction("ARRAY_CONTAINS_EXTRA", SqlKind.OTHER_FUNCTION,
+                ReturnTypes.BOOLEAN, null, OperandTypes.ANY_ANY, SqlFunctionCategory.USER_DEFINED_FUNCTION);
+        RexNode name = rexBuilder.makeInputRef(typeFactory.createSqlType(SqlTypeName.VARCHAR), 1);
+        RexNode filter = rexBuilder.makeCall(function, name, rexBuilder.makeLiteral("a"));
+        assertThrows(UnsupportedOperationException.class,
+                () -> JdbcFilterBuilder.build(List.of(filter), sqlFieldSchemas, PG_URL));
+    }
+
+    @Test
     public void testBuildSqlFilter_ArrayContainsAllWithArrayConstructor() {
         List<FieldSchema> arrayFieldSchemas = Collections.singletonList(
                 new FieldSchema("tags", "ARRAY")
@@ -318,17 +328,15 @@ class JdbcFilterBuilderTest {
     }
 
     @Test
-    public void testBuildSqlFilter_LeavesUnsupportedOperandToCalcite() {
-        // A nested arithmetic call is evaluated by the residual Calcite filter.
+    public void rejectsUnsupportedOperand() {
         RexInputRef ref0 = rexBuilder.makeInputRef(typeFactory.createSqlType(SqlTypeName.INTEGER), 0);
         RexNode plus = rexBuilder.makeCall(SqlStdOperatorTable.PLUS, ref0,
                 rexBuilder.makeExactLiteral(new java.math.BigDecimal(1)));
         RexNode filter = rexBuilder.makeCall(SqlStdOperatorTable.EQUALS, plus,
                 rexBuilder.makeExactLiteral(new java.math.BigDecimal(2)));
 
-        JdbcStatement result = JdbcFilterBuilder.build(List.of(filter), sqlFieldSchemas, PG_URL);
-        assertEquals("", result.getSql());
-        assertTrue(result.getParameters().isEmpty());
+        assertThrows(UnsupportedOperationException.class,
+                () -> JdbcFilterBuilder.build(List.of(filter), sqlFieldSchemas, PG_URL));
     }
 
     @Test
@@ -343,17 +351,18 @@ class JdbcFilterBuilderTest {
 
 
     @Test
-    void dropsUnsupportedCompositeWithoutLeakingParameters() {
+    void rejectsIncompleteFiltersInsteadOfBuildingAPartialWhereClause() {
         RexNode id = rexBuilder.makeInputRef(typeFactory.createSqlType(SqlTypeName.INTEGER), 0);
         RexNode one = rexBuilder.makeExactLiteral(java.math.BigDecimal.ONE);
         RexNode supported = rexBuilder.makeCall(SqlStdOperatorTable.EQUALS, id, one);
         RexNode unsupported = rexBuilder.makeCall(SqlStdOperatorTable.EQUALS,
                 rexBuilder.makeCall(SqlStdOperatorTable.PLUS, id, one), one);
-        for (SqlOperator operator : List.of(SqlStdOperatorTable.AND, SqlStdOperatorTable.OR)) {
-            RexNode composite = rexBuilder.makeCall(operator, supported, unsupported);
-            JdbcStatement result = JdbcFilterBuilder.build(List.of(composite, supported), sqlFieldSchemas, PG_URL);
-            assertEquals("id = ?", result.getSql());
-            assertEquals(List.of(java.math.BigDecimal.ONE), result.getParameters());
+        for (RexNode filter : List.of(unsupported,
+                rexBuilder.makeCall(SqlStdOperatorTable.AND, supported, unsupported),
+                rexBuilder.makeCall(SqlStdOperatorTable.OR, supported, unsupported),
+                rexBuilder.makeCall(SqlStdOperatorTable.NOT, unsupported))) {
+            assertThrows(UnsupportedOperationException.class,
+                    () -> JdbcSqlBuilder.select(PG_URL, "users", sqlFieldSchemas, List.of(supported, filter)));
         }
     }
 

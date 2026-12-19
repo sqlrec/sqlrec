@@ -10,9 +10,11 @@ import org.apache.calcite.rex.RexLiteral;
 import org.apache.calcite.rex.RexNode;
 import org.apache.calcite.rex.RexUtil;
 import org.apache.calcite.sql.SqlKind;
+import org.apache.calcite.sql.fun.SqlStdOperatorTable;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 import java.util.stream.Collectors;
 
 /** Translates Calcite predicates into parameterized JDBC SQL fragments. */
@@ -41,21 +43,11 @@ public final class JdbcFilterBuilder {
             if (filters == null || filters.isEmpty()) {
                 return "";
             }
-            List<String> expressions = new ArrayList<>();
-            for (RexNode filter : filters) {
-                int parameterCount = parameters.size();
-                try {
-                    expressions.add(build(filter));
-                } catch (UnsupportedOperationException e) {
-                    // The scan rule retains the full predicate in Calcite. Skip the whole
-                    // predicate, including any parameters already collected from its branches.
-                    parameters.subList(parameterCount, parameters.size()).clear();
-                }
+            if (filters.size() == 1) {
+                return build(filters.get(0));
             }
-            return expressions.size() == 1
-                    ? expressions.get(0)
-                    : expressions.stream().map(expression -> "(" + expression + ")")
-                            .collect(Collectors.joining(" AND "));
+            return filters.stream().map(filter -> "(" + build(filter) + ")")
+                    .collect(Collectors.joining(" AND "));
         }
 
         private String build(RexNode node) {
@@ -63,7 +55,7 @@ public final class JdbcFilterBuilder {
                 return operand(node);
             }
             if (!(node instanceof RexCall)) {
-                throw new UnsupportedOperationException("Unsupported filter: " + node);
+                throw new UnsupportedOperationException("Unsupported JDBC filter: " + node);
             }
             RexCall call = (RexCall) node;
             if (call.isA(SqlKind.AND) || call.isA(SqlKind.OR)) {
@@ -74,8 +66,9 @@ public final class JdbcFilterBuilder {
                         .collect(Collectors.joining(delimiter));
             }
             String operator = call.getOperator().getName();
-            if (operator.toLowerCase().startsWith("array_contains")) {
-                return buildArrayFunction(call, operator.toLowerCase());
+            if (operator.equalsIgnoreCase("array_contains") || operator.equalsIgnoreCase("array_contains_all")
+                    || operator.equalsIgnoreCase("array_contains_any")) {
+                return buildArrayFunction(call, operator.toLowerCase(Locale.ROOT));
             }
             if (call.isA(SqlKind.SEARCH)) {
                 return build(RexUtil.expandSearch(new RexBuilder(new JavaTypeFactoryImpl()), null, call));
@@ -103,9 +96,13 @@ public final class JdbcFilterBuilder {
                         break;
                 }
             }
+            if (call.isA(SqlKind.LIKE) && call.getOperands().size() == 3) {
+                return operand(call.getOperands().get(0)) + " " + operator + " "
+                        + operand(call.getOperands().get(1)) + " ESCAPE " + operand(call.getOperands().get(2));
+            }
             if (call.getOperands().size() != 2
                     || !(SqlKind.COMPARISON.contains(call.getKind()) || call.isA(SqlKind.LIKE))) {
-                throw new UnsupportedOperationException("Unsupported filter: " + call);
+                throw new UnsupportedOperationException("Unsupported JDBC filter: " + call);
             }
             return operand(call.getOperands().get(0)) + " " + operator + " "
                     + operand(call.getOperands().get(1));
@@ -132,12 +129,16 @@ public final class JdbcFilterBuilder {
                 parameters.add(CalciteValueUtils.toJava(literal.getValue3(), literal.getType().getSqlTypeName()));
                 return "?";
             }
-            if (node.isA(SqlKind.ARRAY_VALUE_CONSTRUCTOR)) {
-                return ((RexCall) node).getOperands().stream()
-                        .map(this::operand)
-                        .collect(Collectors.joining(", "));
+            if (node instanceof RexCall) {
+                RexCall call = (RexCall) node;
+                if (call.getOperator().equals(SqlStdOperatorTable.CHAR_LENGTH)) {
+                    return "CHAR_LENGTH(" + operand(call.getOperands().get(0)) + ")";
+                }
+                if (call.isA(SqlKind.ARRAY_VALUE_CONSTRUCTOR)) {
+                    return call.getOperands().stream().map(this::operand).collect(Collectors.joining(", "));
+                }
             }
-            throw new UnsupportedOperationException("Unsupported operand kind: " + node.getKind());
+            throw new UnsupportedOperationException("Unsupported JDBC filter operand: " + node);
         }
     }
 }

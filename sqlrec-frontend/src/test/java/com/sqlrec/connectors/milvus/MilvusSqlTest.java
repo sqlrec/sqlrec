@@ -642,7 +642,7 @@ class MilvusSqlTest {
     }
 
     @Test
-    void scanKeepsBothSidesOfOrWhenOneCannotBePushedDown() throws Exception {
+    void scanRejectsPartialOrAndKeepsBothSidesWhenSupported() throws Exception {
         CalciteSchema schema = vectorSchema();
         String sql = """
                 SELECT id FROM candidates
@@ -654,8 +654,14 @@ class MilvusSqlTest {
         assertTrue(physical.contains("FilterableTableScan(table=[[default, candidates]]"), physical);
         assertTrue(physical.contains("$condition="), physical);
         assertTrue(physical.contains("CHAR_LENGTH"), physical);
-        assertEquals(List.of(101L, 102L, 202L), plan.bind(new ExecuteContextImpl(schema)).toList()
-                .stream().map(row -> row[0]).toList());
+        new SqlTestCase(sql).setExpectedRootCause(new UnsupportedOperationException("CHAR_LENGTH")).test(schema);
+
+        // The supported OR must include Alpha from the second branch as well as both featured rows.
+        ConnectorSqlMatrix.check(schema, """
+                SELECT id FROM candidates
+                WHERE array_contains(genres, 'featured') OR (title = 'Alpha' AND id < 150)
+                ORDER BY id
+                """, 101L, 102L, 202L);
     }
 
     @Test
@@ -809,7 +815,8 @@ class MilvusSqlTest {
             var schema = ConnectorSqlMatrix.schema(new MilvusCalciteTable(config));
             ConnectorSqlMatrix.seed(schema, keyType, true);
             if (keyType == KeyType.BIGINT) {
-                ConnectorSqlMatrix.assertFilters(schema, false);
+                ConnectorSqlMatrix.assertFilters(schema, false,
+                        ConnectorSqlMatrix.LENGTH_OR, ConnectorSqlMatrix.ESCAPED_LIKE);
             }
             ConnectorSqlMatrix.assertJoins(schema, keyType, false);
         } finally {
@@ -1110,6 +1117,10 @@ class MilvusSqlTest {
                         .test(schema);
                 return;
             } catch (AssertionError failure) {
+                // Retry stale reads only. A failed SQL statement cannot establish visibility.
+                if (failure.getCause() != null) {
+                    throw failure;
+                }
                 lastFailure = failure;
             }
             Thread.sleep(VISIBILITY_POLL_INTERVAL_MILLIS);

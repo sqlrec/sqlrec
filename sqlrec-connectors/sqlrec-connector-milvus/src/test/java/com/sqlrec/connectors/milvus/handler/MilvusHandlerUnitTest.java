@@ -113,30 +113,16 @@ public class MilvusHandlerUnitTest {
     }
 
     @Test
-    public void testScanUsesMatchAllFilterWhenPredicateCannotBePushedDown() {
-        QueryResp queryResp = mock(QueryResp.class);
-        when(queryResp.getQueryResults()).thenReturn(Collections.emptyList());
-        when(mockClient.query(any(QueryReq.class))).thenReturn(queryResp);
-
+    public void rejectsUnsupportedScanBeforeQueryingMilvus() {
         JavaTypeFactoryImpl typeFactory = new JavaTypeFactoryImpl();
         RexBuilder rexBuilder = new RexBuilder(typeFactory);
-        RexNode id = rexBuilder.makeInputRef(
-                typeFactory.createSqlType(SqlTypeName.BIGINT), 0);
-        RexNode computed = rexBuilder.makeCall(
-                SqlStdOperatorTable.PLUS,
-                id,
-                rexBuilder.makeExactLiteral(java.math.BigDecimal.ONE));
-        RexNode filter = rexBuilder.makeCall(
-                SqlStdOperatorTable.GREATER_THAN,
-                computed,
-                rexBuilder.makeExactLiteral(java.math.BigDecimal.TEN));
+        RexNode name = rexBuilder.makeInputRef(typeFactory.createSqlType(SqlTypeName.VARCHAR), 1);
+        RexNode length = rexBuilder.makeCall(SqlStdOperatorTable.CHAR_LENGTH, name);
+        RexNode filter = rexBuilder.makeCall(SqlStdOperatorTable.GREATER_THAN, length,
+                rexBuilder.makeExactLiteral(BigDecimal.TEN));
 
-        assertTrue(handler.scan(Collections.singletonList(filter)).isEmpty());
-
-        org.mockito.ArgumentCaptor<QueryReq> captor =
-                org.mockito.ArgumentCaptor.forClass(QueryReq.class);
-        verify(mockClient).query(captor.capture());
-        assertEquals("id IS NOT NULL", captor.getValue().getFilter());
+        assertThrows(UnsupportedOperationException.class, () -> handler.scan(List.of(filter)));
+        verify(mockClient, never()).query(any(QueryReq.class));
     }
 
     @Test

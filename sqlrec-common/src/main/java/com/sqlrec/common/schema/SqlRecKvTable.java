@@ -53,6 +53,7 @@ public abstract class SqlRecKvTable extends SqlRecTable implements ModifiableTab
         }
     }
 
+    /** Apply every supplied filter or throw UnsupportedOperationException before querying the store. */
     protected abstract Enumerable<Object[]> scanImpl(List<RexNode> filters);
 
     @Override

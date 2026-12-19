@@ -8,6 +8,14 @@ SQLRec provides multiple built-in connectors for connecting to different data st
 
 If you are new to creating and using data-source tables, start with [Connecting Data Sources](../../guides/data-sources.md).
 
+### Scan filters
+
+JDBC, MongoDB, and Milvus translate all filters supplied to a table scan. If any predicate cannot be translated, the connector throws `UnsupportedOperationException` before querying the store. This includes predicates nested under `AND`, `OR`, or `NOT`. An unfiltered scan can still read the entire table.
+
+If a scan filter in a correlated subquery still references an outer row (such as `p.category` in `i.category = p.category`), SQLRec passes the complete filter to the connector. The connector rejects the filter if it cannot resolve the reference.
+
+Calcite rechecks the full predicate for ordinary queries. Non-key KV joins use the scan results directly. [`IGNORE_JOIN_QUERY_EXCEPTION`](../../guides/exception-recovery.md) still controls how joins handle query exceptions.
+
 ### Query Caching
 
 Redis, JDBC, and MongoDB support primary-key query caching. `cache-ttl` controls expiration and `max-cache-size` controls capacity; setting either to 0 disables caching. Writes outside SQLRec become visible to an existing cache after TTL expiry. Shorten the TTL or disable caching when freshness is more important.
@@ -270,7 +278,7 @@ CREATE TABLE user_behavior (
 
 **Notes**:
 - MongoDB connector supports complex filter conditions including AND, OR, equals, not equals, greater than, less than, etc.
-- Filter conditions that cannot be pushed down will be handled by Calcite in memory
+- For comparisons with temporal literals, `DATE` matches a UTC calendar day, `TIME` compares milliseconds since midnight, and timestamps use BSON Date milliseconds. Column-to-column comparisons of `DATE` or `TIME` are unsupported.
 - MongoClient instances are shared for the same URI
 - Upsert operations automatically determine insert or update based on primary key
 - `UPDATE` matches documents by their original primary key and uses `$set` on the fields named in SQL SET. It can change a lookup key stored in an ordinary field. MongoDB's native `_id` is immutable. If a batch fails, earlier successful writes may already have taken effect

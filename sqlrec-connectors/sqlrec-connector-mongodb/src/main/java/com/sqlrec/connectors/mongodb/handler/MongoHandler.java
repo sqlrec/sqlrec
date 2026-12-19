@@ -38,8 +38,8 @@ public class MongoHandler implements Serializable {
     }
 
     public List<Object[]> scan(List<RexNode> filters) {
-        MongoCollection<Document> collection = getCollection();
         Bson query = filterTranslator.buildQuery(filters);
+        MongoCollection<Document> collection = getCollection();
         List<Object[]> rows = new ArrayList<>();
         try (MongoCursor<Document> cursor = collection.find(query).iterator()) {
             while (cursor.hasNext()) {
@@ -225,7 +225,7 @@ public class MongoHandler implements Serializable {
         }
     }
 
-    private static Object toBson(Object value, SqlTypeName type) {
+    static Object toBson(Object value, SqlTypeName type) {
         if (value == null) {
             return null;
         }

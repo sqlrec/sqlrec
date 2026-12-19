@@ -8,6 +8,14 @@ SQLRec 提供了多种内置连接器，用于连接不同的数据存储系统�
 
 如果还不熟悉数据源的创建和使用方式，请先阅读[接入数据源](../../guides/data-sources.md)。
 
+### 扫描过滤
+
+JDBC、MongoDB 和 Milvus 扫描表时会翻译传入的全部过滤条件。任一条件无法翻译，连接器会在查询数据源前抛出 `UnsupportedOperationException`。这也适用于 `AND`、`OR`、`NOT` 内的子条件。没有传入过滤条件时，仍可扫描整张表。
+
+如果相关子查询的扫描条件仍引用外层行（如 `i.category = p.category` 中的 `p.category`），SQLRec 会保留完整条件。连接器无法解析该引用时会直接报错。
+
+普通查询仍由 Calcite 复核完整条件。非主键 KV JOIN 直接使用连接器的扫描结果，查询异常仍按 [`IGNORE_JOIN_QUERY_EXCEPTION`](../../guides/exception-recovery.md) 处理。
+
 ### 查询缓存
 
 Redis、JDBC、MongoDB 支持主键查询缓存，`cache-ttl` 控制过期时间，`max-cache-size` 控制容量；任一参数设为 0 即关闭。SQLRec 之外的写入要等 TTL 才会被当前缓存看到，需要更及时的数据时可缩短 TTL 或关闭缓存。
@@ -270,7 +278,7 @@ CREATE TABLE user_behavior (
 
 **注意事项**：
 - MongoDB 连接器支持复杂过滤条件，包括 AND、OR、等于、不等于、大于、小于等
-- 无法下推的过滤条件将由 Calcite 在内存中处理
+- 比较列和时间常量时，`DATE` 按 UTC 自然日匹配，`TIME` 只比较当天的毫秒数，时间戳按 BSON Date 的毫秒值比较。暂不支持两列之间的 `DATE` 或 `TIME` 比较。
 - Upsert 操作基于主键自动判断插入或更新
 - `UPDATE` 按旧主键匹配文档，`$set` 只包含 SQL SET 指定的字段。可以修改普通字段上的查找键。MongoDB 原生 `_id` 保持不变。批内失败时，之前成功的写入可能已经生效
 - 行为记录使用 `event_id` 作为主键；若改用 `user_id`，同一用户的后续写入会替换已有记录

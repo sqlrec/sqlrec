@@ -355,7 +355,7 @@ class JdbcSqlTest {
     }
 
     @Test
-    void preservesSingleKeyFullJoinAndCorrelatedExists() throws Exception {
+    void preservesSingleKeyFullJoinAndRejectsCorrelatedScanFilters() throws Exception {
         JdbcConfig config = itemsConfig("join_semantics");
         try (var connection = DriverManager.getConnection(config.url);
              var statement = connection.createStatement()) {
@@ -383,14 +383,15 @@ class JdbcSqlTest {
             ConnectorSqlMatrix.assertCannotPlan(schema, """
                     SELECT p.id FROM probes p WHERE p.category NOT IN (SELECT i.category FROM items i WHERE i.id = -1)
                     """);
-            assertQuery(schema, """
-                    SELECT p.id FROM probes p WHERE EXISTS (SELECT 1 FROM items i WHERE i.category = p.category)
-                    ORDER BY p.id
-                    """, List.of(1, 2));
-            assertQuery(schema, """
-                    SELECT p.id FROM probes p WHERE NOT EXISTS (SELECT 1 FROM items i WHERE i.category = p.category)
-                    ORDER BY p.id
-                    """, List.of(3, 4));
+            for (String predicate : List.of("EXISTS", "NOT EXISTS")) {
+                String sql = """
+                        SELECT p.id FROM probes p
+                        WHERE %s (SELECT 1 FROM items i WHERE i.category = p.category)
+                        ORDER BY p.id
+                        """.formatted(predicate);
+                var error = assertThrows(UnsupportedOperationException.class, () -> execute(schema, sql), sql);
+                assertTrue(error.getMessage().contains("Unsupported JDBC filter operand: $cor"), error::getMessage);
+            }
         }
     }
 

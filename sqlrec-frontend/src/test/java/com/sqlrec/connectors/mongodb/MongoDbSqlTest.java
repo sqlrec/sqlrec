@@ -326,7 +326,7 @@ class MongoDbSqlTest {
         var schema = ConnectorSqlMatrix.schema(table);
         ConnectorSqlMatrix.seed(schema, keyType, false);
         if (keyType == KeyType.BIGINT) {
-            ConnectorSqlMatrix.assertFilters(schema, false);
+            ConnectorSqlMatrix.assertFilters(schema, false, ConnectorSqlMatrix.LENGTH_OR);
         }
         ConnectorSqlMatrix.assertJoins(schema, keyType, false);
     }
@@ -405,18 +405,22 @@ class MongoDbSqlTest {
     }
 
     @Test
-    void columnComparisonAndResidualOrBothRestrictTheResult() throws Exception {
+    void columnComparisonRequiresCompleteOrTranslation() throws Exception {
         var schema = residualFilterSchema();
         collection().insertMany(List.of(
                 new Document("id", 1).append("name", "Bob").append("age", 1),
                 new Document("id", 2).append("name", "Alice").append("age", 3),
                 new Document("id", 3).append("name", "Bob").append("age", 3),
                 new Document("id", 4).append("name", "Alice").append("age", 0)));
-        BindableInterface bindable = compileResidualQuery(schema, "SELECT id FROM users "
-                + "WHERE id <= age AND (id = 1 OR name SIMILAR TO 'A%') ORDER BY id");
+        String sql = "SELECT id FROM users WHERE id <= age AND (id = 1 OR name SIMILAR TO 'A%') ORDER BY id";
+        var unsupported = compileResidualQuery(schema, sql);
+        var failure = assertThrows(UnsupportedOperationException.class, () -> readIds(schema, unsupported));
+        assertTrue(failure.getMessage().contains("SIMILAR TO"), failure::getMessage);
+
+        BindableInterface bindable = compileResidualQuery(schema, sql.replace("SIMILAR TO", "LIKE"));
         assertTrue(bindable.getPhysicalPlan().contains("FilterableTableScan"), bindable::getPhysicalPlan);
         assertTrue(bindable.getPhysicalPlan().contains("EnumerableCalc"), bindable::getPhysicalPlan);
-        // Row 3 matches only the column comparison. Row 4 matches only the residual OR.
+        // Row 3 matches only the column comparison. Row 4 matches only the OR.
         assertEquals(List.of(1, 2), readIds(schema, bindable));
     }
 

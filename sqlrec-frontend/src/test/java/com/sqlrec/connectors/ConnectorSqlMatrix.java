@@ -25,12 +25,15 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 public final class ConnectorSqlMatrix {
     private static final String ITEMS = "matrix_items";
     private static final String REFERENCE = "matrix_reference";
+    public static final String LENGTH_OR = "r.score = 10 OR CHAR_LENGTH(r.label) = 6";
+    public static final String ESCAPED_LIKE = "r.label LIKE 'A!_%' ESCAPE '!'";
     private static final List<String> PREDICATES = List.of(
             "r.score NOT IN (10, NULL)",
             "r.score NOT IN (10, 20)",
-            "r.score = 10 OR CHAR_LENGTH(r.label) = 6",
+            "r.score = 10 OR r.label = 'B_four'",
+            LENGTH_OR,
             "r.score BETWEEN 10 AND 20",
-            "r.label LIKE 'A!_%' ESCAPE '!'",
+            ESCAPED_LIKE,
             "r.score IS NULL OR r.label IS NULL");
 
     private ConnectorSqlMatrix() {}
@@ -72,11 +75,21 @@ public final class ConnectorSqlMatrix {
                 6L);
     }
 
-    public static void assertFilters(CalciteSchema schema, boolean lookupOnly) throws Exception {
+    public static void assertFilters(CalciteSchema schema, boolean lookupOnly, String... unsupportedScans)
+            throws Exception {
         addTable(schema, "matrix_candidates", List.of(new FieldSchema("key_value", "BIGINT")),
                 seedKeys(KeyType.BIGINT).stream().map(key -> new Object[]{key}).toList());
-        String from = lookupOnly ? "matrix_candidates c JOIN %s r ON c.key_value = r.id" : "%s r";
+        Set<String> rejected = Set.of(unsupportedScans);
         for (String predicate : PREDICATES) {
+            boolean rejectScan = rejected.contains(predicate);
+            if (rejectScan) {
+                String sql = "SELECT r.id FROM matrix_items r WHERE " + predicate + " ORDER BY r.id";
+                new SqlTestCase(sql).setExpectedRootCause(new UnsupportedOperationException(
+                        predicate.equals(LENGTH_OR) ? "CHAR_LENGTH" : "LIKE")).setDebugOutput(false).test(schema);
+            }
+
+            // A post-lookup WHERE runs in Calcite. Check the same predicate even for rejected scans.
+            String from = lookupOnly || rejectScan ? "matrix_candidates c JOIN %s r ON c.key_value = r.id" : "%s r";
             assertSameRows(schema, "SELECT r.id FROM " + from + " WHERE " + predicate + " ORDER BY r.id");
         }
     }

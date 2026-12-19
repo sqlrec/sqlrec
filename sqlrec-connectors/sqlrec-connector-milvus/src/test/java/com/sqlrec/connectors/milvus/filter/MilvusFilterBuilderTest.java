@@ -1,6 +1,5 @@
 package com.sqlrec.connectors.milvus.filter;
 
-import com.google.common.collect.ImmutableRangeSet;
 import com.google.common.collect.Range;
 import com.google.common.collect.TreeRangeSet;
 import com.sqlrec.common.schema.FieldSchema;
@@ -111,27 +110,36 @@ class MilvusFilterBuilderTest {
     }
 
     @Test
-    void fallsBackForRangeSearchAndComputedOperand() {
-        Sarg<BigDecimal> range = Sarg.of(
-                RexUnknownAs.UNKNOWN,
-                ImmutableRangeSet.of(Range.closed(BigDecimal.ONE, BigDecimal.TEN)));
-        RexNode between = rexBuilder.makeCall(
-                SqlStdOperatorTable.SEARCH,
-                input(0, SqlTypeName.INTEGER),
-                rexBuilder.makeSearchArgumentLiteral(
-                        range, types.createSqlType(SqlTypeName.INTEGER)));
-        RexNode computed = rexBuilder.makeCall(
-                SqlStdOperatorTable.GREATER_THAN,
-                rexBuilder.makeCall(
-                        SqlStdOperatorTable.PLUS,
-                        input(0, SqlTypeName.INTEGER),
-                        integer(1)),
-                integer(2));
+    void expandsSearchRangesWithoutLosingBoundsOrExcludedValues() {
+        var id = input(0, SqlTypeName.BIGINT);
+        var ranges = TreeRangeSet.<BigDecimal>create();
+        ranges.add(Range.closed(new BigDecimal("9000000000"), new BigDecimal("9000000004")));
+        var between = rexBuilder.makeCall(SqlStdOperatorTable.SEARCH, id,
+                rexBuilder.makeSearchArgumentLiteral(Sarg.of(RexUnknownAs.UNKNOWN, ranges), id.getType()));
+        assertEquals("(id >= 9000000000) AND (id <= 9000000004)",
+                MilvusFilterBuilder.buildScanFilter(List.of(between), fields));
 
-        assertNull(MilvusFilterBuilder.buildScanFilter(
-                Collections.singletonList(between), fields));
-        assertNull(MilvusFilterBuilder.buildScanFilter(
-                Collections.singletonList(computed), fields));
+        ranges.remove(Range.singleton(new BigDecimal("9000000002")));
+        var withHole = rexBuilder.makeCall(SqlStdOperatorTable.SEARCH, id,
+                rexBuilder.makeSearchArgumentLiteral(Sarg.of(RexUnknownAs.UNKNOWN, ranges), id.getType()));
+        assertEquals("((id >= 9000000000) AND (id < 9000000002)) OR ((id > 9000000002) AND (id <= 9000000004))",
+                MilvusFilterBuilder.buildScanFilter(List.of(withHole), fields));
+    }
+
+    @Test
+    void translatesBooleanReferencesAndSingleFieldAddition() {
+        var columns = List.of(new FieldSchema("id", "INTEGER"), new FieldSchema("active", "BOOLEAN"));
+        var id = input(0, SqlTypeName.INTEGER);
+        var active = input(1, SqlTypeName.BOOLEAN);
+        var incremented = rexBuilder.makeCall(SqlStdOperatorTable.PLUS, id, integer(1));
+        var comparison = rexBuilder.makeCall(SqlStdOperatorTable.GREATER_THAN, incremented, integer(2));
+        var filter = rexBuilder.makeCall(SqlStdOperatorTable.AND, active, comparison);
+        assertEquals("(active == true) AND (id + 1 > 2)", MilvusFilterBuilder.buildScanFilter(List.of(filter), columns));
+
+        var twoFields = rexBuilder.makeCall(SqlStdOperatorTable.PLUS, id, id);
+        var unsupported = rexBuilder.makeCall(SqlStdOperatorTable.GREATER_THAN, twoFields, integer(2));
+        assertThrows(UnsupportedOperationException.class,
+                () -> MilvusFilterBuilder.buildScanFilter(List.of(unsupported), columns));
     }
 
     @Test
@@ -147,15 +155,16 @@ class MilvusFilterBuilderTest {
     }
 
     @Test
-    void leavesUnsupportedLikeVariantsForCalcite() {
-        RexNode condition = rexBuilder.makeCall(
-                SqlStdOperatorTable.LIKE,
-                input(1, SqlTypeName.VARCHAR),
-                rexBuilder.makeLiteral("Movie\\_%"),
-                rexBuilder.makeLiteral("\\"));
-
-        assertNull(MilvusFilterBuilder.buildScanFilter(
-                Collections.singletonList(condition), fields));
+    void rejectsUnsupportedLikeVariants() {
+        RexNode category = input(1, SqlTypeName.VARCHAR);
+        RexNode pattern = rexBuilder.makeLiteral("Movie\\_%");
+        RexNode escaped = rexBuilder.makeCall(SqlStdOperatorTable.LIKE, category, pattern, rexBuilder.makeLiteral("\\"));
+        RexNode negated = rexBuilder.makeCall(SqlStdOperatorTable.NOT,
+                rexBuilder.makeCall(SqlStdOperatorTable.LIKE, category, rexBuilder.makeLiteral("Movie%")));
+        for (RexNode filter : List.of(escaped, negated)) {
+            assertThrows(UnsupportedOperationException.class,
+                    () -> MilvusFilterBuilder.buildScanFilter(List.of(filter), fields));
+        }
     }
 
     @Test
@@ -164,8 +173,8 @@ class MilvusFilterBuilderTest {
                 input(0, SqlTypeName.INTEGER), integer(1));
         RexNode unsupported = rexBuilder.makeCall(SqlStdOperatorTable.NOT, supported);
 
-        assertNull(MilvusFilterBuilder.buildScanFilter(Collections.singletonList(
-                rexBuilder.makeCall(SqlStdOperatorTable.AND, supported, unsupported)), fields));
+        assertThrows(UnsupportedOperationException.class,
+                () -> MilvusFilterBuilder.buildScanFilter(List.of(supported, unsupported), fields));
     }
 
     @Test
@@ -187,11 +196,12 @@ class MilvusFilterBuilderTest {
                 input(1, SqlTypeName.VARCHAR), rexBuilder.makeLiteral("a"));
         RexNode categoryB = rexBuilder.makeCall(SqlStdOperatorTable.EQUALS,
                 input(1, SqlTypeName.VARCHAR), rexBuilder.makeLiteral("b"));
-        RexNode condition = rexBuilder.makeCall(SqlStdOperatorTable.AND, id,
-                rexBuilder.makeCall(SqlStdOperatorTable.OR, categoryA, categoryB));
+        RexNode eitherCategory = rexBuilder.makeCall(SqlStdOperatorTable.OR, categoryA, categoryB);
+        RexNode condition = rexBuilder.makeCall(SqlStdOperatorTable.AND, id, eitherCategory);
 
-        assertEquals("(id == 1) AND ((category == \"a\") OR (category == \"b\"))",
-                MilvusFilterBuilder.buildScanFilter(Collections.singletonList(condition), fields));
+        String expected = "(id == 1) AND ((category == \"a\") OR (category == \"b\"))";
+        assertEquals(expected, MilvusFilterBuilder.buildScanFilter(List.of(condition), fields));
+        assertEquals(expected, MilvusFilterBuilder.buildScanFilter(List.of(id, eitherCategory), fields));
         assertEquals("(id == 1 and (category == \"a\" or category == \"b\"))",
                 MilvusFilterBuilder.buildJoinFilter(condition, new Object[0], Arrays.asList("id", "category")));
     }

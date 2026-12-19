@@ -3,11 +3,14 @@ package com.sqlrec.connectors.milvus.filter;
 import com.google.common.collect.Range;
 import com.sqlrec.common.schema.FieldSchema;
 import com.sqlrec.common.utils.FilterUtils;
+import org.apache.calcite.jdbc.JavaTypeFactoryImpl;
+import org.apache.calcite.rex.RexBuilder;
 import org.apache.calcite.rex.RexCall;
 import org.apache.calcite.rex.RexInputRef;
 import org.apache.calcite.rex.RexLiteral;
 import org.apache.calcite.rex.RexNode;
 import org.apache.calcite.rex.RexUnknownAs;
+import org.apache.calcite.rex.RexUtil;
 import org.apache.calcite.sql.SqlKind;
 import org.apache.calcite.sql.type.SqlTypeName;
 import org.apache.calcite.util.NlsString;
@@ -48,18 +51,31 @@ public final class MilvusFilterBuilder {
         if (filters == null || filters.isEmpty()) {
             return "";
         }
-        return joinExpressions(filters, " AND ", filter -> buildScanFilter(filter, fields));
+        if (filters.size() == 1) {
+            return buildScanFilter(filters.get(0), fields);
+        }
+        return filters.stream().map(filter -> parenthesize(buildScanFilter(filter, fields)))
+                .collect(Collectors.joining(" AND "));
+    }
+
+    private static UnsupportedOperationException unsupported(RexNode node) {
+        return new UnsupportedOperationException("Unsupported Milvus scan filter: " + node);
     }
 
     private static String buildScanFilter(RexNode node, List<FieldSchema> fields) {
+        // Calcite simplifies "flag = TRUE" to a bare input reference.
+        if (node instanceof RexInputRef && node.getType().getSqlTypeName() == SqlTypeName.BOOLEAN) {
+            return scanOperand(node, fields) + " == true";
+        }
         if (!(node instanceof RexCall)) {
-            return null;
+            throw unsupported(node);
         }
         RexCall call = (RexCall) node;
         if (call.isA(SqlKind.AND) || call.isA(SqlKind.OR)) {
             String delimiter = call.isA(SqlKind.AND) ? " AND " : " OR ";
-            return joinExpressions(call.getOperands(), delimiter,
-                    operand -> parenthesize(buildScanFilter(operand, fields)));
+            return call.getOperands().stream()
+                    .map(operand -> parenthesize(buildScanFilter(operand, fields)))
+                    .collect(Collectors.joining(delimiter));
         }
         String operator = call.getOperator().getName();
         if (isArrayOperator(operator)) {
@@ -74,38 +90,35 @@ public final class MilvusFilterBuilder {
         if (call.isA(SqlKind.IS_NULL) || call.isA(SqlKind.IS_NOT_NULL)) {
             if (call.getOperands().size() != 1
                     || !(call.getOperands().get(0) instanceof RexInputRef)) {
-                return null;
+                throw unsupported(call);
             }
             String operand = scanOperand(call.getOperands().get(0), fields);
-            return operand == null ? null : operand
-                    + (call.isA(SqlKind.IS_NULL) ? " IS NULL" : " IS NOT NULL");
+            return operand + (call.isA(SqlKind.IS_NULL) ? " IS NULL" : " IS NOT NULL");
         }
         if (call.getOperands().size() != 2 || !isComparison(call.getKind())) {
-            return null;
+            throw unsupported(call);
         }
         String first = scanOperand(call.getOperands().get(0), fields);
         String second = scanOperand(call.getOperands().get(1), fields);
-        return first == null || second == null ? null
-                : first + " " + operator(operator) + " " + second;
+        return first + " " + operator(operator) + " " + second;
     }
 
     private static String buildScanArray(RexCall call, List<FieldSchema> fields) {
         if (call.getOperands().size() != 2
                 || !(call.getOperands().get(0) instanceof RexInputRef)) {
-            return null;
+            throw unsupported(call);
         }
         RexNode valueNode = call.getOperands().get(1);
         if (requiresArrayArgument(call.getOperator().getName())
                 && !valueNode.isA(SqlKind.ARRAY_VALUE_CONSTRUCTOR)
                 && (!(valueNode instanceof RexLiteral)
                         || !(((RexLiteral) valueNode).getValue() instanceof List))) {
-            return null;
+            throw unsupported(call);
         }
         String field = scanOperand(call.getOperands().get(0), fields);
         String value = scanConstant(valueNode);
-        return field == null || value == null ? null
-                : call.getOperator().getName().toLowerCase(Locale.ROOT)
-                        + "(" + field + ", " + value + ")";
+        return call.getOperator().getName().toLowerCase(Locale.ROOT)
+                + "(" + field + ", " + value + ")";
     }
 
     private static String scanConstant(RexNode node) {
@@ -113,37 +126,40 @@ public final class MilvusFilterBuilder {
             return formatValue(((RexLiteral) node).getValue());
         }
         if (node.isA(SqlKind.ARRAY_VALUE_CONSTRUCTOR)) {
-            return renderArray((RexCall) node, operand -> operand instanceof RexLiteral
-                    ? formatValue(((RexLiteral) operand).getValue()) : null);
+            return renderArray((RexCall) node, MilvusFilterBuilder::scanConstant);
         }
-        return null;
+        throw unsupported(node);
     }
 
     private static String buildLike(RexCall call, List<FieldSchema> fields) {
-        if (call.getOperands().size() != 2
+        if (call.getOperands().size() != 2 || !"LIKE".equalsIgnoreCase(call.getOperator().getName())
                 || !(call.getOperands().get(0) instanceof RexInputRef)
                 || !(call.getOperands().get(1) instanceof RexLiteral)) {
-            return null;
+            throw unsupported(call);
         }
         Object pattern = ((RexLiteral) call.getOperands().get(1)).getValue();
         if (!(pattern instanceof NlsString) && !(pattern instanceof String)) {
-            return null;
+            throw unsupported(call);
         }
         String field = scanOperand(call.getOperands().get(0), fields);
         String value = scanOperand(call.getOperands().get(1), fields);
-        return field == null || value == null ? null : field + " like " + value;
+        return field + " like " + value;
     }
 
     private static String buildSearch(RexCall call, List<FieldSchema> fields) {
         if (call.getOperands().size() != 2
                 || !(call.getOperands().get(0) instanceof RexInputRef)
                 || !(call.getOperands().get(1) instanceof RexLiteral)) {
-            return null;
+            throw unsupported(call);
         }
         Sarg<?> sarg = ((RexLiteral) call.getOperands().get(1)).getValueAs(Sarg.class);
-        if (sarg == null || sarg.nullAs == RexUnknownAs.TRUE
-                || (!sarg.isPoints() && !sarg.isComplementedPoints())) {
-            return null;
+        if (sarg == null) {
+            throw unsupported(call);
+        }
+        // Keep compact IN lists, but expand ranges (including holes) into ordinary comparisons.
+        if (sarg.nullAs == RexUnknownAs.TRUE || (!sarg.isPoints() && !sarg.isComplementedPoints())) {
+            RexNode expanded = RexUtil.expandSearch(new RexBuilder(new JavaTypeFactoryImpl()), null, call);
+            return buildScanFilter(expanded, fields);
         }
         List<String> values = new ArrayList<>();
         Iterable<? extends Range<?>> ranges = sarg.isComplementedPoints()
@@ -151,7 +167,7 @@ public final class MilvusFilterBuilder {
                 : sarg.rangeSet.asRanges();
         for (Range<?> range : ranges) {
             if (!FilterUtils.isPointRange(range)) {
-                return null;
+                throw unsupported(call);
             }
             values.add(formatValue(range.lowerEndpoint()));
         }
@@ -159,24 +175,26 @@ public final class MilvusFilterBuilder {
             return "false";
         }
         String field = scanOperand(call.getOperands().get(0), fields);
-        return field == null ? null : field
-                + (sarg.isComplementedPoints() ? " NOT IN [" : " IN [")
-                        + String.join(", ", values) + "]";
+        return field + (sarg.isComplementedPoints() ? " NOT IN [" : " IN [")
+                + String.join(", ", values) + "]";
     }
 
     private static String scanOperand(RexNode node, List<FieldSchema> fields) {
         if (node instanceof RexInputRef) {
             int index = ((RexInputRef) node).getIndex();
-            return index < 0 || index >= fields.size()
-                    ? null : identifier(fields.get(index).getName());
+            if (index < 0 || index >= fields.size()) {
+                throw unsupported(node);
+            }
+            return identifier(fields.get(index).getName());
         }
-        if (node instanceof RexLiteral) {
-            return formatValue(((RexLiteral) node).getValue());
+        if (node.isA(SqlKind.PLUS)) {
+            List<RexNode> args = ((RexCall) node).getOperands();
+            if (args.get(0) instanceof RexInputRef && args.get(1) instanceof RexLiteral
+                    && SqlTypeName.NUMERIC_TYPES.contains(node.getType().getSqlTypeName())) {
+                return scanOperand(args.get(0), fields) + " + " + scanConstant(args.get(1));
+            }
         }
-        if (node.isA(SqlKind.ARRAY_VALUE_CONSTRUCTOR)) {
-            return renderArray((RexCall) node, operand -> scanOperand(operand, fields));
-        }
-        return null;
+        return scanConstant(node);
     }
 
     /**
@@ -237,26 +255,12 @@ public final class MilvusFilterBuilder {
         return firstSql + " " + op + " " + secondSql;
     }
 
-    private static String joinExpressions(
-            List<RexNode> nodes, String delimiter, Function<RexNode, String> translate) {
-        List<String> expressions = new ArrayList<>(nodes.size());
-        for (RexNode node : nodes) {
-            String expression = translate.apply(node);
-            if (expression == null) {
-                return null;
-            }
-            expressions.add(expression);
-        }
-        return String.join(delimiter, expressions);
-    }
-
     private static String parenthesize(String expression) {
-        return expression == null ? null : "(" + expression + ")";
+        return "(" + expression + ")";
     }
 
     private static String renderArray(RexCall array, Function<RexNode, String> renderElement) {
-        String elements = joinExpressions(array.getOperands(), ", ", renderElement);
-        return elements == null ? null : "[" + elements + "]";
+        return array.getOperands().stream().map(renderElement).collect(Collectors.joining(", ", "[", "]"));
     }
 
     private static String renderJoinArray(

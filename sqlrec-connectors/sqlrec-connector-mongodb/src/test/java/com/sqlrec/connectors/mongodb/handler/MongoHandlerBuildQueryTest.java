@@ -3,6 +3,8 @@ package com.sqlrec.connectors.mongodb.handler;
 import com.google.common.collect.Range;
 import com.google.common.collect.RangeSet;
 import com.google.common.collect.TreeRangeSet;
+import com.mongodb.client.MongoClient;
+import com.mongodb.client.model.Filters;
 import com.sqlrec.common.schema.FieldSchema;
 import com.sqlrec.connectors.mongodb.config.MongoConfig;
 import org.apache.calcite.jdbc.JavaTypeFactoryImpl;
@@ -13,8 +15,11 @@ import org.apache.calcite.rex.RexNode;
 import org.apache.calcite.rex.RexUnknownAs;
 import org.apache.calcite.sql.fun.SqlStdOperatorTable;
 import org.apache.calcite.sql.type.SqlTypeName;
+import org.apache.calcite.util.DateString;
 import org.apache.calcite.util.NlsString;
 import org.apache.calcite.util.Sarg;
+import org.apache.calcite.util.TimeString;
+import org.apache.calcite.util.TimestampString;
 import org.bson.BsonDocument;
 import org.bson.BsonDouble;
 import org.bson.BsonInt64;
@@ -27,9 +32,12 @@ import org.junit.jupiter.api.Test;
 import java.math.BigDecimal;
 import java.util.Arrays;
 import java.util.Collections;
+import java.util.Date;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verifyNoInteractions;
 
 class MongoHandlerBuildQueryTest {
 
@@ -52,7 +60,11 @@ class MongoHandlerBuildQueryTest {
                 new FieldSchema("id", "INTEGER"),
                 new FieldSchema("name", "VARCHAR"),
                 new FieldSchema("age", "INTEGER"),
-                new FieldSchema("active", "BOOLEAN")
+                new FieldSchema("active", "BOOLEAN"),
+                new FieldSchema("dt", "DATE"),
+                new FieldSchema("clock", "TIME"),
+                new FieldSchema("created", "TIMESTAMP"),
+                new FieldSchema("instant", "TIMESTAMP WITH LOCAL TIME ZONE")
         );
     }
 
@@ -245,42 +257,92 @@ class MongoHandlerBuildQueryTest {
     }
 
     @Test
-    void testMixedSupportedAndUnsupportedOrIsNotPushedDown() throws Exception {
-        RexInputRef idRef = rexBuilder.makeInputRef(typeFactory.createSqlType(SqlTypeName.INTEGER), 0);
-        RexNode idLiteral = rexBuilder.makeExactLiteral(new BigDecimal(1));
-        RexNode supported = rexBuilder.makeCall(SqlStdOperatorTable.EQUALS, idRef, idLiteral);
-
-        RexInputRef nameRef = rexBuilder.makeInputRef(typeFactory.createSqlType(SqlTypeName.VARCHAR), 1);
-        RexNode pattern = rexBuilder.makeLiteral("A%", typeFactory.createSqlType(SqlTypeName.VARCHAR), false);
-        RexNode unsupported = rexBuilder.makeCall(SqlStdOperatorTable.SIMILAR_TO, nameRef, pattern);
-
-        RexNode orFilter = rexBuilder.makeCall(SqlStdOperatorTable.OR, supported, unsupported);
-
-        Bson result = invokeBuildQuery(Collections.singletonList(orFilter));
-
-        assertEquals(new BsonDocument(), toBsonDocument(result));
+    void rejectsUnsupportedPredicatesBeforeContactingMongoDB() {
+        MongoClient client = mock(MongoClient.class);
+        MongoHandler handler = new MongoHandler(mongoConfig);
+        handler.setMongoClientForTest(client);
+        RexNode id = rexBuilder.makeInputRef(typeFactory.createSqlType(SqlTypeName.INTEGER), 0);
+        RexNode name = rexBuilder.makeInputRef(typeFactory.createSqlType(SqlTypeName.VARCHAR), 1);
+        RexNode supported = rexBuilder.makeCall(SqlStdOperatorTable.EQUALS, id,
+                rexBuilder.makeExactLiteral(BigDecimal.ONE));
+        RexNode unsupported = rexBuilder.makeCall(SqlStdOperatorTable.SIMILAR_TO, name, rexBuilder.makeLiteral("A%"));
+        RexNode or = rexBuilder.makeCall(SqlStdOperatorTable.OR, supported, unsupported);
+        for (RexNode filter : List.of(unsupported, or,
+                rexBuilder.makeCall(SqlStdOperatorTable.AND, supported, unsupported),
+                rexBuilder.makeCall(SqlStdOperatorTable.NOT, or),
+                rexBuilder.makeCall(SqlStdOperatorTable.AND, supported, or))) {
+            assertThrows(UnsupportedOperationException.class, () -> handler.scan(List.of(filter)));
+        }
+        assertThrows(UnsupportedOperationException.class, () -> handler.scan(List.of(supported, unsupported)));
+        verifyNoInteractions(client);
     }
 
     @Test
-    void testAndStillPushesSafeSiblingWhenNestedOrIsUnsupported() throws Exception {
-        RexInputRef idRef = rexBuilder.makeInputRef(typeFactory.createSqlType(SqlTypeName.INTEGER), 0);
-        RexNode idLiteral = rexBuilder.makeExactLiteral(new BigDecimal(1));
-        RexNode idEquals = rexBuilder.makeCall(SqlStdOperatorTable.EQUALS, idRef, idLiteral);
+    void rejectsComparingRawDatesOrTimesAcrossColumns() {
+        for (SqlTypeName type : List.of(SqlTypeName.DATE, SqlTypeName.TIME)) {
+            var columnType = typeFactory.createSqlType(type);
+            var comparison = rexBuilder.makeCall(SqlStdOperatorTable.EQUALS,
+                    rexBuilder.makeInputRef(columnType, 0), rexBuilder.makeInputRef(columnType, 1));
+            assertThrows(UnsupportedOperationException.class, () -> invokeBuildQuery(List.of(comparison)));
+        }
+    }
 
-        RexInputRef ageRef = rexBuilder.makeInputRef(typeFactory.createSqlType(SqlTypeName.INTEGER), 2);
-        RexNode ageLiteral = rexBuilder.makeExactLiteral(new BigDecimal(18));
-        RexNode ageGreaterThan = rexBuilder.makeCall(SqlStdOperatorTable.GREATER_THAN, ageRef, ageLiteral);
+    @Test
+    void dateEqualityMatchesTheWholeUtcDayForNonPrimaryKeyLookups() {
+        var type = typeFactory.createSqlType(SqlTypeName.DATE);
+        var dt = rexBuilder.makeInputRef(type, 4);
+        // KV joins supply an epoch day, including negative values before 1970.
+        var day = rexBuilder.makeLiteral(-1, type);
+        var equality = rexBuilder.makeCall(SqlStdOperatorTable.EQUALS, dt, day);
+        var expected = Filters.and(Filters.gte("dt", new Date(-86_400_000L)), Filters.lt("dt", new Date(0)));
+        assertEquals(toBsonDocument(expected), toBsonDocument(invokeBuildQuery(List.of(equality))));
 
-        RexInputRef nameRef = rexBuilder.makeInputRef(typeFactory.createSqlType(SqlTypeName.VARCHAR), 1);
-        RexNode pattern = rexBuilder.makeLiteral("A%", typeFactory.createSqlType(SqlTypeName.VARCHAR), false);
-        RexNode unsupportedSimilar = rexBuilder.makeCall(SqlStdOperatorTable.SIMILAR_TO, nameRef, pattern);
-        RexNode unsafeOr = rexBuilder.makeCall(SqlStdOperatorTable.OR, ageGreaterThan, unsupportedSimilar);
+        var reversed = rexBuilder.makeCall(SqlStdOperatorTable.LESS_THAN, day, dt);
+        assertEquals(toBsonDocument(Filters.gte("dt", new Date(0))),
+                toBsonDocument(invokeBuildQuery(List.of(reversed))));
+    }
 
-        RexNode andFilter = rexBuilder.makeCall(SqlStdOperatorTable.AND, idEquals, unsafeOr);
+    @Test
+    void dateSearchUsesDayBoundariesForPointsAndRanges() {
+        RangeSet<DateString> dates = TreeRangeSet.create();
+        dates.add(Range.singleton(new DateString("1970-01-01")));
+        dates.add(Range.singleton(new DateString("1970-01-03")));
+        var firstDay = Filters.and(Filters.gte("dt", new Date(0)), Filters.lt("dt", new Date(86_400_000L)));
+        var thirdDay = Filters.and(Filters.gte("dt", new Date(172_800_000L)), Filters.lt("dt", new Date(259_200_000L)));
+        assertEquals(toBsonDocument(Filters.or(firstDay, thirdDay)),
+                toBsonDocument(inPredicate(SqlTypeName.DATE, 4, dates)));
 
-        Bson result = invokeBuildQuery(Collections.singletonList(andFilter));
+        RangeSet<DateString> range = TreeRangeSet.create();
+        range.add(Range.atMost(new DateString("1970-01-01")));
+        assertEquals(toBsonDocument(Filters.lt("dt", new Date(86_400_000L))),
+                toBsonDocument(inPredicate(SqlTypeName.DATE, 4, range)));
+    }
 
-        assertEquals("{\"$and\": [{\"id\": 1}]}", toJson(result));
+    @Test
+    void timeComparisonUsesMillisecondsWithinTheDay() {
+        var time = rexBuilder.makeTimeLiteral(new TimeString("01:02:03").withMillis(456), 3);
+        var clock = rexBuilder.makeInputRef(time.getType(), 5);
+        var filter = rexBuilder.makeCall(SqlStdOperatorTable.EQUALS, clock, time);
+        var operands = toBsonDocument(invokeBuildQuery(List.of(filter))).getDocument("$expr").getArray("$eq");
+        assertEquals(3_723_456, operands.get(1).asInt32().getValue());
+        var mod = operands.get(0).asDocument().getArray("$mod");
+        assertEquals(86_400_000L, mod.get(1).asNumber().longValue());
+        assertTrue(mod.get(0).asDocument().containsKey("$add"));
+    }
+
+    @Test
+    void timestampsUseBsonDatesAtMillisecondPrecision() {
+        var timestamp = new TimestampString("1970-01-01 00:00:01").withMillis(234);
+        var local = rexBuilder.makeTimestampLiteral(timestamp, 3);
+        var instant = rexBuilder.makeTimestampWithLocalTimeZoneLiteral(timestamp, 3);
+        var after = rexBuilder.makeCall(SqlStdOperatorTable.GREATER_THAN_OR_EQUAL,
+                rexBuilder.makeInputRef(local.getType(), 6), local);
+        var equal = rexBuilder.makeCall(SqlStdOperatorTable.EQUALS, instant,
+                rexBuilder.makeInputRef(instant.getType(), 7));
+        assertEquals(1234L, toBsonDocument(invokeBuildQuery(List.of(after)))
+                .getDocument("created").getDateTime("$gte").getValue());
+        assertEquals(1234L, toBsonDocument(invokeBuildQuery(List.of(equal)))
+                .getDateTime("instant").getValue());
     }
 
     @Test

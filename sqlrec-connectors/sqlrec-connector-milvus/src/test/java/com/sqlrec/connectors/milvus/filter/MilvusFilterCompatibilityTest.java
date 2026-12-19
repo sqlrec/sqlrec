@@ -407,7 +407,7 @@ public class MilvusFilterCompatibilityTest {
     }
 
     @Test
-    public void testGetMilvusFilterSqlString_UnsupportedCompoundChildReturnsNull() {
+    public void rejectsUnsupportedCompoundChild() {
         RexInputRef id = rexBuilder.makeInputRef(typeFactory.createSqlType(SqlTypeName.INTEGER), 0);
         RexInputRef name = rexBuilder.makeInputRef(typeFactory.createSqlType(SqlTypeName.VARCHAR), 1);
         RexNode supported = rexBuilder.makeCall(
@@ -424,10 +424,12 @@ public class MilvusFilterCompatibilityTest {
         RexNode andFilter = rexBuilder.makeCall(SqlStdOperatorTable.AND, supported, unsupported);
         RexNode orFilter = rexBuilder.makeCall(SqlStdOperatorTable.OR, supported, unsupported);
 
-        assertNull(MilvusFilterBuilder.buildScanFilter(
-                Collections.singletonList(andFilter), milvusFieldSchemas));
-        assertNull(MilvusFilterBuilder.buildScanFilter(
-                Collections.singletonList(orFilter), milvusFieldSchemas));
+        assertThrows(UnsupportedOperationException.class,
+                () -> MilvusFilterBuilder.buildScanFilter(
+                        Collections.singletonList(andFilter), milvusFieldSchemas));
+        assertThrows(UnsupportedOperationException.class,
+                () -> MilvusFilterBuilder.buildScanFilter(
+                        Collections.singletonList(orFilter), milvusFieldSchemas));
     }
 
     @Test
@@ -614,8 +616,9 @@ public class MilvusFilterCompatibilityTest {
                 "a", typeFactory.createSqlType(SqlTypeName.VARCHAR), false);
         RexNode filter = rexBuilder.makeCall(ARRAY_CONTAINS_EXTRA, tagsRef, literal);
 
-        assertNull(MilvusFilterBuilder.buildScanFilter(
-                Collections.singletonList(filter), arrayFieldSchemas));
+        assertThrows(UnsupportedOperationException.class,
+                () -> MilvusFilterBuilder.buildScanFilter(
+                        Collections.singletonList(filter), arrayFieldSchemas));
     }
 
     @Test
@@ -751,8 +754,9 @@ public class MilvusFilterCompatibilityTest {
         assertTrue(MilvusFilterBuilder.supportsJoinFilter(condition, 1, 1));
         assertEquals("ARRAY_CONTAINS_ALL(tags, [\"left\", \"fixed\"])",
                 MilvusFilterBuilder.buildJoinFilter(condition, new Object[]{"left"}, List.of("tags")));
-        assertNull(MilvusFilterBuilder.buildScanFilter(List.of(condition),
-                List.of(new FieldSchema("tag", "STRING"), new FieldSchema("tags", "ARRAY<STRING>"))));
+        assertThrows(UnsupportedOperationException.class,
+                () -> MilvusFilterBuilder.buildScanFilter(List.of(condition),
+                        List.of(new FieldSchema("tag", "STRING"), new FieldSchema("tags", "ARRAY<STRING>"))));
     }
 
     @Test
