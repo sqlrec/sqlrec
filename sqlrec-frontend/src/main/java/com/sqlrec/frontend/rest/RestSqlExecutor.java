@@ -36,7 +36,11 @@ public class RestSqlExecutor {
         }
         List<ExecuteData> results = new ArrayList<>(sqls.size());
         for (int index = 0; index < sqls.size(); index++) {
-            results.add(executeSingleSql(sqlExecutor, sqls.get(index), index, index == lastStatement));
+            ExecuteData result = executeSingleSql(sqlExecutor, sqls.get(index), index, index == lastStatement);
+            results.add(result);
+            if (result.getMsg() != null) {
+                break;
+            }
         }
         ExecuteDataList response = new ExecuteDataList();
         response.setData(results);

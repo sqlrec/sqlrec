@@ -84,7 +84,9 @@ curl --user sqlrec -X POST http://localhost:30001/sql/v1 \
   -d '{"sqls":["SHOW TABLES"]}'
 ```
 
-需由服务开启 `ENABLE_REST_SQL_API`。同一请求内的 SQL 共用会话状态，不同请求之间不保留 `CACHE TABLE`。语句失败通过对应结果的 `msg` 返回，HTTP 200 不代表每条 SQL 都成功。
+需由服务开启 `ENABLE_REST_SQL_API`。同一请求内的 SQL 共用会话状态，不同请求之间不保留 `CACHE TABLE`。
+
+服务按顺序执行 `sqls`，遇到第一条错误就停止，`null` 或空白语句也算错误。响应的 `data` 数组保留此前成功的结果，最后一项的 `msg` 给出失败语句的下标和原因。后续语句不执行，此前成功的写入不会回滚。即使 HTTP 状态码为 200，也要检查 `msg`。
 
 Java 调用方可使用 `SqlRecApiClient.callFunctionApi(url, data, params, username, password)` 或 `callSqlApi(url, sqls, params, username, password)`。不带凭证的重载为匿名调用，不会自动使用本机账号。
 

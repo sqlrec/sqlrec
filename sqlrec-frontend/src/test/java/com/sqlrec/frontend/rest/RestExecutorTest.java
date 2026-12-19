@@ -439,7 +439,7 @@ class RestExecutorTest {
     }
 
     @Test
-    void sqlBatchSkipsBlankStatementsAndContinuesAfterFailure() throws Exception {
+    void sqlBatchReturnsCompletedResultsAndStopsAtFirstFailure() throws Exception {
         try (var executors = mockConstruction(SqlExecutor.class, (executor, context) -> {
             when(executor.executeSql("bad")).thenThrow(new IllegalArgumentException("bad SQL"));
             when(executor.executeSql("ok")).thenReturn(new CacheTable("result",
@@ -449,19 +449,34 @@ class RestExecutorTest {
             when(execution.getVariables()).thenReturn(Map.of("key", "value"));
             when(executor.getExecuteContext()).thenReturn(execution);
         })) {
-            List<ExecuteData> results = RestSqlExecutor.execute(
-                    "{\"sqls\":[null,\" \",\"bad\",\"ok\"],\"params\":{\"key\":\"value\"}}").getData();
-            assertEquals(4, results.size());
-            assertEquals("sqls[0] is null or empty; skipped execution", results.get(0).getMsg());
-            assertEquals("sqls[1] is null or empty; skipped execution", results.get(1).getMsg());
-            assertEquals("sqls[2] failed: bad SQL", results.get(2).getMsg());
-            assertEquals(List.of(Map.of("value", "done")), results.get(3).getData());
-            assertEquals(Map.of("key", "value"), results.get(3).getParams());
+            List<ExecuteData> results = RestSqlExecutor.execute("""
+                    {"sqls":["ok","bad","DELETE FROM items"],"params":{"key":"value"}}
+                    """).getData();
+            assertEquals(2, results.size());
+            assertEquals(List.of(Map.of("value", "done")), results.get(0).getData());
+            assertEquals(Map.of("key", "value"), results.get(0).getParams());
+            assertEquals("sqls[1] failed: bad SQL", results.get(1).getMsg());
             SqlExecutor executor = executors.constructed().get(0);
             var order = inOrder(executor);
             order.verify(executor).setExecuteParams(Map.of("key", "value"));
-            order.verify(executor).executeSql("bad");
             order.verify(executor).executeSql("ok");
+            order.verify(executor).executeSql("bad");
+            verify(executor, never()).executeSql("DELETE FROM items");
+        }
+    }
+
+    @Test
+    void sqlBatchStopsAtNullOrBlankStatement() throws Exception {
+        ExecuteContext execution = mock(ExecuteContext.class);
+        try (var executors = mockConstruction(SqlExecutor.class, (executor, context) ->
+                when(executor.getExecuteContext()).thenReturn(execution))) {
+            for (String body : List.of("{\"sqls\":[null,\"DELETE FROM items\"]}",
+                    "{\"sqls\":[\" \",\"DELETE FROM items\"]}")) {
+                List<ExecuteData> results = RestSqlExecutor.execute(body).getData();
+                assertEquals(1, results.size());
+                assertEquals("sqls[0] is null or empty; skipped execution", results.getFirst().getMsg());
+                verify(executors.constructed().getLast(), never()).executeSql(any());
+            }
         }
     }
 

@@ -1,7 +1,9 @@
 package com.sqlrec.connectors.redis.flink;
 
+import com.sqlrec.connectors.redis.client.RedisWrapper;
 import com.sqlrec.connectors.redis.codec.ProtobufCodec;
 import com.sqlrec.connectors.redis.config.RedisConfig;
+import io.lettuce.core.RedisFuture;
 import org.apache.flink.configuration.Configuration;
 import org.apache.flink.table.api.DataTypes;
 import org.apache.flink.table.api.ValidationException;
@@ -11,25 +13,70 @@ import org.apache.flink.table.catalog.ResolvedCatalogTable;
 import org.apache.flink.table.catalog.ResolvedSchema;
 import org.apache.flink.table.catalog.UniqueConstraint;
 import org.apache.flink.table.connector.sink.DynamicTableSink;
+import org.apache.flink.table.connector.sink.SinkFunctionProvider;
 import org.apache.flink.table.connector.source.DynamicTableSource;
+import org.apache.flink.table.data.GenericRowData;
+import org.apache.flink.table.data.RowData;
+import org.apache.flink.table.expressions.ValueLiteralExpression;
 import org.apache.flink.table.factories.DynamicTableFactory;
+import org.apache.flink.types.RowKind;
 import org.junit.jupiter.api.Test;
 
 import java.lang.reflect.Field;
+import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.CompletableFuture;
 import java.util.stream.Collectors;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.mockito.AdditionalMatchers.aryEq;
+import static org.mockito.Mockito.any;
+import static org.mockito.Mockito.anyLong;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.mockConstruction;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 class RedisDynamicTableFactoryTest {
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void sinkUsesPhysicalKeyForWritesAndDeletesAfterComputedColumn() throws Exception {
+        ResolvedSchema schema = new ResolvedSchema(List.of(
+                Column.computed("flag", new ValueLiteralExpression(true)),
+                Column.physical("id", DataTypes.INT().notNull()),
+                Column.physical("qty", DataTypes.INT())),
+                List.of(), UniqueConstraint.primaryKey("pk", List.of("id")));
+        var context = context(Map.of("connector", "redis", "url", "redis://localhost:6379"), schema);
+        DynamicTableSink sink = new RedisDynamicTableFactory().createDynamicTableSink(context);
+        var provider = (SinkFunctionProvider) sink.getSinkRuntimeProvider(null);
+        var function = (RedisSinkTableFunction<RowData>) provider.createSinkFunction();
+
+        try (var clients = mockConstruction(RedisWrapper.class)) {
+            function.open(new Configuration());
+            RedisWrapper client = clients.constructed().get(0);
+            RedisFuture<String> written = mock(RedisFuture.class);
+            RedisFuture<Long> deleted = mock(RedisFuture.class);
+            when(deleted.toCompletableFuture()).thenReturn(CompletableFuture.completedFuture(1L));
+            when(client.setex(any(), any(), anyLong())).thenReturn(written);
+            when(client.del(any())).thenReturn(deleted);
+
+            function.invoke(GenericRowData.of(42, 99), null);
+            function.invoke(GenericRowData.ofKind(RowKind.DELETE, 42, 99), null);
+            function.close();
+
+            byte[] key = "database:protobuf_table:42".getBytes(StandardCharsets.UTF_8);
+            verify(client).setex(aryEq(key), any(), anyLong());
+            verify(client).del(aryEq(key));
+        }
+    }
 
     @Test
     void exposesProtobufOptionsToFlinkValidation() {

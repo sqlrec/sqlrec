@@ -21,18 +21,22 @@ import java.util.stream.Collectors;
 public class RedisDynamicTableFactory implements DynamicTableSinkFactory, DynamicTableSourceFactory {
     @Override
     public DynamicTableSink createDynamicTableSink(Context context) {
-        ResolvedSchema schema = context.getCatalogTable().getResolvedSchema();
+        ResolvedSchema schema = physicalSchema(context);
         return new RedisDynamicTableSink(getRedisConfig(context, schema), schema);
     }
 
     @Override
     public DynamicTableSource createDynamicTableSource(Context context) {
+        ResolvedSchema schema = physicalSchema(context);
+        return new RedisDynamicTableSource(getRedisConfig(context, schema), schema);
+    }
+
+    // Flink evaluates computed columns itself. Both lookup and sink keys index physical rows.
+    private static ResolvedSchema physicalSchema(Context context) {
         ResolvedSchema schema = context.getCatalogTable().getResolvedSchema();
-        // Flink indexes lookup keys against the physical row and evaluates computed columns itself.
-        ResolvedSchema physicalSchema = new ResolvedSchema(
+        return new ResolvedSchema(
                 schema.getColumns().stream().filter(Column::isPhysical).collect(Collectors.toList()),
                 Collections.emptyList(), schema.getPrimaryKey().orElse(null));
-        return new RedisDynamicTableSource(getRedisConfig(context, physicalSchema), physicalSchema);
     }
 
     private RedisConfig getRedisConfig(Context context, ResolvedSchema schema) {

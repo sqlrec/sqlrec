@@ -84,7 +84,9 @@ curl --user sqlrec -X POST http://localhost:30001/sql/v1 \
   -d '{"sqls":["SHOW TABLES"]}'
 ```
 
-The server must enable `ENABLE_REST_SQL_API`. SQL statements in one request share session state; separate requests do not retain `CACHE TABLE` results. Statement failures appear in each result's `msg`, so HTTP 200 does not mean all statements succeeded.
+The server must enable `ENABLE_REST_SQL_API`. SQL statements in one request share session state. Separate requests do not retain `CACHE TABLE` results.
+
+The server executes `sqls` in order and stops at the first error, including a `null` or blank statement. On failure, the response's `data` array contains the earlier results followed by an entry whose `msg` gives the failed statement's index and the reason. Later statements do not run. Earlier writes are not rolled back. Check `msg` even on HTTP 200.
 
 Java callers can use `SqlRecApiClient.callFunctionApi(url, data, params, username, password)` or `callSqlApi(url, sqls, params, username, password)`. Overloads without credentials call anonymously and do not automatically send local account credentials.
 

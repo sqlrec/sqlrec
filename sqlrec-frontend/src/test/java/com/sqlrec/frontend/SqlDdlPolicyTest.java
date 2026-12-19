@@ -75,6 +75,20 @@ class SqlDdlPolicyTest {
     }
 
     @Test
+    void restBatchDoesNotExecuteStatementsAfterFunctionBodyFails() throws Exception {
+        SqlRecConfigs.SQL_SCHEMA_DDL_ENABLED.setDefaultValue(true);
+        var results = RestSqlExecutor.execute("""
+                {"sqls":["CREATE SQL FUNCTION batch_rank", "SELECT * FROM", "CREATE TABLE items (id INT)"]}
+                """).getData();
+
+        assertEquals(2, results.size());
+        assertNull(results.getFirst().getMsg());
+        assertTrue(results.getLast().getMsg().startsWith("sqls[1] failed:"));
+        assertTrue(metadata.getTables("default").isEmpty());
+        assertNull(metadata.getSqlFunction("batch_rank"));
+    }
+
+    @Test
     void restBatchReportsAnUnfinishedFunctionOnItsLastStatement() throws Exception {
         SqlRecConfigs.SQL_SCHEMA_DDL_ENABLED.setDefaultValue(true);
         var executor = new SqlExecutor();
@@ -87,11 +101,10 @@ class SqlDdlPolicyTest {
                          "CACHE TABLE candidates AS SELECT 2 AS id", " "]}
                 """).getData();
 
-        assertEquals(3, results.size());
+        assertEquals(2, results.size());
         assertNull(results.get(0).getMsg());
         assertEquals("sqls[1] failed: SQL function not terminated with RETURN statement", results.get(1).getMsg());
         assertNull(results.get(1).getData());
-        assertEquals("sqls[2] is null or empty; skipped execution", results.get(2).getMsg());
         assertEquals(original, metadata.getSqlFunction("batch_rank").getSqlList());
 
         var complete = RestSqlExecutor.execute("""
