@@ -94,6 +94,42 @@ class GbdtValidationTest {
         assertEquals(Map.of("label_columns", "y1", "objective", "binary"), model.getParams());
     }
 
+    @Test
+    void catBoostUsesOnlyItsDocumentedTrainingKeys() {
+        var type = PipelineConfigUtils.ModelType.CATBOOST;
+        var model = model("y1", "binary");
+        var train = new ModelTrainConf();
+        train.setModelDir("/model");
+        train.setTrainDataPaths(List.of("/train.parquet"));
+        train.setParams(Map.of("cb_iterations", "200", "cb_depth", "8", "cb_l2_leaf_reg", "0.5"));
+        var params = com.google.gson.JsonParser.parseString(generateTrainConfig(type, model, train))
+                .getAsJsonObject().getAsJsonObject("params");
+        assertEquals(200, params.get("iterations").getAsInt());
+        assertEquals(8, params.get("depth").getAsInt());
+        assertEquals(0.5, params.get("l2_leaf_reg").getAsDouble());
+
+        for (String key : List.of("num_iterations", "max_depth", "l2_regularization")) {
+            train.setParams(Map.of(key, "5"));
+            var error = assertThrows(IllegalArgumentException.class, () -> generateTrainConfig(type, model, train));
+            assertTrue(error.getMessage().contains(key));
+        }
+    }
+
+    @Test
+    void catBoostRejectsGenericTrainingOverrideOfModelDepth() {
+        var model = model("y1", "binary");
+        model.setParams(Map.of("label_columns", "y1", "cb_depth", "8"));
+        var train = new ModelTrainConf();
+        train.setModelDir("/model");
+        train.setTrainDataPaths(List.of("/train.parquet"));
+        train.setParams(Map.of("max_depth", "4"));
+
+        var error = assertThrows(IllegalArgumentException.class,
+                () -> generateTrainConfig(PipelineConfigUtils.ModelType.CATBOOST, model, train));
+        assertTrue(error.getMessage().contains("cb_depth"));
+        assertTrue(error.getMessage().contains("max_depth"));
+    }
+
     private static String generateTrainConfig(PipelineConfigUtils.ModelType type, ModelConf model, ModelTrainConf train) {
         GbdtModelBase controller = switch (type) {
             case LIGHTGBM -> new LightGBMModel();

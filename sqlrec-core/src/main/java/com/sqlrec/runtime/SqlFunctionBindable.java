@@ -38,8 +38,8 @@ public class SqlFunctionBindable extends BindableInterface {
         this.inputTables = List.copyOf(inputTables);
         this.bindableList = List.copyOf(bindableList);
         this.returnDataFields = returnDataFields == null ? null : List.copyOf(returnDataFields);
-        this.readTables = Set.copyOf(getAccessTables(this.bindableList, BindableInterface::getReadTables));
-        this.writeTables = Set.copyOf(getAccessTables(this.bindableList, BindableInterface::getWriteTables));
+        this.readTables = externalTables(BindableInterface::getReadTables);
+        this.writeTables = externalTables(BindableInterface::getWriteTables);
         this.dependencyPlan = TopologicalSortUtils.topologicalSort(this.bindableList);
         this.dependencyPaths = collectDependencyPaths(name);
 
@@ -75,31 +75,23 @@ public class SqlFunctionBindable extends BindableInterface {
     }
 
     private void execInParallel(ExecuteContextImpl context) {
-        Map<Integer, CompletableFuture<Enumerable<Object[]>>> bindFutures = new HashMap<>();
-        for (int bindableIndex : dependencyPlan.executionOrder()) {
-            BindableInterface bindable = bindableList.get(bindableIndex);
-            var dependencies = dependencyPlan.dependencies().get(bindableIndex).stream().map(bindFutures::get).toList();
-            var bindFuture = ExecutorServiceUtils.submitAfter(
-                    dependencies, () -> bindUnlessReturned(bindable, context));
-            bindFuture.whenComplete((result, ex) -> {
-                if (ex != null) {
+        Map<Integer, CompletableFuture<Void>> tasks = new HashMap<>();
+        for (int index : dependencyPlan.executionOrder()) {
+            var statement = bindableList.get(index);
+            var dependencies = dependencyPlan.dependencies().get(index).stream().map(tasks::get).toList();
+            var task = ExecutorServiceUtils.runAfter(dependencies, () -> {
+                if (!context.hasReturnedFromFunction()) {
+                    statement.bind(context);
+                }
+            });
+            task.whenComplete((ignored, failure) -> {
+                if (failure != null) {
                     context.cancel();
                 }
             });
-            bindFutures.put(bindableIndex, bindFuture);
+            tasks.put(index, task);
         }
-
-        ExecutorServiceUtils.awaitAll(context, bindFutures.values());
-    }
-
-    private Enumerable<Object[]> bindUnlessReturned(
-            BindableInterface bindable,
-            ExecuteContextImpl context
-    ) {
-        if (context.hasReturnedFromFunction()) {
-            return null;
-        }
-        return bindable.bind(context);
+        ExecutorServiceUtils.awaitAll(context, tasks.values());
     }
 
     @Override
@@ -132,24 +124,26 @@ public class SqlFunctionBindable extends BindableInterface {
         return writeTables;
     }
 
-    private Set<String> getAccessTables(
-            List<BindableInterface> bindableList,
-            Function<BindableInterface, Set<String>> tableFunction
-    ) {
-        Set<String> resultTables = new HashSet<>();
-        Set<String> cacheTableNames = new HashSet<>();
-        for (BindableInterface bindable : bindableList) {
-            if (StringUtils.isNotEmpty(bindable.getCacheTableName())) {
-                cacheTableNames.add(NodeUtils.normalizeTableName(bindable.getCacheTableName()));
+    private Set<String> externalTables(Function<BindableInterface, Set<String>> access) {
+        Set<String> locals = new HashSet<>();
+        for (InputTable input : inputTables) {
+            locals.add(NodeUtils.normalizeTableName(input.name()));
+        }
+
+        Set<String> external = new HashSet<>();
+        for (var statement : bindableList) {
+            String cache = statement.getCacheTableName();
+            if (StringUtils.isNotEmpty(cache)) {
+                locals.add(NodeUtils.normalizeTableName(cache));
             }
-            for (String tableName : tableFunction.apply(bindable)) {
-                String normalizedName = NodeUtils.normalizeTableName(tableName);
-                if (!cacheTableNames.contains(normalizedName)) {
-                    resultTables.add(normalizedName);
+            for (String table : access.apply(statement)) {
+                String name = NodeUtils.normalizeTableName(table);
+                if (!locals.contains(name)) {
+                    external.add(name);
                 }
             }
         }
-        return resultTables;
+        return Set.copyOf(external);
     }
 
     public List<InputTable> getInputTables() {

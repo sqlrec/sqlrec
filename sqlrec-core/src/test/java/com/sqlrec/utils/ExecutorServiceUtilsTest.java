@@ -123,27 +123,29 @@ public class ExecutorServiceUtilsTest {
     }
 
     @Test
+    void taskRunsWithNoDependencies() {
+        var ran = new AtomicBoolean();
+        ExecutorServiceUtils.runAfter(List.of(), () -> ran.set(true)).join();
+        assertTrue(ran.get());
+    }
+
+    @Test
     void dependentTaskWaitsForAllDependenciesAndSkipsFailedDependencies() {
         CompletableFuture<Void> first = new CompletableFuture<>();
         CompletableFuture<Void> second = new CompletableFuture<>();
         AtomicBoolean ran = new AtomicBoolean();
-        CompletableFuture<String> result = ExecutorServiceUtils.submitAfter(List.of(first, second), () -> {
-            ran.set(true);
-            return "done";
-        });
+        var result = ExecutorServiceUtils.runAfter(List.of(first, second), () -> ran.set(true));
         first.complete(null);
         assertFalse(result.isDone());
         assertFalse(ran.get());
         second.complete(null);
-        assertEquals("done", result.join());
+        result.join();
+        assertTrue(ran.get());
 
         RuntimeException failure = new RuntimeException("dependency failed");
         CompletableFuture<Void> failed = CompletableFuture.failedFuture(failure);
         ran.set(false);
-        CompletableFuture<String> skipped = ExecutorServiceUtils.submitAfter(List.of(failed), () -> {
-            ran.set(true);
-            return "unexpected";
-        });
+        var skipped = ExecutorServiceUtils.runAfter(List.of(failed), () -> ran.set(true));
         assertSame(failure, ExecutorServiceUtils.unwrap(assertThrows(CompletionException.class, skipped::join)));
         assertFalse(ran.get());
     }

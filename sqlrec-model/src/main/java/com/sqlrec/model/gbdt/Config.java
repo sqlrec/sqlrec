@@ -62,10 +62,10 @@ public class Config extends ModelConfigBase {
     // CatBoost specific
     public static final ConfigOption<Integer> CB_ITERATIONS = new ConfigOption<>(
             "cb_iterations",
-            1000, "CatBoost number of iterations (overrides num_iterations when set)", null, Integer.class);
+            1000, "CatBoost number of iterations", null, Integer.class);
     public static final ConfigOption<Integer> CB_DEPTH = new ConfigOption<>(
             "cb_depth",
-            6, "CatBoost tree depth (overrides max_depth when set)", null, Integer.class);
+            6, "CatBoost tree depth", null, Integer.class);
     public static final ConfigOption<Double> CB_L2_LEAF_REG = new ConfigOption<>(
             "cb_l2_leaf_reg",
             3.0, "CatBoost L2 leaf regularization", null, Double.class);

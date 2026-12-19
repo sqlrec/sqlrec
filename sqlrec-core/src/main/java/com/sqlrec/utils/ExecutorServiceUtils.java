@@ -40,13 +40,9 @@ public final class ExecutorServiceUtils {
         return CompletableFuture.supplyAsync(task, executorService);
     }
 
-    public static <T> CompletableFuture<T> submitAfter(
-            Collection<? extends CompletableFuture<?>> dependencies, Supplier<T> task) {
-        if (dependencies.isEmpty()) {
-            return submit(task);
-        }
-        return allOf(dependencies).thenApplyAsync(
-                ignored -> task.get(), executorService);
+    public static CompletableFuture<Void> runAfter(
+            Collection<? extends CompletableFuture<?>> dependencies, Runnable task) {
+        return allOf(dependencies).thenRunAsync(task, executorService);
     }
 
     /** Non-positive timeouts execute inline. Failed waits cancel only the supplied scope. */

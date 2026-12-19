@@ -2,7 +2,6 @@ package com.sqlrec.model.gbdt;
 
 import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
-import com.sqlrec.common.config.ConfigOption;
 import com.sqlrec.common.model.ModelConf;
 import com.sqlrec.common.model.ModelExportConf;
 import com.sqlrec.common.model.ModelTrainConf;
@@ -79,13 +78,15 @@ public class PipelineConfigUtils {
         json.addProperty("random_seed", seed);
 
         if (modelType == ModelType.CATBOOST) {
-            // CatBoost uses its own param names; CB_* overrides generic GBDT params.
-            int iterations = resolveOption(Config.CB_ITERATIONS, Config.NUM_ITERATIONS, params);
-            int depth = resolveOption(Config.CB_DEPTH, Config.MAX_DEPTH, params);
-            double l2LeafReg = resolveOption(Config.CB_L2_LEAF_REG, Config.L2_REGULARIZATION, params);
-            json.addProperty("iterations", iterations);
-            json.addProperty("depth", depth);
-            json.addProperty("l2_leaf_reg", l2LeafReg);
+            if (Config.NUM_ITERATIONS.isSet(params) || Config.MAX_DEPTH.isSet(params)
+                    || Config.L2_REGULARIZATION.isSet(params)) {
+                throw new IllegalArgumentException(
+                        "For CatBoost use cb_iterations, cb_depth and cb_l2_leaf_reg "
+                                + "instead of num_iterations, max_depth and l2_regularization");
+            }
+            json.addProperty("iterations", Config.CB_ITERATIONS.getValue(params));
+            json.addProperty("depth", Config.CB_DEPTH.getValue(params));
+            json.addProperty("l2_leaf_reg", Config.CB_L2_LEAF_REG.getValue(params));
             json.addProperty("learning_rate", Config.LEARNING_RATE.getValue(params));
         } else if (modelType == ModelType.XGBOOST) {
             // XGBoost params: reuse generic names where they align, but the Python
@@ -110,18 +111,6 @@ public class PipelineConfigUtils {
             json.addProperty("l2_regularization", Config.L2_REGULARIZATION.getValue(params));
         }
         return json;
-    }
-
-    /** Three-tier precedence: primary if set -> fallback if set -> primary default. */
-    private static <T> T resolveOption(ConfigOption<T> primary, ConfigOption<T> fallback,
-                                      Map<String, String> params) {
-        if (primary.isSet(params)) {
-            return primary.getValue(params);
-        }
-        if (fallback.isSet(params)) {
-            return fallback.getValue(params);
-        }
-        return primary.getDefaultValue();
     }
 
     private static String joinPaths(List<String> paths) {

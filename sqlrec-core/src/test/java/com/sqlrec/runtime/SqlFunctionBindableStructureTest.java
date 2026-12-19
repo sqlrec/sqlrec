@@ -33,6 +33,24 @@ class SqlFunctionBindableStructureTest {
     }
 
     @Test
+    void functionExposesExternalTablesAndCallAddsActualInputs() throws Exception {
+        var fields = DataTypeUtils.getStringTypeField("id");
+        var statement = mock(BindableInterface.class);
+        when(statement.getReadTables()).thenReturn(Set.of("INPUT", "catalog.items"));
+        when(statement.getWriteTables()).thenReturn(Set.of("input", "audit"));
+        var function = new SqlFunctionBindable("child", List.of(new InputTable("input", fields)),
+                List.of(statement, new ReturnBindable("input", fields)), fields);
+
+        assertEquals(Set.of("catalog.items"), function.getReadTables());
+        assertEquals(Set.of("audit"), function.getWriteTables());
+        var arguments = new ArrayList<>(List.of("Source"));
+        var call = new CallSqlFunctionBindable(arguments, function);
+        arguments.clear();
+        assertEquals(Set.of("source", "catalog.items"), call.getReadTables());
+        assertEquals(Set.of("audit"), call.getWriteTables());
+    }
+
+    @Test
     void structureAndDerivedCollectionsCannotBeChanged() throws Exception {
         Set<String> reads = new HashSet<>(Set.of("external_table"));
         BindableInterface source = mock(BindableInterface.class);

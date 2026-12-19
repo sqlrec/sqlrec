@@ -11,7 +11,6 @@ import org.apache.calcite.rel.type.RelDataTypeField;
 import org.apache.calcite.schema.Table;
 
 import java.util.*;
-import java.util.stream.Collectors;
 
 public class CallSqlFunctionBindable extends BindableInterface {
     private final SqlFunctionBindable callee;
@@ -25,7 +24,7 @@ public class CallSqlFunctionBindable extends BindableInterface {
         }
 
         this.callee = callee;
-        this.inputTables = inputTables;
+        this.inputTables = List.copyOf(inputTables);
         this.executionProxy = ProxyAllBindable.wrap(callee);
         this.tablePlaceholders = callee.getInputTables();
     }
@@ -90,25 +89,13 @@ public class CallSqlFunctionBindable extends BindableInterface {
     @Override
     public Set<String> getReadTables() {
         Set<String> readTables = new HashSet<>(callee.getReadTables());
-        // Remove callee-local names before adding caller inputs: an actual argument
-        // may have the same name as any of the callee's parameters.
-        readTables.removeAll(getPlaceholdersTableNames());
         inputTables.stream().map(NodeUtils::normalizeTableName).forEach(readTables::add);
         return readTables;
     }
 
     @Override
     public Set<String> getWriteTables() {
-        Set<String> writeTables = new HashSet<>(callee.getWriteTables());
-        writeTables.removeAll(getPlaceholdersTableNames());
-        return writeTables;
-    }
-
-    private List<String> getPlaceholdersTableNames() {
-        return tablePlaceholders.stream()
-                .map(InputTable::name)
-                .map(NodeUtils::normalizeTableName)
-                .collect(Collectors.toList());
+        return callee.getWriteTables();
     }
 
     @Override
