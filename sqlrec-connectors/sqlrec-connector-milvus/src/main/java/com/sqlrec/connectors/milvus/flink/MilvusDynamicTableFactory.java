@@ -19,7 +19,7 @@ public class MilvusDynamicTableFactory implements DynamicTableSinkFactory {
         FactoryUtil.TableFactoryHelper helper = FactoryUtil.createTableFactoryHelper(this, context);
         helper.validate();
 
-        ResolvedSchema tableSchema = context.getCatalogTable().getResolvedSchema();
+        ResolvedSchema tableSchema = FlinkSchemaUtils.physicalSchema(context.getCatalogTable().getResolvedSchema());
         ConnectorTableMetadata metadata = FlinkSchemaUtils.getConnectorTableMetadata(
                 context.getObjectIdentifier().getDatabaseName(),
                 context.getObjectIdentifier().getObjectName(),

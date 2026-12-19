@@ -5,7 +5,6 @@ import com.sqlrec.common.utils.FlinkSchemaUtils;
 import com.sqlrec.connectors.redis.config.RedisConfig;
 import com.sqlrec.connectors.redis.config.RedisOptions;
 import org.apache.flink.configuration.ConfigOption;
-import org.apache.flink.table.catalog.Column;
 import org.apache.flink.table.catalog.ResolvedSchema;
 import org.apache.flink.table.connector.sink.DynamicTableSink;
 import org.apache.flink.table.connector.source.DynamicTableSource;
@@ -13,30 +12,20 @@ import org.apache.flink.table.factories.DynamicTableSinkFactory;
 import org.apache.flink.table.factories.DynamicTableSourceFactory;
 import org.apache.flink.table.factories.FactoryUtil;
 
-import java.util.Collections;
 import java.util.HashSet;
 import java.util.Set;
-import java.util.stream.Collectors;
 
 public class RedisDynamicTableFactory implements DynamicTableSinkFactory, DynamicTableSourceFactory {
     @Override
     public DynamicTableSink createDynamicTableSink(Context context) {
-        ResolvedSchema schema = physicalSchema(context);
+        ResolvedSchema schema = FlinkSchemaUtils.physicalSchema(context.getCatalogTable().getResolvedSchema());
         return new RedisDynamicTableSink(getRedisConfig(context, schema), schema);
     }
 
     @Override
     public DynamicTableSource createDynamicTableSource(Context context) {
-        ResolvedSchema schema = physicalSchema(context);
+        ResolvedSchema schema = FlinkSchemaUtils.physicalSchema(context.getCatalogTable().getResolvedSchema());
         return new RedisDynamicTableSource(getRedisConfig(context, schema), schema);
-    }
-
-    // Flink evaluates computed columns itself. Both lookup and sink keys index physical rows.
-    private static ResolvedSchema physicalSchema(Context context) {
-        ResolvedSchema schema = context.getCatalogTable().getResolvedSchema();
-        return new ResolvedSchema(
-                schema.getColumns().stream().filter(Column::isPhysical).collect(Collectors.toList()),
-                Collections.emptyList(), schema.getPrimaryKey().orElse(null));
     }
 
     private RedisConfig getRedisConfig(Context context, ResolvedSchema schema) {

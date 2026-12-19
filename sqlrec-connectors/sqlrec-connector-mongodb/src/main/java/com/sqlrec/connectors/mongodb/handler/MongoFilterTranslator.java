@@ -24,6 +24,7 @@ import org.bson.conversions.Bson;
 
 import java.math.BigDecimal;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Date;
 import java.util.List;
 import java.util.Set;
@@ -43,24 +44,27 @@ final class MongoFilterTranslator {
         if (filters == null || filters.isEmpty()) {
             return new Document();
         }
-        return filters.size() == 1 ? buildBsonFilter(filters.get(0)) : Filters.and(translate(filters));
+        return filters.size() == 1
+                ? buildBsonFilter(filters.get(0), false)
+                : Filters.and(translate(filters, false));
     }
 
-    private List<Bson> translate(List<RexNode> conditions) {
-        return conditions.stream().map(this::buildBsonFilter).collect(Collectors.toList());
+    private List<Bson> translate(List<RexNode> conditions, boolean negated) {
+        return conditions.stream().map(node -> buildBsonFilter(node, negated)).collect(Collectors.toList());
     }
 
     private static UnsupportedOperationException unsupported(RexNode node) {
         return new UnsupportedOperationException("Unsupported MongoDB filter: " + node);
     }
 
-    private Bson buildBsonFilter(RexNode filter) {
+    // Push NOT down to each predicate. Negating a MongoDB filter would also match SQL UNKNOWN.
+    private Bson buildBsonFilter(RexNode filter, boolean negated) {
         if (filter instanceof RexInputRef && filter.getType().getSqlTypeName() == SqlTypeName.BOOLEAN) {
-            return Filters.eq(getFieldName(filter), true);
+            return Filters.eq(getFieldName(filter), !negated);
         }
         if (filter instanceof RexLiteral && filter.getType().getSqlTypeName() == SqlTypeName.BOOLEAN) {
             Boolean value = ((RexLiteral) filter).getValueAs(Boolean.class);
-            return Boolean.TRUE.equals(value) ? new Document() : Filters.expr(false);
+            return value != null && value != negated ? new Document() : Filters.expr(false);
         }
         if (!(filter instanceof RexCall)) {
             throw unsupported(filter);
@@ -68,29 +72,25 @@ final class MongoFilterTranslator {
         RexCall call = (RexCall) filter;
         switch (call.getKind()) {
             case AND:
-                return Filters.and(translate(call.getOperands()));
             case OR:
-                return Filters.or(translate(call.getOperands()));
+                List<Bson> terms = translate(call.getOperands(), negated);
+                return call.isA(SqlKind.AND) != negated ? Filters.and(terms) : Filters.or(terms);
             case NOT:
-                RexNode operand = call.getOperands().get(0);
-                if (operand instanceof RexInputRef) {
-                    return Filters.eq(getFieldName(operand), false);
-                }
-                return Filters.nor(buildBsonFilter(operand));
+                return buildBsonFilter(call.getOperands().get(0), !negated);
             case LIKE:
-                return buildLikeFilter(call);
+                return buildLikeFilter(call, negated);
             case SEARCH:
-                return buildSearchFilter(call);
+                return buildSearchFilter(call, negated);
             case IS_NULL:
             case IS_UNKNOWN:
-                return Filters.eq(getFieldName(call.getOperands().get(0)), null);
             case IS_NOT_NULL:
-                return Filters.ne(getFieldName(call.getOperands().get(0)), null);
+                String name = getFieldName(call.getOperands().get(0));
+                return call.isA(SqlKind.IS_NOT_NULL) != negated ? Filters.ne(name, null) : Filters.eq(name, null);
             case IS_TRUE:
             case IS_FALSE:
             case IS_NOT_TRUE:
             case IS_NOT_FALSE:
-                return buildBooleanFilter(call);
+                return buildBooleanFilter(call, negated ? call.getKind().negate() : call.getKind());
             case EQUALS:
             case NOT_EQUALS:
             case GREATER_THAN:
@@ -99,18 +99,18 @@ final class MongoFilterTranslator {
             case LESS_THAN_OR_EQUAL:
             case IS_DISTINCT_FROM:
             case IS_NOT_DISTINCT_FROM:
-                return buildComparisonFilter(call);
+                return buildComparisonFilter(call, negated ? call.getKind().negateNullSafe() : call.getKind());
             default:
                 throw unsupported(call);
         }
     }
 
-    private Bson buildLikeFilter(RexCall call) {
+    private Bson buildLikeFilter(RexCall call, boolean negated) {
         String fieldName = getFieldName(call.getOperands().get(0));
         RexLiteral patternLiteral = getLiteral(call.getOperands().get(1));
         String pattern = patternLiteral.getValueAs(String.class);
         if (pattern == null) {
-            throw unsupported(call);
+            return Filters.expr(false);
         }
         Character escape = null;
         if (call.getOperands().size() == 3) {
@@ -131,23 +131,20 @@ final class MongoFilterTranslator {
         // dotAll is enabled, which would otherwise make LIKE pushdown lose valid rows.
         String regexOptions = operator.isCaseSensitive() ? "s" : "is";
         Bson likeFilter = Filters.regex(fieldName, regex, regexOptions);
-        return operator.isNegated() ? Filters.nor(likeFilter) : likeFilter;
+        return operator.isNegated() != negated
+                ? Filters.and(Filters.ne(fieldName, null), Filters.nor(likeFilter))
+                : likeFilter;
     }
 
-    private Bson buildBooleanFilter(RexCall call) {
-        String fieldName = getFieldName(call.getOperands().get(0));
-        if (call.isA(SqlKind.IS_TRUE)) {
-            return Filters.eq(fieldName, true);
+    private Bson buildBooleanFilter(RexCall call, SqlKind kind) {
+        String name = getFieldName(call.getOperands().get(0));
+        if (kind == SqlKind.IS_TRUE || kind == SqlKind.IS_FALSE) {
+            return Filters.eq(name, kind == SqlKind.IS_TRUE);
         }
-        if (call.isA(SqlKind.IS_FALSE)) {
-            return Filters.eq(fieldName, false);
-        }
-        return call.isA(SqlKind.IS_NOT_TRUE)
-                ? Filters.ne(fieldName, true)
-                : Filters.ne(fieldName, false);
+        return Filters.ne(name, kind == SqlKind.IS_NOT_TRUE);
     }
 
-    private Bson buildSearchFilter(RexCall call) {
+    private Bson buildSearchFilter(RexCall call, boolean negated) {
         if (call.getOperands().size() != 2) {
             throw unsupported(call);
         }
@@ -158,48 +155,51 @@ final class MongoFilterTranslator {
         if (sarg == null) {
             throw unsupported(call);
         }
-        // Use the same temporal comparisons for SEARCH points, complements and ranges.
-        if (CalciteValueUtils.isTemporal(fieldNode.getType().getSqlTypeName())) {
-            return buildBsonFilter(RexUtil.expandSearch(new RexBuilder(new JavaTypeFactoryImpl()), null, call));
+        if (negated) {
+            sarg = sarg.negate();
+        }
+        boolean includeNull = sarg.nullAs == RexUnknownAs.TRUE;
+        if (sarg.isAll()) {
+            return includeNull ? new Document() : Filters.ne(fieldName, null);
+        }
+        if (sarg.isNone()) {
+            return includeNull ? Filters.eq(fieldName, null) : Filters.expr(false);
+        }
+        // Expand temporal ranges with their NULL policy intact before translating each comparison.
+        SqlTypeName type = fieldNode.getType().getSqlTypeName();
+        if (CalciteValueUtils.isTemporal(type)) {
+            RexNode expanded = RexUtil.sargRef(new RexBuilder(new JavaTypeFactoryImpl()), fieldNode,
+                    sarg, sargLiteral.getType(), RexUnknownAs.UNKNOWN);
+            return buildBsonFilter(expanded, false);
         }
 
-        if (sarg.isPoints() || sarg.isComplementedPoints()) {
-            Bson pointFilter = buildPointSearchFilter(fieldName, fieldNode.getType().getSqlTypeName(), sarg);
-            if (sarg.nullAs == RexUnknownAs.TRUE) {
-                return Filters.or(pointFilter, Filters.eq(fieldName, null));
-            }
-            return pointFilter;
+        if (sarg.isComplementedPoints()) {
+            Bson excluded = Filters.nin(fieldName, pointValues(sarg.rangeSet.complement().asRanges(), type));
+            return includeNull ? excluded : Filters.and(Filters.ne(fieldName, null), excluded);
         }
-
         List<Bson> alternatives = new ArrayList<>();
-        for (Range<?> range : sarg.rangeSet.asRanges()) {
-            alternatives.add(buildRangeFilter(fieldName, fieldNode.getType().getSqlTypeName(), range));
+        if (sarg.isPoints()) {
+            alternatives.add(Filters.in(fieldName, pointValues(sarg.rangeSet.asRanges(), type)));
+        } else {
+            for (Range<?> range : sarg.rangeSet.asRanges()) {
+                alternatives.add(buildRangeFilter(fieldName, type, range));
+            }
         }
-        if (sarg.nullAs == RexUnknownAs.TRUE) {
+        if (includeNull) {
             alternatives.add(Filters.eq(fieldName, null));
-        }
-        if (alternatives.isEmpty()) {
-            return Filters.expr(false);
         }
         return alternatives.size() == 1 ? alternatives.get(0) : Filters.or(alternatives);
     }
 
-    private Bson buildPointSearchFilter(String fieldName, SqlTypeName typeName, Sarg<?> sarg) {
-        boolean complemented = sarg.isComplementedPoints();
-        Set<? extends Range<?>> ranges = complemented
-                ? sarg.rangeSet.complement().asRanges()
-                : sarg.rangeSet.asRanges();
+    private List<Object> pointValues(Set<? extends Range<?>> ranges, SqlTypeName type) {
         List<Object> values = new ArrayList<>(ranges.size());
         for (Range<?> range : ranges) {
-            values.add(convertSargValue(range.lowerEndpoint(), typeName));
+            values.add(convertSargValue(range.lowerEndpoint(), type));
         }
-        return complemented ? Filters.nin(fieldName, values) : Filters.in(fieldName, values);
+        return values;
     }
 
     private Bson buildRangeFilter(String fieldName, SqlTypeName typeName, Range<?> range) {
-        if (!range.hasLowerBound() && !range.hasUpperBound()) {
-            return new Document();
-        }
         if (FilterUtils.isPointRange(range)) {
             return Filters.eq(fieldName, convertSargValue(range.lowerEndpoint(), typeName));
         }
@@ -244,10 +244,9 @@ final class MongoFilterTranslator {
         return value;
     }
 
-    private Bson buildComparisonFilter(RexCall call) {
+    private Bson buildComparisonFilter(RexCall call, SqlKind kind) {
         RexNode left = call.getOperands().get(0);
         RexNode right = call.getOperands().get(1);
-        SqlKind kind = call.getKind();
         if (left instanceof RexLiteral) {
             return compare(right, kind.reverse(), (RexLiteral) left);
         }
@@ -258,8 +257,17 @@ final class MongoFilterTranslator {
         if (isDateOrTime(left) || isDateOrTime(right)) {
             throw unsupported(call);
         }
-        return Filters.expr(new Document(comparisonOperator(kind),
-                List.of("$" + getFieldName(left), "$" + getFieldName(right))));
+        String leftName = getFieldName(left);
+        String rightName = getFieldName(right);
+        String operator = comparisonOperator(kind);
+        if (kind == SqlKind.IS_DISTINCT_FROM || kind == SqlKind.IS_NOT_DISTINCT_FROM) {
+            // SQL treats a missing field and an explicit BSON null as the same value.
+            return Filters.expr(new Document(operator, List.of(
+                    new Document("$ifNull", Arrays.asList("$" + leftName, null)),
+                    new Document("$ifNull", Arrays.asList("$" + rightName, null)))));
+        }
+        return Filters.and(Filters.ne(leftName, null), Filters.ne(rightName, null),
+                Filters.expr(new Document(operator, List.of("$" + leftName, "$" + rightName))));
     }
 
     private static boolean isDateOrTime(RexNode node) {
@@ -271,18 +279,36 @@ final class MongoFilterTranslator {
         String name = getFieldName(field);
         SqlTypeName type = field.getType().getSqlTypeName();
         SqlTypeName literalType = literal.getType().getSqlTypeName();
-        if (!literal.isNull() && type != literalType
+        if (literal.isNull()) {
+            if (kind == SqlKind.IS_DISTINCT_FROM) {
+                return Filters.ne(name, null);
+            }
+            if (kind == SqlKind.IS_NOT_DISTINCT_FROM) {
+                return Filters.eq(name, null);
+            }
+            return Filters.expr(false);
+        }
+        if (type != literalType
                 && (CalciteValueUtils.isTemporal(type) || CalciteValueUtils.isTemporal(literalType))) {
             throw unsupported(literal);
         }
+        Bson comparison = compareValue(name, type, kind, literal);
+        // $ne and $nor include missing/null fields, and $expr orders null before numbers.
+        if (kind == SqlKind.NOT_EQUALS || (type == SqlTypeName.TIME && kind != SqlKind.IS_DISTINCT_FROM)) {
+            return Filters.and(Filters.ne(name, null), comparison);
+        }
+        return comparison;
+    }
+
+    private Bson compareValue(String name, SqlTypeName type, SqlKind kind, RexLiteral literal) {
         String operator = comparisonOperator(kind);
-        if (type == SqlTypeName.TIME && !literal.isNull()) {
+        if (type == SqlTypeName.TIME) {
             return Filters.expr(new Document(operator, List.of(timeOfDay(name), literal.getValue2())));
         }
         // getValue2() returns an unscaled integer for DECIMAL.
-        Object value = literalType == SqlTypeName.DECIMAL
+        Object value = literal.getType().getSqlTypeName() == SqlTypeName.DECIMAL
                 ? literal.getValueAs(BigDecimal.class) : MongoHandler.toBson(literal.getValue2(), type);
-        if (type == SqlTypeName.DATE && value != null) {
+        if (type == SqlTypeName.DATE) {
             return compareDate(name, kind, (Date) value);
         }
         return "$eq".equals(operator) ? Filters.eq(name, value)

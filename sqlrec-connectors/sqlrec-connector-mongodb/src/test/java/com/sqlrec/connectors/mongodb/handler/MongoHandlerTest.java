@@ -1,5 +1,7 @@
 package com.sqlrec.connectors.mongodb.handler;
 
+import com.google.common.collect.Range;
+import com.google.common.collect.TreeRangeSet;
 import com.mongodb.client.MongoClient;
 import com.mongodb.client.MongoClients;
 import com.mongodb.client.MongoCollection;
@@ -7,13 +9,22 @@ import com.mongodb.client.MongoDatabase;
 import com.sqlrec.common.config.SqlRecConfigs;
 import com.sqlrec.common.schema.FieldSchema;
 import com.sqlrec.connectors.mongodb.config.MongoConfig;
+import org.apache.calcite.jdbc.JavaTypeFactoryImpl;
+import org.apache.calcite.rex.RexBuilder;
+import org.apache.calcite.rex.RexNode;
+import org.apache.calcite.rex.RexUnknownAs;
+import org.apache.calcite.sql.fun.SqlStdOperatorTable;
+import org.apache.calcite.sql.type.SqlTypeName;
+import org.apache.calcite.util.Sarg;
 import org.bson.Document;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
+import java.math.BigDecimal;
 import java.util.*;
+import java.util.stream.Collectors;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -92,6 +103,45 @@ class MongoHandlerTest {
             }
         }
         assertTrue(foundAlice, "Should find alice in scan results");
+    }
+
+    @Test
+    void negatedFiltersRespectNullAndMissingFieldsBeforeCalciteFiltering() {
+        mongoClient.getDatabase(DATABASE).getCollection(COLLECTION).insertMany(List.of(
+                new Document("id", 4).append("name", null).append("age", null),
+                new Document("id", 5),
+                new Document("id", 6).append("name", "bob")));
+        var types = new JavaTypeFactoryImpl();
+        var builder = new RexBuilder(types);
+        var id = builder.makeInputRef(types.createSqlType(SqlTypeName.INTEGER), 0);
+        var age = builder.makeInputRef(types.createSqlType(SqlTypeName.INTEGER), 2);
+        var name = builder.makeInputRef(types.createSqlType(SqlTypeName.VARCHAR), 1);
+        var twenty = builder.makeExactLiteral(BigDecimal.valueOf(20));
+        var ageEquals = builder.makeCall(SqlStdOperatorTable.EQUALS, age, twenty);
+        var startsWithA = builder.makeCall(SqlStdOperatorTable.LIKE, name, builder.makeLiteral("a%"));
+
+        assertScanIds(builder.makeCall(SqlStdOperatorTable.NOT_EQUALS, age, twenty), 2, 3);
+        assertScanIds(builder.makeCall(SqlStdOperatorTable.NOT_EQUALS, age, id), 1, 2, 3);
+        assertScanIds(builder.makeCall(SqlStdOperatorTable.IS_DISTINCT_FROM, age, id), 1, 2, 3, 4, 5, 6);
+        assertScanIds(builder.makeCall(SqlStdOperatorTable.IS_DISTINCT_FROM, age, twenty), 2, 3, 4, 5, 6);
+        assertScanIds(builder.makeCall(SqlStdOperatorTable.NOT, startsWithA), 2, 3, 6);
+        // Row 6 has UNKNOWN AND FALSE, so the negated conjunction is TRUE.
+        assertScanIds(builder.makeCall(SqlStdOperatorTable.NOT,
+                builder.makeCall(SqlStdOperatorTable.AND, ageEquals, startsWithA)), 2, 3, 6);
+        assertScanIds(builder.makeCall(SqlStdOperatorTable.NOT,
+                builder.makeCall(SqlStdOperatorTable.OR, ageEquals, startsWithA)), 2, 3);
+        var points = TreeRangeSet.<BigDecimal>create();
+        points.add(Range.singleton(BigDecimal.valueOf(20)));
+        points.add(Range.singleton(BigDecimal.valueOf(25)));
+        var excluded = Sarg.of(RexUnknownAs.UNKNOWN, points.complement());
+        assertScanIds(builder.makeCall(SqlStdOperatorTable.SEARCH, age,
+                builder.makeSearchArgumentLiteral(excluded, age.getType())), 3);
+    }
+
+    private void assertScanIds(RexNode filter, Integer... expected) {
+        var ids = mongoHandler.scan(List.of(filter)).stream()
+                .map(row -> ((Number) row[0]).intValue()).sorted().collect(Collectors.toList());
+        assertEquals(Arrays.asList(expected), ids, filter.toString());
     }
 
     @Test

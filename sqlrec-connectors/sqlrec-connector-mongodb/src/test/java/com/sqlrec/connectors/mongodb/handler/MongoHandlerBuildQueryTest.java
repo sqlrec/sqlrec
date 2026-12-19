@@ -24,6 +24,7 @@ import org.bson.BsonDocument;
 import org.bson.BsonDouble;
 import org.bson.BsonInt64;
 import org.bson.BsonString;
+import org.bson.Document;
 import org.bson.conversions.Bson;
 import org.bson.types.Decimal128;
 import org.junit.jupiter.api.BeforeEach;
@@ -129,9 +130,8 @@ class MongoHandlerBuildQueryTest {
         RexNode filter = rexBuilder.makeCall(SqlStdOperatorTable.NOT_EQUALS, ref, literal);
 
         Bson result = invokeBuildQuery(Collections.singletonList(filter));
-        String json = toJson(result);
-
-        assertEquals("{\"id\": {\"$ne\": 1}}", json);
+        assertEquals(toBsonDocument(Filters.and(Filters.ne("id", null), Filters.ne("id", 1L))),
+                toBsonDocument(result));
     }
 
     // --- GREATER_THAN ---
@@ -323,7 +323,9 @@ class MongoHandlerBuildQueryTest {
         var time = rexBuilder.makeTimeLiteral(new TimeString("01:02:03").withMillis(456), 3);
         var clock = rexBuilder.makeInputRef(time.getType(), 5);
         var filter = rexBuilder.makeCall(SqlStdOperatorTable.EQUALS, clock, time);
-        var operands = toBsonDocument(invokeBuildQuery(List.of(filter))).getDocument("$expr").getArray("$eq");
+        var conditions = toBsonDocument(invokeBuildQuery(List.of(filter))).getArray("$and");
+        assertEquals(toBsonDocument(Filters.ne("clock", null)), conditions.get(0));
+        var operands = conditions.get(1).asDocument().getDocument("$expr").getArray("$eq");
         assertEquals(3_723_456, operands.get(1).asInt32().getValue());
         var mod = operands.get(0).asDocument().getArray("$mod");
         assertEquals(86_400_000L, mod.get(1).asNumber().longValue());
@@ -358,8 +360,8 @@ class MongoHandlerBuildQueryTest {
 
         assertEquals("^Al..*$", toBsonDocument(like).getRegularExpression("name").getPattern());
         assertEquals("s", toBsonDocument(like).getRegularExpression("name").getOptions());
-        assertTrue(toJson(notLike).contains("\"$nor\""));
-        assertTrue(toJson(notLike).contains("^Al..*$"));
+        assertEquals(toBsonDocument(Filters.and(Filters.ne("name", null), Filters.nor(like))),
+                toBsonDocument(notLike));
     }
 
     @Test
@@ -391,7 +393,8 @@ class MongoHandlerBuildQueryTest {
                 rexBuilder.makeSearchArgumentLiteral(notInSarg, idRef.getType()))));
 
         assertEquals("{\"id\": {\"$in\": [1, 2]}}", toJson(in));
-        assertEquals("{\"id\": {\"$nin\": [1, 2]}}", toJson(notIn));
+        assertEquals(toBsonDocument(Filters.and(Filters.ne("id", null), Filters.nin("id", 1, 2))),
+                toBsonDocument(notIn));
     }
 
     @Test
@@ -451,7 +454,8 @@ class MongoHandlerBuildQueryTest {
                 rexBuilder.makeCall(SqlStdOperatorTable.GREATER_THAN, ageRef, idRef)));
 
         assertEquals("{\"id\": {\"$ne\": 1}}", toJson(distinct));
-        assertEquals("{\"$expr\": {\"$gt\": [\"$age\", \"$id\"]}}", toJson(fieldComparison));
+        assertEquals(toBsonDocument(Filters.and(Filters.ne("age", null), Filters.ne("id", null),
+                Filters.expr(new Document("$gt", List.of("$age", "$id"))))), toBsonDocument(fieldComparison));
     }
 
     @Test
@@ -501,7 +505,8 @@ class MongoHandlerBuildQueryTest {
         Bson filter = invokeBuildQuery(List.of(comparison));
 
         assertEquals(List.of(new BsonString("$age"), new BsonString("$id")),
-                toBsonDocument(filter).getDocument("$expr").getArray("$lte").getValues());
+                toBsonDocument(filter).getArray("$and").get(2).asDocument()
+                        .getDocument("$expr").getArray("$lte").getValues());
     }
 
     private <T extends Comparable<T>> Bson inPredicate(SqlTypeName type, int field, RangeSet<T> values) {
@@ -557,6 +562,76 @@ class MongoHandlerBuildQueryTest {
     }
 
     @Test
+    void negatedAndOnlyRequiresTheFalseBranchToBeNonNull() {
+        var age = rexBuilder.makeInputRef(typeFactory.createSqlType(SqlTypeName.INTEGER), 2);
+        var active = rexBuilder.makeInputRef(typeFactory.createSqlType(SqlTypeName.BOOLEAN), 3);
+        var equal = rexBuilder.makeCall(SqlStdOperatorTable.EQUALS, age, rexBuilder.makeExactLiteral(BigDecimal.TEN));
+        var isTrue = rexBuilder.makeCall(SqlStdOperatorTable.IS_TRUE, active);
+        var both = rexBuilder.makeCall(SqlStdOperatorTable.AND, equal, isTrue);
+        var not = rexBuilder.makeCall(SqlStdOperatorTable.NOT, both);
+
+        var expected = Filters.or(Filters.and(Filters.ne("age", null), Filters.ne("age", 10L)),
+                Filters.ne("active", true));
+        assertEquals(toBsonDocument(expected), toBsonDocument(invokeBuildQuery(List.of(not))));
+    }
+
+    @Test
+    void negatedSearchPreservesTheSpecifiedNullPolicy() {
+        var age = rexBuilder.makeInputRef(typeFactory.createSqlType(SqlTypeName.INTEGER), 2);
+        RangeSet<BigDecimal> points = TreeRangeSet.create();
+        points.add(Range.singleton(BigDecimal.TEN));
+        for (RexUnknownAs nullAs : RexUnknownAs.values()) {
+            var arg = rexBuilder.makeSearchArgumentLiteral(Sarg.of(nullAs, points), age.getType());
+            var search = rexBuilder.makeCall(SqlStdOperatorTable.SEARCH, age, arg);
+            var not = rexBuilder.makeCall(SqlStdOperatorTable.NOT, search);
+            Bson expected = nullAs == RexUnknownAs.FALSE
+                    ? Filters.nin("age", 10)
+                    : Filters.and(Filters.ne("age", null), Filters.nin("age", 10));
+            assertEquals(toBsonDocument(expected), toBsonDocument(invokeBuildQuery(List.of(not))), nullAs.name());
+        }
+    }
+
+    @Test
+    void negatedDateSearchIncludesNullWhenOriginalSearchTreatsItAsFalse() {
+        var date = typeFactory.createTypeWithNullability(typeFactory.createSqlType(SqlTypeName.DATE), true);
+        var dt = rexBuilder.makeInputRef(date, 4);
+        RangeSet<DateString> days = TreeRangeSet.create();
+        days.add(Range.singleton(new DateString("1970-01-01")));
+        var arg = rexBuilder.makeSearchArgumentLiteral(Sarg.of(RexUnknownAs.FALSE, days), dt.getType());
+        var search = rexBuilder.makeCall(SqlStdOperatorTable.SEARCH, dt, arg);
+        var not = rexBuilder.makeCall(SqlStdOperatorTable.NOT, search);
+        var day = Filters.and(Filters.gte("dt", new Date(0)), Filters.lt("dt", new Date(86_400_000L)));
+        var expected = Filters.or(Filters.eq("dt", null), Filters.and(Filters.ne("dt", null), Filters.nor(day)));
+        assertEquals(toBsonDocument(expected), toBsonDocument(invokeBuildQuery(List.of(not))));
+    }
+
+    @Test
+    void nullComparisonRemainsUnknownUnderNot() {
+        var age = rexBuilder.makeInputRef(typeFactory.createSqlType(SqlTypeName.INTEGER), 2);
+        var nil = rexBuilder.makeNullLiteral(age.getType());
+        var equal = rexBuilder.makeCall(SqlStdOperatorTable.EQUALS, age, nil);
+        var not = rexBuilder.makeCall(SqlStdOperatorTable.NOT, equal);
+        assertEquals(toBsonDocument(Filters.expr(false)), toBsonDocument(invokeBuildQuery(List.of(not))));
+        var name = rexBuilder.makeInputRef(typeFactory.createSqlType(SqlTypeName.VARCHAR), 1);
+        var like = rexBuilder.makeCall(SqlStdOperatorTable.LIKE, name, rexBuilder.makeNullLiteral(name.getType()));
+        var notLike = rexBuilder.makeCall(SqlStdOperatorTable.NOT, like);
+        assertEquals(toBsonDocument(Filters.expr(false)), toBsonDocument(invokeBuildQuery(List.of(notLike))));
+
+        var distinct = rexBuilder.makeCall(SqlStdOperatorTable.IS_DISTINCT_FROM, age, nil);
+        assertEquals(toBsonDocument(Filters.ne("age", null)), toBsonDocument(invokeBuildQuery(List.of(distinct))));
+    }
+
+    @Test
+    void negatedDateEqualityExcludesMissingAndNullDates() {
+        var day = rexBuilder.makeDateLiteral(new DateString("1970-01-01"));
+        var dt = rexBuilder.makeInputRef(day.getType(), 4);
+        var equal = rexBuilder.makeCall(SqlStdOperatorTable.EQUALS, dt, day);
+        var not = rexBuilder.makeCall(SqlStdOperatorTable.NOT, equal);
+        var expected = Filters.and(Filters.ne("dt", null), Filters.nor(invokeBuildQuery(List.of(equal))));
+        assertEquals(toBsonDocument(expected), toBsonDocument(invokeBuildQuery(List.of(not))));
+    }
+
+    @Test
     void testNotSimpleComparison() throws Exception {
         RexInputRef ageRef = rexBuilder.makeInputRef(typeFactory.createSqlType(SqlTypeName.INTEGER), 2);
         RexNode eighteen = rexBuilder.makeExactLiteral(BigDecimal.valueOf(18));
@@ -565,8 +640,7 @@ class MongoHandlerBuildQueryTest {
 
         Bson result = invokeBuildQuery(Collections.singletonList(not));
 
-        assertTrue(toJson(result).contains("\"$nor\""));
-        assertTrue(toJson(result).contains("\"$gt\": 18"));
+        assertEquals(toBsonDocument(Filters.lte("age", 18L)), toBsonDocument(result));
     }
 
     // --- Multiple filters (implicit AND) ---

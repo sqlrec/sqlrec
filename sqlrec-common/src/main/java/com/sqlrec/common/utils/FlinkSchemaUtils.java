@@ -26,8 +26,16 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.stream.Collectors;
 
 public class FlinkSchemaUtils {
+    /** Keep field types and primary key indexes aligned with Flink's physical RowData. */
+    public static ResolvedSchema physicalSchema(ResolvedSchema schema) {
+        return new ResolvedSchema(
+                schema.getColumns().stream().filter(Column::isPhysical).collect(Collectors.toList()),
+                List.of(), schema.getPrimaryKey().orElse(null));
+    }
+
     /** Reads execution metadata without changing Flink's existing field type conversion rules. */
     public static ConnectorTableMetadata getConnectorTableMetadata(
             String database, String tableName, Map<String, String> options, ResolvedSchema schema) {
