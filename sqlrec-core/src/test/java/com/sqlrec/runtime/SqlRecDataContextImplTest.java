@@ -27,7 +27,7 @@ class SqlRecDataContextImplTest {
     void suppliesCalciteTimeZoneAndIdentityVariables() {
         Instant instant = Instant.parse("2026-11-05T20:15:30Z");
         ZoneId zone = ZoneId.of("Asia/Shanghai");
-        var context = new SqlRecDataContextImpl(Map.of(), schema, executionContext,
+        var context = new SqlRecDataContextImpl(Map.of(), executionContext,
                 Clock.fixed(instant, zone));
         long wallTime = instant.toEpochMilli() + 8 * 60 * 60 * 1000L;
 
@@ -49,7 +49,7 @@ class SqlRecDataContextImplTest {
         ZoneId zone = ZoneId.of("America/New_York");
         for (String value : new String[]{"2026-01-15T12:00:00Z", "2026-07-15T12:00:00Z"}) {
             Instant instant = Instant.parse(value);
-            var context = new SqlRecDataContextImpl(Map.of(), schema, executionContext,
+            var context = new SqlRecDataContextImpl(Map.of(), executionContext,
                     Clock.fixed(instant, zone));
             long expected = instant.toEpochMilli() + zone.getRules().getOffset(instant).getTotalSeconds() * 1000L;
             assertEquals(expected, SqlFunctions.localTimestamp(context));
@@ -62,11 +62,11 @@ class SqlRecDataContextImplTest {
         Clock clock = mock(Clock.class);
         when(clock.getZone()).thenReturn(ZoneOffset.UTC);
         when(clock.millis()).thenReturn(1000L, 2000L);
-        var first = new SqlRecDataContextImpl(Map.of(), schema, executionContext, clock);
+        var first = new SqlRecDataContextImpl(Map.of(), executionContext, clock);
         assertEquals(1000L, SqlFunctions.currentTimestamp(first));
         assertEquals(1000L, SqlFunctions.localTimestamp(first));
         assertEquals(1000L, SqlFunctions.currentTimestamp(first));
-        var second = new SqlRecDataContextImpl(Map.of(), schema, executionContext, clock);
+        var second = new SqlRecDataContextImpl(Map.of(), executionContext, clock);
         assertEquals(2000L, SqlFunctions.currentTimestamp(second));
         assertEquals(1000L, SqlFunctions.currentTimestamp(first));
     }
@@ -75,7 +75,7 @@ class SqlRecDataContextImplTest {
     void preservesCompiledParametersAndExecutionVariables() {
         Object parameter = new Object();
         executionContext.setVariable("request_id", "test-request");
-        var context = new SqlRecDataContextImpl(Map.of("?0", parameter), schema, executionContext);
+        var context = new SqlRecDataContextImpl(Map.of("?0", parameter), executionContext);
         assertSame(parameter, context.get("?0"));
         assertNull(context.get("missing"));
         assertEquals("test-request", context.getVariable("request_id"));
@@ -88,7 +88,7 @@ class SqlRecDataContextImplTest {
                 "SELECT CURRENT_DATE, CURRENT_TIME, CURRENT_TIMESTAMP, LOCALTIME, LOCALTIMESTAMP, "
                         + "CURRENT_USER, SESSION_USER, USER, SYSTEM_USER",
                 schema, Consts.DEFAULT_SCHEMA_NAME);
-        var rows = bindable.bind(schema, executionContext).toList();
+        var rows = bindable.bind(executionContext).toList();
         assertEquals(1, rows.size());
         Object[] row = rows.get(0);
         assertEquals(9, row.length);

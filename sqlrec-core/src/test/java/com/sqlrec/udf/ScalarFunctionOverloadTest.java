@@ -18,7 +18,7 @@ class ScalarFunctionOverloadTest {
         UdfManager.addFunction(schema, "typed", TypedFunction.class.getName());
         String sql = "SELECT typed('value'), typed(7)";
         var rows = NormalSqlCompiler.getNormalSqlBindable(sql, root, "default")
-                .bind(root, new ExecuteContextImpl(root)).toList();
+                .bind(new ExecuteContextImpl(root)).toList();
         assertArrayEquals(new Object[]{"string:value", "integer:7"}, rows.get(0));
     }
 

@@ -76,12 +76,8 @@ public class GbdtK8sYamlUtils extends K8sYamlBuilder {
     }
 
     public static String getServiceK8sYaml(ModelType modelType, ServiceConf serviceConf) {
-        return getServiceK8sYaml(modelType, serviceConf, serviceConf.getParams());
-    }
-
-    public static String getServiceK8sYaml(ModelType modelType, ServiceConf serviceConf, Map<String, String> params) {
         String deploymentYaml = createDeploymentYaml(
-                serviceConf.getId(), serviceConf.getModelCheckpointDir(), modelType, params
+                serviceConf.getId(), serviceConf.getModelCheckpointDir(), modelType, serviceConf.getParams()
         );
         return createServingResourcesYaml(serviceConf.getId(), deploymentYaml);
     }

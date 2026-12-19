@@ -39,7 +39,7 @@ public class NormalSqlCompilerTest {
         for (String suffix : List.of("", " ORDER BY ID")) {
             String sql = "SELECT ID AS user_id, NAME AS label FROM myTable" + suffix;
             var bindable = NormalSqlCompiler.getNormalSqlBindable(sql, schema, Consts.DEFAULT_SCHEMA_NAME);
-            var rows = bindable.bind(schema, new ExecuteContextImpl(schema));
+            var rows = bindable.bind(new ExecuteContextImpl(schema));
 
             assertEquals(expected, RowTransformUtils.convertToMapList(rows, bindable.getReturnDataFields()), sql);
         }
@@ -87,7 +87,7 @@ public class NormalSqlCompilerTest {
         for (var entry : expectedOrders.entrySet()) {
             String sql = query + entry.getKey();
             var bindable = NormalSqlCompiler.getNormalSqlBindable(sql, schema, Consts.DEFAULT_SCHEMA_NAME);
-            var itemIds = bindable.bind(schema, new ExecuteContextImpl(schema)).select(row -> row[0]).toList();
+            var itemIds = bindable.bind(new ExecuteContextImpl(schema)).select(row -> row[0]).toList();
             assertEquals(entry.getValue(), itemIds, sql);
         }
     }
@@ -111,7 +111,7 @@ public class NormalSqlCompilerTest {
             String window = "(ORDER BY score " + entry.getKey() + ")";
             for (String sql : List.of(query.formatted(window, ""), query.formatted("w", "WINDOW w AS " + window))) {
                 var bindable = NormalSqlCompiler.getNormalSqlBindable(sql, schema, Consts.DEFAULT_SCHEMA_NAME);
-                var ranks = bindable.bind(schema, new ExecuteContextImpl(schema)).select(row -> row[0]).toList();
+                var ranks = bindable.bind(new ExecuteContextImpl(schema)).select(row -> row[0]).toList();
                 assertEquals(entry.getValue(), ranks, sql);
             }
         }
@@ -128,7 +128,7 @@ public class NormalSqlCompilerTest {
                 "SELECT * FROM sorted_join ORDER BY ID", schema, Consts.DEFAULT_SCHEMA_NAME);
         assertEquals(List.of("ID", "id0"),
                 bindable.getReturnDataFields().stream().map(field -> field.getName()).toList());
-        List<Object[]> rows = bindable.bind(schema, new ExecuteContextImpl(schema)).toList();
+        List<Object[]> rows = bindable.bind(new ExecuteContextImpl(schema)).toList();
         assertEquals(3, rows.size());
         for (int i = 0; i < rows.size(); i++) {
             assertArrayEquals(new Object[]{i + 1, i + 1}, rows.get(i));
@@ -141,7 +141,7 @@ public class NormalSqlCompilerTest {
         BindableInterface bindable = NormalSqlCompiler.getNormalSqlBindable(sql, schema, Consts.DEFAULT_SCHEMA_NAME);
 
         assertEquals(List.of("label"), bindable.getReturnDataFields().stream().map(field -> field.getName()).toList());
-        List<Object[]> rows = bindable.bind(schema, new ExecuteContextImpl(schema)).toList();
+        List<Object[]> rows = bindable.bind(new ExecuteContextImpl(schema)).toList();
         assertEquals(expected.size(), rows.size());
         for (int i = 0; i < rows.size(); i++) {
             assertArrayEquals(new Object[]{expected.get(i)}, rows.get(i));

@@ -3,7 +3,6 @@ package com.sqlrec.runtime;
 import com.sqlrec.common.utils.SilenceLoggers;
 import com.sqlrec.common.config.Consts;
 import com.sqlrec.common.config.SqlRecConfigs;
-import com.sqlrec.common.runtime.ExecuteContext;
 import com.sqlrec.common.schema.CacheTable;
 import com.sqlrec.common.utils.DataTypeUtils;
 import com.sqlrec.common.utils.MetricsUtils;
@@ -31,7 +30,7 @@ public class CacheTableBindableTimeoutTest {
     @Test
     public void testExecuteWithoutTimeout() {
         CalciteSchema schema = CalciteSchema.createRootSchema(false);
-        ExecuteContext context = new ExecuteContextImpl(schema);
+        ExecuteContextImpl context = new ExecuteContextImpl(schema);
         context.setVariable(SqlRecConfigs.NODE_EXEC_TIMEOUT.getKey(), "0");
 
         List<Object[]> testData = new ArrayList<>();
@@ -57,7 +56,7 @@ public class CacheTableBindableTimeoutTest {
     @Test
     public void testExecuteWithTimeoutSuccess() {
         CalciteSchema schema = CalciteSchema.createRootSchema(false);
-        ExecuteContext context = new ExecuteContextImpl(schema);
+        ExecuteContextImpl context = new ExecuteContextImpl(schema);
         context.setVariable(SqlRecConfigs.NODE_EXEC_TIMEOUT.getKey(), "5000");
 
         List<Object[]> testData = new ArrayList<>();
@@ -77,7 +76,7 @@ public class CacheTableBindableTimeoutTest {
     @Test
     public void testExecuteWithTimeout() {
         CalciteSchema schema = CalciteSchema.createRootSchema(false);
-        ExecuteContext context = new ExecuteContextImpl(schema);
+        ExecuteContextImpl context = new ExecuteContextImpl(schema);
         context.setVariable(SqlRecConfigs.NODE_EXEC_TIMEOUT.getKey(), "100");
 
         AtomicBoolean taskStarted = new AtomicBoolean(false);
@@ -85,7 +84,7 @@ public class CacheTableBindableTimeoutTest {
 
         BindableInterface slowBindable = new BindableInterface() {
             @Override
-            public Enumerable<Object[]> bind(CalciteSchema schema, ExecuteContext context) {
+            public Enumerable<Object[]> bind(ExecuteContextImpl context) {
                 taskStarted.set(true);
                 try {
                     Thread.sleep(10000);
@@ -121,7 +120,7 @@ public class CacheTableBindableTimeoutTest {
             }
 
             @Override
-            public boolean isTimeoutAble(CalciteSchema schema, ExecuteContext context) {
+            public boolean isTimeoutAble(ExecuteContextImpl context) {
                 return true;
             }
         };
@@ -147,12 +146,12 @@ public class CacheTableBindableTimeoutTest {
     @Test
     public void testTimeoutNotAppliedWhenNotTimeoutAble() {
         CalciteSchema schema = CalciteSchema.createRootSchema(false);
-        ExecuteContext context = new ExecuteContextImpl(schema);
+        ExecuteContextImpl context = new ExecuteContextImpl(schema);
         context.setVariable(SqlRecConfigs.NODE_EXEC_TIMEOUT.getKey(), "100");
 
         BindableInterface notTimeoutAbleBindable = new BindableInterface() {
             @Override
-            public Enumerable<Object[]> bind(CalciteSchema schema, ExecuteContext context) {
+            public Enumerable<Object[]> bind(ExecuteContextImpl context) {
                 try {
                     Thread.sleep(200);
                 } catch (InterruptedException e) {
@@ -186,7 +185,7 @@ public class CacheTableBindableTimeoutTest {
             }
 
             @Override
-            public boolean isTimeoutAble(CalciteSchema schema, ExecuteContext context) {
+            public boolean isTimeoutAble(ExecuteContextImpl context) {
                 return false;
             }
         };
@@ -208,14 +207,14 @@ public class CacheTableBindableTimeoutTest {
     @SilenceLoggers(ProxyAllBindable.class)
     public void testIgnoreExceptionWithTimeout() throws Exception {
         CalciteSchema schema = CalciteSchema.createRootSchema(false);
-        ExecuteContext context = new ExecuteContextImpl(schema);
+        ExecuteContextImpl context = new ExecuteContextImpl(schema);
         context.setVariable(SqlRecConfigs.NODE_EXEC_TIMEOUT.getKey(), "100");
         CountDownLatch finished = new CountDownLatch(1);
         AtomicBoolean cancellationObserved = new AtomicBoolean(false);
 
         BindableInterface timeoutBindable = new BindableInterface() {
             @Override
-            public Enumerable<Object[]> bind(CalciteSchema schema, ExecuteContext childContext) {
+            public Enumerable<Object[]> bind(ExecuteContextImpl childContext) {
                 try {
                     while (!childContext.isCancelled()) {
                         Thread.sleep(10);
@@ -254,7 +253,7 @@ public class CacheTableBindableTimeoutTest {
             }
 
             @Override
-            public boolean isTimeoutAble(CalciteSchema schema, ExecuteContext context) {
+            public boolean isTimeoutAble(ExecuteContextImpl context) {
                 return true;
             }
         };
@@ -301,12 +300,12 @@ public class CacheTableBindableTimeoutTest {
     @Test
     public void testExceptionHandlingWithoutTimeout() {
         CalciteSchema schema = CalciteSchema.createRootSchema(false);
-        ExecuteContext context = new ExecuteContextImpl(schema);
+        ExecuteContextImpl context = new ExecuteContextImpl(schema);
         context.setVariable(SqlRecConfigs.NODE_EXEC_TIMEOUT.getKey(), "0");
 
         BindableInterface exceptionBindable = new BindableInterface() {
             @Override
-            public Enumerable<Object[]> bind(CalciteSchema schema, ExecuteContext context) {
+            public Enumerable<Object[]> bind(ExecuteContextImpl context) {
                 throw new RuntimeException("Test exception");
             }
 
@@ -349,14 +348,14 @@ public class CacheTableBindableTimeoutTest {
     @Test
     public void testMultipleTimeoutsInSequence() {
         CalciteSchema schema = CalciteSchema.createRootSchema(false);
-        ExecuteContext context = new ExecuteContextImpl(schema);
+        ExecuteContextImpl context = new ExecuteContextImpl(schema);
         context.setVariable(SqlRecConfigs.NODE_EXEC_TIMEOUT.getKey(), "100");
 
         AtomicInteger executionCount = new AtomicInteger(0);
 
         BindableInterface quickBindable = new BindableInterface() {
             @Override
-            public Enumerable<Object[]> bind(CalciteSchema schema, ExecuteContext context) {
+            public Enumerable<Object[]> bind(ExecuteContextImpl context) {
                 executionCount.incrementAndGet();
                 List<Object[]> data = new ArrayList<>();
                 data.add(new Object[]{"result"});
@@ -386,7 +385,7 @@ public class CacheTableBindableTimeoutTest {
             }
 
             @Override
-            public boolean isTimeoutAble(CalciteSchema schema, ExecuteContext context) {
+            public boolean isTimeoutAble(ExecuteContextImpl context) {
                 return true;
             }
         };
@@ -406,7 +405,7 @@ public class CacheTableBindableTimeoutTest {
     private BindableInterface createTestBindable(List<Object[]> data, boolean timeoutAble) {
         return new BindableInterface() {
             @Override
-            public Enumerable<Object[]> bind(CalciteSchema schema, ExecuteContext context) {
+            public Enumerable<Object[]> bind(ExecuteContextImpl context) {
                 return Linq4j.asEnumerable(data);
             }
 
@@ -434,7 +433,7 @@ public class CacheTableBindableTimeoutTest {
             }
 
             @Override
-            public boolean isTimeoutAble(CalciteSchema schema, ExecuteContext context) {
+            public boolean isTimeoutAble(ExecuteContextImpl context) {
                 return timeoutAble;
             }
         };
@@ -443,10 +442,10 @@ public class CacheTableBindableTimeoutTest {
     private Enumerable<Object[]> bindWithProxy(
             CacheTableBindable cacheTableBindable,
             CalciteSchema schema,
-            ExecuteContext context
+            ExecuteContextImpl context
     ) {
         BindableInterface proxy = ProxyAllBindable.wrap(cacheTableBindable);
         proxy.setName("test_node");
-        return proxy.bind(schema, context);
+        return proxy.bind(context);
     }
 }

@@ -23,30 +23,30 @@ logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(mess
 
 def _build_lgb_params(p: dict) -> dict:
     """Translate the JSON params block into a LightGBM params dict."""
-    objective = p.get("objective", "binary")
-    metric = p.get("metric", "auc")
+    objective = p["objective"]
+    metric = p["metric"]
     # LightGBM uses different metric names than our generic config:
-    #   "logloss" → "binary_logloss" (binary) / "multi_logloss" (multiclass)
+    #   "logloss" → "binary_logloss" (binary)
     #   "auc" is binary-only; regression uses "rmse"
-    if objective == "multiclass" and metric in ("auc", "binary_logloss", "logloss"):
-        metric = "multi_logloss"
-    elif objective == "regression" and metric in ("auc", "binary_logloss", "logloss"):
+    if objective not in ("binary", "regression"):
+        raise ValueError(f"Unsupported objective: {objective}")
+    if objective == "regression" and metric in ("auc", "binary_logloss", "logloss"):
         metric = "rmse"
     elif objective == "binary" and metric == "logloss":
         metric = "binary_logloss"
     params = {
         "objective": objective,
         "metric": metric,
-        "num_leaves": int(p.get("num_leaves", 63)),
-        "max_depth": int(p.get("max_depth", 6)),
-        "learning_rate": float(p.get("learning_rate", 0.1)),
-        "feature_fraction": float(p.get("feature_fraction", 0.9)),
-        "bagging_fraction": float(p.get("bagging_fraction", 0.9)),
-        "bagging_freq": int(p.get("bagging_freq", 5)),
-        "min_data_in_leaf": int(p.get("min_data_in_leaf", 20)),
-        "lambda_l2": float(p.get("l2_regularization", 1.0)),
+        "num_leaves": int(p["num_leaves"]),
+        "max_depth": int(p["max_depth"]),
+        "learning_rate": float(p["learning_rate"]),
+        "feature_fraction": float(p["feature_fraction"]),
+        "bagging_fraction": float(p["bagging_fraction"]),
+        "bagging_freq": int(p["bagging_freq"]),
+        "min_data_in_leaf": int(p["min_data_in_leaf"]),
+        "lambda_l2": float(p["l2_regularization"]),
         "verbose": -1,
-        "seed": int(p.get("random_seed", 0)),
+        "seed": int(p["random_seed"]),
     }
     return params
 
@@ -55,7 +55,7 @@ def train(config: dict) -> None:
     model_dir = config["model_dir"]
     base_model_dir = config.get("base_model_dir", "")
     label_col = config["label_columns"]
-    params_block = config.get("params", {})
+    params_block = config["params"]
 
     X, y, feature_cols = load_float_training_data(config, label_col, "LightGBM", logger)
 
@@ -74,11 +74,7 @@ def train(config: dict) -> None:
         init_model = lgb.Booster(model_str=base_text)
 
     params = _build_lgb_params(params_block)
-    if params.get("objective") == "multiclass":
-        num_class = int(y.nunique())
-        params["num_class"] = num_class
-        logger.info("Multiclass: %d classes detected from label data", num_class)
-    num_iterations = int(params_block.get("num_iterations", 100))
+    num_iterations = int(params_block["num_iterations"])
     logger.info("Training LightGBM with params=%s, num_iterations=%d", params, num_iterations)
 
     train_set = lgb.Dataset(X, label=y)
@@ -92,7 +88,7 @@ def train(config: dict) -> None:
     schema = {
         "feature_columns": feature_cols,
         "label_columns": label_col,
-        "objective": params_block.get("objective", "binary"),
+        "objective": params_block["objective"],
     }
     common.write_text(f"{model_dir}/schema.json", json.dumps(schema, indent=2))
     logger.info("Training complete")

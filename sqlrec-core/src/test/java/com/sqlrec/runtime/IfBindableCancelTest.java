@@ -2,7 +2,6 @@ package com.sqlrec.runtime;
 
 import com.sqlrec.common.utils.SilenceLoggers;
 import com.sqlrec.common.utils.SilenceLoggers;
-import com.sqlrec.common.runtime.ExecuteContext;
 import com.sqlrec.common.schema.CacheTable;
 import com.sqlrec.common.utils.DataTypeUtils;
 import com.sqlrec.utils.SchemaUtils;
@@ -64,7 +63,7 @@ public class IfBindableCancelTest {
         final AtomicBoolean executed = new AtomicBoolean(false);
 
         @Override
-        public Enumerable<Object[]> bind(CalciteSchema schema, ExecuteContext context) {
+        public Enumerable<Object[]> bind(ExecuteContextImpl context) {
             executed.set(true);
             try {
                 while (!context.isCancelled()) {
@@ -101,7 +100,7 @@ public class IfBindableCancelTest {
     private static TestBindable returningRow() {
         return new TestBindable() {
             @Override
-            public Enumerable<Object[]> bind(CalciteSchema schema, ExecuteContext context) {
+            public Enumerable<Object[]> bind(ExecuteContextImpl context) {
                 List<Object[]> rows = new ArrayList<>();
                 rows.add(new Object[]{"x"});
                 return Linq4j.asEnumerable(rows);
@@ -119,13 +118,13 @@ public class IfBindableCancelTest {
         AtomicBoolean elseExecuted = new AtomicBoolean(false);
         TestBindable thenInner = new TestBindable() {
             @Override
-            public Enumerable<Object[]> bind(CalciteSchema schema, ExecuteContext context) {
+            public Enumerable<Object[]> bind(ExecuteContextImpl context) {
                 throw failure;
             }
         };
         TestBindable elseInner = new TestBindable() {
             @Override
-            public Enumerable<Object[]> bind(CalciteSchema schema, ExecuteContext context) {
+            public Enumerable<Object[]> bind(ExecuteContextImpl context) {
                 elseExecuted.set(true);
                 return Linq4j.emptyEnumerable();
             }
@@ -134,7 +133,7 @@ public class IfBindableCancelTest {
                 cacheClause("t", thenInner), cacheClause("t", elseInner), true);
         ExecuteContextImpl context = new ExecuteContextImpl(schema);
 
-        bindable.bind(schema, context);
+        bindable.bind(context);
         assertTrue(elseExecuted.get());
         assertFalse(context.isCancelled());
     }
@@ -150,7 +149,7 @@ public class IfBindableCancelTest {
         AtomicBoolean thenCancelled = new AtomicBoolean(false);
         TestBindable thenValue = new TestBindable() {
             @Override
-            public Enumerable<Object[]> bind(CalciteSchema schema, ExecuteContext context) {
+            public Enumerable<Object[]> bind(ExecuteContextImpl context) {
                 try {
                     started.countDown();
                     release.await();
@@ -166,7 +165,7 @@ public class IfBindableCancelTest {
         };
         TestBindable elseValue = new TestBindable() {
             @Override
-            public Enumerable<Object[]> bind(CalciteSchema schema, ExecuteContext context) {
+            public Enumerable<Object[]> bind(ExecuteContextImpl context) {
                 assertFalse(Thread.currentThread().isInterrupted());
                 elseExecuted.set(true);
                 return Linq4j.emptyEnumerable();
@@ -179,7 +178,7 @@ public class IfBindableCancelTest {
         AtomicBoolean interrupted = new AtomicBoolean(false);
         Thread caller = new Thread(() -> {
             try {
-                bindable.bind(schema, context);
+                bindable.bind(context);
             } catch (Throwable failure) {
                 thrown.set(failure);
             } finally {
@@ -214,7 +213,7 @@ public class IfBindableCancelTest {
         AtomicBoolean elseExecuted = new AtomicBoolean(false);
         TestBindable elseInner = new TestBindable() {
             @Override
-            public Enumerable<Object[]> bind(CalciteSchema schema, ExecuteContext context) {
+            public Enumerable<Object[]> bind(ExecuteContextImpl context) {
                 elseExecuted.set(true);
                 List<Object[]> rows = new ArrayList<>();
                 rows.add(new Object[]{"x"});
@@ -232,7 +231,7 @@ public class IfBindableCancelTest {
         CalciteSchema schema = CalciteSchema.createRootSchema(false);
         ExecuteContextImpl context = new ExecuteContextImpl(schema);
         long startTime = System.currentTimeMillis();
-        Enumerable<Object[]> result = ifBindable.bind(schema, context);
+        Enumerable<Object[]> result = ifBindable.bind(context);
         long duration = System.currentTimeMillis() - startTime;
 
         assertTrue(duration < 5000, "should fall back quickly, took " + duration + "ms");
@@ -258,14 +257,14 @@ public class IfBindableCancelTest {
 
         TestBindable thenInner = new TestBindable() {
             @Override
-            public Enumerable<Object[]> bind(CalciteSchema schema, ExecuteContext context) {
+            public Enumerable<Object[]> bind(ExecuteContextImpl context) {
                 thenExecuted.set(true);
                 throw new RuntimeException("then boom");
             }
         };
         TestBindable elseInner = new TestBindable() {
             @Override
-            public Enumerable<Object[]> bind(CalciteSchema schema, ExecuteContext context) {
+            public Enumerable<Object[]> bind(ExecuteContextImpl context) {
                 elseExecuted.set(true);
                 List<Object[]> rows = new ArrayList<>();
                 rows.add(new Object[]{"x"});
@@ -282,7 +281,7 @@ public class IfBindableCancelTest {
 
         CalciteSchema schema = CalciteSchema.createRootSchema(false);
         ExecuteContextImpl context = new ExecuteContextImpl(schema);
-        Enumerable<Object[]> result = ifBindable.bind(schema, context);
+        Enumerable<Object[]> result = ifBindable.bind(context);
 
         assertTrue(thenExecuted.get());
         assertTrue(elseExecuted.get(), "else clause should execute after then failure");
@@ -300,14 +299,14 @@ public class IfBindableCancelTest {
 
         TestBindable thenInner = new TestBindable() {
             @Override
-            public Enumerable<Object[]> bind(CalciteSchema schema, ExecuteContext context) {
+            public Enumerable<Object[]> bind(ExecuteContextImpl context) {
                 thenExecuted.set(true);
                 throw new RuntimeException("then boom");
             }
         };
         TestBindable elseInner = new TestBindable() {
             @Override
-            public Enumerable<Object[]> bind(CalciteSchema schema, ExecuteContext context) {
+            public Enumerable<Object[]> bind(ExecuteContextImpl context) {
                 elseExecuted.set(true);
                 return Linq4j.asEnumerable(Collections.singletonList(new Object[]{"fallback"}));
             }
@@ -322,7 +321,7 @@ public class IfBindableCancelTest {
 
         CalciteSchema schema = CalciteSchema.createRootSchema(false);
         ExecuteContextImpl context = new ExecuteContextImpl(schema);
-        Enumerable<Object[]> result = ifBindable.bind(schema, context);
+        Enumerable<Object[]> result = ifBindable.bind(context);
 
         assertFalse(thenExecuted.get());
         assertTrue(elseExecuted.get(), "zero TIMEIN should execute ELSE directly");
@@ -340,7 +339,7 @@ public class IfBindableCancelTest {
         AtomicBoolean elseExecuted = new AtomicBoolean(false);
         TestBindable elseInner = new TestBindable() {
             @Override
-            public Enumerable<Object[]> bind(CalciteSchema schema, ExecuteContext context) {
+            public Enumerable<Object[]> bind(ExecuteContextImpl context) {
                 elseExecuted.set(true);
                 return Linq4j.emptyEnumerable();
             }
@@ -362,7 +361,7 @@ public class IfBindableCancelTest {
         canceller.start();
 
         try {
-            RuntimeException ex = assertThrows(RuntimeException.class, () -> ifBindable.bind(schema, context));
+            RuntimeException ex = assertThrows(RuntimeException.class, () -> ifBindable.bind(context));
             assertTrue(ex.getMessage().contains("cancelled"));
         } finally {
             canceller.join(5000);
@@ -379,7 +378,7 @@ public class IfBindableCancelTest {
         AtomicBoolean elseExecuted = new AtomicBoolean(false);
         TestBindable thenInner = new TestBindable() {
             @Override
-            public Enumerable<Object[]> bind(CalciteSchema schema, ExecuteContext context) {
+            public Enumerable<Object[]> bind(ExecuteContextImpl context) {
                 thenExecuted.set(true);
                 sleepIgnoringInterrupts(10000);
                 return Linq4j.emptyEnumerable();
@@ -387,7 +386,7 @@ public class IfBindableCancelTest {
         };
         TestBindable elseInner = new TestBindable() {
             @Override
-            public Enumerable<Object[]> bind(CalciteSchema schema, ExecuteContext context) {
+            public Enumerable<Object[]> bind(ExecuteContextImpl context) {
                 elseExecuted.set(true);
                 return Linq4j.emptyEnumerable();
             }
@@ -409,7 +408,7 @@ public class IfBindableCancelTest {
         canceller.start();
 
         try {
-            RuntimeException ex = assertThrows(RuntimeException.class, () -> ifBindable.bind(schema, context));
+            RuntimeException ex = assertThrows(RuntimeException.class, () -> ifBindable.bind(context));
             assertTrue(ex.getMessage().contains("cancelled"));
         } finally {
             canceller.join(5000);
@@ -424,14 +423,14 @@ public class IfBindableCancelTest {
         AtomicBoolean elseExecuted = new AtomicBoolean(false);
         TestBindable thenInner = new TestBindable() {
             @Override
-            public Enumerable<Object[]> bind(CalciteSchema schema, ExecuteContext context) {
+            public Enumerable<Object[]> bind(ExecuteContextImpl context) {
                 thenExecuted.set(true);
                 return Linq4j.emptyEnumerable();
             }
         };
         TestBindable elseInner = new TestBindable() {
             @Override
-            public Enumerable<Object[]> bind(CalciteSchema schema, ExecuteContext context) {
+            public Enumerable<Object[]> bind(ExecuteContextImpl context) {
                 elseExecuted.set(true);
                 return Linq4j.emptyEnumerable();
             }
@@ -446,7 +445,7 @@ public class IfBindableCancelTest {
 
         CalciteSchema schema = CalciteSchema.createRootSchema(false);
         ExecuteContextImpl context = new ExecuteContextImpl(schema);
-        ifBindable.bind(schema, context);
+        ifBindable.bind(context);
 
         assertFalse(thenExecuted.get());
         assertTrue(elseExecuted.get());
@@ -460,7 +459,7 @@ public class IfBindableCancelTest {
         AtomicBoolean elseExecuted = new AtomicBoolean(false);
         TestBindable thenInner = new TestBindable() {
             @Override
-            public Enumerable<Object[]> bind(CalciteSchema schema, ExecuteContext context) {
+            public Enumerable<Object[]> bind(ExecuteContextImpl context) {
                 thenExecuted.set(true);
                 List<Object[]> rows = new ArrayList<>();
                 rows.add(new Object[]{"x"});
@@ -469,7 +468,7 @@ public class IfBindableCancelTest {
         };
         TestBindable elseInner = new TestBindable() {
             @Override
-            public Enumerable<Object[]> bind(CalciteSchema schema, ExecuteContext context) {
+            public Enumerable<Object[]> bind(ExecuteContextImpl context) {
                 elseExecuted.set(true);
                 return Linq4j.emptyEnumerable();
             }
@@ -484,7 +483,7 @@ public class IfBindableCancelTest {
 
         CalciteSchema schema = CalciteSchema.createRootSchema(false);
         ExecuteContextImpl context = new ExecuteContextImpl(schema);
-        Enumerable<Object[]> result = ifBindable.bind(schema, context);
+        Enumerable<Object[]> result = ifBindable.bind(context);
 
         assertTrue(thenExecuted.get());
         assertFalse(elseExecuted.get());
@@ -506,7 +505,7 @@ public class IfBindableCancelTest {
 
         CalciteSchema schema = CalciteSchema.createRootSchema(false);
         ExecuteContextImpl context = new ExecuteContextImpl(schema);
-        Enumerable<Object[]> result = ifBindable.bind(schema, context);
+        Enumerable<Object[]> result = ifBindable.bind(context);
 
         assertEquals(0, result.count());
         CacheTable table = SchemaUtils.tryGetCacheTable("t", schema);
@@ -525,7 +524,7 @@ public class IfBindableCancelTest {
         CalciteSchema schema = CalciteSchema.createRootSchema(false);
         ExecuteContextImpl context = new ExecuteContextImpl(schema);
         RuntimeException ex = assertThrows(RuntimeException.class,
-                () -> ifBindable.bind(schema, context));
+                () -> ifBindable.bind(context));
         assertEquals("condition must return exactly one row", ex.getMessage());
     }
 
@@ -540,7 +539,7 @@ public class IfBindableCancelTest {
         CalciteSchema schema = CalciteSchema.createRootSchema(false);
         ExecuteContextImpl context = new ExecuteContextImpl(schema);
         RuntimeException ex = assertThrows(RuntimeException.class,
-                () -> ifBindable.bind(schema, context));
+                () -> ifBindable.bind(context));
         assertEquals("condition must return a boolean value", ex.getMessage());
     }
 
@@ -555,7 +554,7 @@ public class IfBindableCancelTest {
         CalciteSchema schema = CalciteSchema.createRootSchema(false);
         ExecuteContextImpl context = new ExecuteContextImpl(schema);
         RuntimeException ex = assertThrows(RuntimeException.class,
-                () -> ifBindable.bind(schema, context));
+                () -> ifBindable.bind(context));
         assertEquals("condition must return a numeric value for timein mode", ex.getMessage());
     }
 

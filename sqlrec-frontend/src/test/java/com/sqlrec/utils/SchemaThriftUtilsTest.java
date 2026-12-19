@@ -40,7 +40,7 @@ public class SchemaThriftUtilsTest {
                         + " CAST(NULL AS TIMESTAMP) AS missing",
                 schema, Consts.DEFAULT_SCHEMA_NAME);
         var fields = query.getReturnDataFields();
-        var rows = query.bind(schema, new ExecuteContextImpl(schema));
+        var rows = query.bind(new ExecuteContextImpl(schema));
         var columns = ThriftUtils.convertObjectArrayToTRowSet(rows, fields).getColumns();
         var metadata = ThriftUtils.convertFieldsToTTableSchema(fields).getColumns();
 

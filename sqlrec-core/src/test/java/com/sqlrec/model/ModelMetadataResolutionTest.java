@@ -193,7 +193,7 @@ class ModelMetadataResolutionTest {
     }
 
     @Test
-    void serviceCreationAndCacheLoadingRetainTheirCheckpointSnapshot() throws Exception {
+    void serviceCreationResolvesCheckpointAndLookupUsesSavedSnapshot() throws Exception {
         try (Fixture f = new Fixture()) {
             Checkpoint checkpoint = f.checkpoint("v1", "/archive/rank", Consts.CHECKPOINT_STATUS_SUCCEEDED);
             AtomicReference<Service> saved = new AtomicReference<>();
@@ -206,22 +206,21 @@ class ModelMetadataResolutionTest {
             verify(f.controller).getServiceUrl(any(), config.capture());
             assertEquals("/archive/rank/v1", config.getValue().getModelCheckpointDir());
             assertEquals("/models/rank", config.getValue().getModelConfig().getPath());
+            assertEquals("5000", config.getValue().getParams().get("connect_timeout_ms"));
+            assertEquals("9000", config.getValue().getParams().get("read_timeout_ms"));
             assertEquals(checkpoint.getModelDdl(), saved.get().getModelDdl());
             verify(f.db).getModel("rank");
             verify(f.db).getCheckpoint("rank", "v1");
 
             clearInvocations(f.db);
             ServiceConf cached = ServiceManager.getServiceConfig("rank-service");
-            assertEquals("/archive/rank/v1", cached.getModelCheckpointDir());
             assertEquals("/archive/rank", cached.getModelConfig().getPath());
-            verify(f.db).getCheckpoint("rank", "v1");
+            assertEquals(saved.get().getUrl(), cached.getUrl());
+            assertEquals("5000", cached.getParams().get("connect_timeout_ms"));
+            assertEquals("9000", cached.getParams().get("read_timeout_ms"));
+            verify(f.db).getService("rank-service");
+            verify(f.db, never()).getCheckpoint(any(), any());
             verify(f.db, never()).getModel(any());
-
-            when(f.db.getCheckpoint("rank", "v1")).thenReturn(null);
-            ServiceManager.invalidateCache();
-            ServiceConf fallback = ServiceManager.getServiceConfig("rank-service");
-            assertEquals("/models/rank/v1", fallback.getModelCheckpointDir());
-            assertEquals("/archive/rank", fallback.getModelConfig().getPath());
         }
     }
 
@@ -261,6 +260,7 @@ class ModelMetadataResolutionTest {
             when(db.getModel("rank")).thenReturn(model);
             metadata.when(MetadataAccessFactory::getInstance).thenReturn(db);
             controllers.when(() -> ModelControllerFactory.getRequiredModelController(any())).thenReturn(controller);
+            when(controller.resolveParams(any(), any())).thenCallRealMethod();
             when(controller.genModelTrainK8sYaml(any(), any())).thenReturn("");
             when(controller.genModelExportK8sYaml(any(), any())).thenReturn("");
             when(controller.getExportCheckpoints(any())).thenReturn(List.of("export"));
@@ -283,11 +283,12 @@ class ModelMetadataResolutionTest {
 
         SqlCreateService serviceStatement() throws Exception {
             return (SqlCreateService) SqlRecSqlParser.parse(
-                    "CREATE SERVICE `rank-service` ON MODEL `rank` CHECKPOINT='v1'");
+                    "CREATE SERVICE `rank-service` ON MODEL `rank` CHECKPOINT='v1' WITH ('read_timeout_ms'='9000')");
         }
 
         private String modelDdl(String path) {
-            return "CREATE MODEL `rank` (x FLOAT) WITH ('MODEL_PATH'='" + path + "')";
+            return "CREATE MODEL `rank` (x FLOAT) WITH ('MODEL_PATH'='" + path
+                    + "', 'connect_timeout_ms'='5000', 'read_timeout_ms'='6000')";
         }
 
         @Override

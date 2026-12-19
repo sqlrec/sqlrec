@@ -1,9 +1,7 @@
 package com.sqlrec.runtime;
 
-import com.sqlrec.common.runtime.ExecuteContext;
 import com.sqlrec.common.schema.CacheTable;
 import com.sqlrec.utils.SchemaUtils;
-import org.apache.calcite.jdbc.CalciteSchema;
 import org.apache.calcite.linq4j.Enumerable;
 import org.apache.calcite.rel.type.RelDataTypeField;
 
@@ -40,19 +38,16 @@ public class ReturnBindable extends ForwardingBindable {
     }
 
     @Override
-    public Enumerable<Object[]> bind(CalciteSchema schema, ExecuteContext context) {
+    public Enumerable<Object[]> bind(ExecuteContextImpl context) {
         Enumerable<Object[]> result = null;
         if (tableName != null) {
-            CacheTable cacheTable = SchemaUtils.getCacheTable(tableName, schema);
+            CacheTable cacheTable = SchemaUtils.getCacheTable(tableName, context.getSchema());
             result = cacheTable.scan(null);
         } else if (delegate != null) {
-            result = delegate.bind(schema, context);
+            result = delegate.bind(context);
         }
 
-        if (!(context instanceof ExecuteContextImpl)) {
-            throw new RuntimeException("return statement context must be ExecuteContextImpl");
-        }
-        ((ExecuteContextImpl) context).returnFromFunction(result);
+        context.returnFromFunction(result);
         return result;
     }
 
@@ -72,8 +67,8 @@ public class ReturnBindable extends ForwardingBindable {
     }
 
     @Override
-    public boolean isTimeoutAble(CalciteSchema schema, ExecuteContext context) {
-        return delegate != null && delegate.isTimeoutAble(schema, context);
+    public boolean isTimeoutAble(ExecuteContextImpl context) {
+        return delegate != null && delegate.isTimeoutAble(context);
     }
 
     @Override

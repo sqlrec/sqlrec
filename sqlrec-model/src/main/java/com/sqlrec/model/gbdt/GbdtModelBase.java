@@ -10,6 +10,7 @@ import java.util.Collections;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 
 /** Shared training, export and scalar prediction for the three GBDT backends. */
 public abstract class GbdtModelBase implements ModelController {
@@ -34,44 +35,53 @@ public abstract class GbdtModelBase implements ModelController {
 
     @Override
     public String checkModel(ModelConf model) {
+        try {
+            validateFeatures(modelType, model);
+            return null;
+        } catch (IllegalArgumentException invalid) {
+            return invalid.getMessage();
+        }
+    }
+
+    static List<FieldSchema> validateFeatures(ModelType modelType, ModelConf model) {
         Map<String, String> params = model.getParams();
         if (params == null || params.get(Config.LABEL_COLUMNS.getKey()) == null
                 || params.get(Config.LABEL_COLUMNS.getKey()).isEmpty()) {
-            return "label_columns is required for GBDT model";
+            throw new IllegalArgumentException("label_columns is required for GBDT model");
         }
         if (model.getInputFields() == null || model.getInputFields().isEmpty()) {
-            return "input_fields is required for GBDT model";
+            throw new IllegalArgumentException("input_fields is required for GBDT model");
         }
 
         String labelCol = params.get(Config.LABEL_COLUMNS.getKey());
         if (labelCol.trim().isEmpty() || labelCol.contains(",") || !labelCol.equals(labelCol.trim())) {
-            return "GBDT label_columns must be a single column name without surrounding whitespace";
+            throw new IllegalArgumentException("GBDT label_columns must be a single column name without surrounding whitespace");
         }
         if (!isSupportedObjective(Config.OBJECTIVE.getValue(params))) {
-            return "GBDT serving supports only binary or regression objectives";
+            throw new IllegalArgumentException("GBDT serving supports only binary or regression objectives");
         }
         if (model.getInputFields().stream().noneMatch(field -> labelCol.equals(field.getName()))) {
-            return "Label column '" + labelCol + "' not found in input_fields";
+            throw new IllegalArgumentException("Label column '" + labelCol + "' not found in input_fields");
         }
         List<FieldSchema> features = model.getInputFields().stream()
                 .filter(field -> !labelCol.equals(field.getName()))
                 .toList();
         if (features.isEmpty()) {
-            return MISSING_FEATURE_COLUMNS;
+            throw new IllegalArgumentException(MISSING_FEATURE_COLUMNS);
         }
 
         // Validate feature field types.
         List<String> unsupported = new ArrayList<>();
         for (FieldSchema f : features) {
-            String error = validateFeatureType(f.getName(), f.getType());
+            String error = validateFeatureType(modelType, f.getName(), f.getType());
             if (error != null) {
                 unsupported.add(error);
             }
         }
         if (!unsupported.isEmpty()) {
-            return String.join("; ", unsupported);
+            throw new IllegalArgumentException(String.join("; ", unsupported));
         }
-        return null;
+        return features;
     }
 
     /**
@@ -83,7 +93,7 @@ public abstract class GbdtModelBase implements ModelController {
      *   <li>LightGBM/XGBoost: supports float, double only; int, bigint, string, and array types are unsupported.</li>
      * </ul>
      */
-    private String validateFeatureType(String name, String type) {
+    private static String validateFeatureType(ModelType modelType, String name, String type) {
         if (type == null) {
             return "Feature '" + name + "' has null type";
         }
@@ -91,12 +101,12 @@ public abstract class GbdtModelBase implements ModelController {
 
         // Array types are unsupported by both frameworks.
         if (lower.startsWith("array<")) {
-            return getModelName() + " does not support array-type features, but '" + name + "' is " + type;
+            return "gbdt." + modelType.getKey() + " does not support array-type features, but '" + name + "' is " + type;
         }
 
         if (modelType == ModelType.LIGHTGBM || modelType == ModelType.XGBOOST) {
             if (!lower.equals("float") && !lower.equals("double")) {
-                return getModelName() + " only supports float/double features, but '" + name + "' is " + type
+                return "gbdt." + modelType.getKey() + " only supports float/double features, but '" + name + "' is " + type
                         + ". Consider using CatBoost for categorical/integer features.";
             }
         } else {
@@ -111,12 +121,33 @@ public abstract class GbdtModelBase implements ModelController {
         return null;
     }
 
+    /** Operation settings may override runtime parameters, but cannot change the model contract. */
+    @Override
+    public Map<String, String> resolveParams(ModelConf model, Map<String, String> overrides) {
+        Map<String, String> params = ModelController.super.resolveParams(model, overrides);
+        if (overrides != null) {
+            if (overrides.containsKey("model") && !Objects.equals(getModelName(), overrides.get("model"))) {
+                throw new IllegalArgumentException("Training/export/serving cannot change the model type; create a new model instead");
+            }
+            String labelKey = Config.LABEL_COLUMNS.getKey();
+            String declaredLabel = model.getParams() == null ? null : model.getParams().get(labelKey);
+            if (overrides.containsKey(labelKey) && !Objects.equals(declaredLabel, overrides.get(labelKey))) {
+                throw new IllegalArgumentException("Training/export/serving cannot change label_columns; create a new model instead");
+            }
+        }
+        String objective = Config.OBJECTIVE.getValue(params);
+        if (!isSupportedObjective(objective)) {
+            throw new IllegalArgumentException("GBDT serving supports only binary or regression objectives");
+        }
+        return params;
+    }
+
     @Override
     public String genModelTrainK8sYaml(ModelConf model, ModelTrainConf trainConf) {
-        Map<String, String> mergedParams = PipelineConfigUtils.operationParams(modelType, model, trainConf.getParams());
-        String pipelineConfig = PipelineConfigUtils.generateTrainConfig(modelType, model, trainConf, mergedParams);
+        trainConf.setParams(resolveParams(model, trainConf.getParams()));
+        String pipelineConfig = PipelineConfigUtils.generateTrainConfig(modelType, model, trainConf);
         String shell = ShellUtils.genTrainModelShell(modelType);
-        return GbdtK8sYamlUtils.genJobYaml(pipelineConfig, shell, trainConf.getId(), mergedParams);
+        return GbdtK8sYamlUtils.genJobYaml(pipelineConfig, shell, trainConf.getId(), trainConf.getParams());
     }
 
     @Override
@@ -135,10 +166,10 @@ public abstract class GbdtModelBase implements ModelController {
 
     @Override
     public String genModelExportK8sYaml(ModelConf model, ModelExportConf exportConf) {
-        Map<String, String> mergedParams = PipelineConfigUtils.operationParams(modelType, model, exportConf.getParams());
+        exportConf.setParams(resolveParams(model, exportConf.getParams()));
         String pipelineConfig = PipelineConfigUtils.generateExportConfig(exportConf);
         String shell = ShellUtils.genExportModelShell(modelType);
-        return GbdtK8sYamlUtils.genJobYaml(pipelineConfig, shell, exportConf.getId(), mergedParams);
+        return GbdtK8sYamlUtils.genJobYaml(pipelineConfig, shell, exportConf.getId(), exportConf.getParams());
     }
 
     @Override
@@ -148,8 +179,7 @@ public abstract class GbdtModelBase implements ModelController {
 
     @Override
     public String getServiceK8sYaml(ModelConf model, ServiceConf serviceConf) {
-        Map<String, String> params = PipelineConfigUtils.operationParams(modelType, model, serviceConf.getParams());
-        return GbdtK8sYamlUtils.getServiceK8sYaml(modelType, serviceConf, params);
+        return GbdtK8sYamlUtils.getServiceK8sYaml(modelType, serviceConf);
     }
     private static boolean isSupportedObjective(String objective) {
         return "binary".equals(objective) || "regression".equals(objective);

@@ -1,7 +1,5 @@
 package com.sqlrec.runtime;
 
-import com.sqlrec.common.runtime.ExecuteContext;
-import org.apache.calcite.jdbc.CalciteSchema;
 
 import java.util.HashSet;
 import java.util.List;
@@ -24,9 +22,9 @@ public abstract class ForwardingBindable extends BindableInterface {
     }
 
     @Override
-    public boolean isTimeoutAble(CalciteSchema schema, ExecuteContext context) {
+    public boolean isTimeoutAble(ExecuteContextImpl context) {
         BindableInterface delegate = metadataDelegate();
-        return delegate == null ? super.isTimeoutAble(schema, context) : delegate.isTimeoutAble(schema, context);
+        return delegate == null ? super.isTimeoutAble(context) : delegate.isTimeoutAble(context);
     }
 
     @Override

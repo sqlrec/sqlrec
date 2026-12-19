@@ -6,6 +6,8 @@ import org.apache.commons.lang3.StringUtils;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.LinkedHashMap;
+import java.util.Map;
 
 public class ExternalModel implements ModelController {
     @Override
@@ -52,6 +54,11 @@ public class ExternalModel implements ModelController {
     @Override
     public String genModelExportK8sYaml(ModelConf model, ModelExportConf exportConf) {
         throw new UnsupportedOperationException("External model does not support export");
+    }
+
+    @Override
+    public Map<String, String> resolveParams(ModelConf model, Map<String, String> overrides) {
+        return new LinkedHashMap<>(overrides == null ? Map.of() : overrides);
     }
 
     @Override

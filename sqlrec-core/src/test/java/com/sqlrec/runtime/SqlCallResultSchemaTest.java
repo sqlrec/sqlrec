@@ -61,7 +61,7 @@ class SqlCallResultSchemaTest {
                 ExecuteContextImpl context = context(schema);
                 SqlRecConfigs.PARALLELISM_EXEC.setDefaultValue(parallel);
                 RuntimeException failure = assertThrows(RuntimeException.class,
-                        () -> parent.bind(schema, context));
+                        () -> parent.bind(context));
                 assertTrue(hasMessage(failure, "return schema does not match LIKE"), failure.toString());
                 assertNull(context.getVariable("child_ran"));
             }
@@ -87,7 +87,7 @@ class SqlCallResultSchemaTest {
             SqlRecConfigs.PARALLELISM_EXEC.setDefaultValue(parallel);
             var schema = CalciteSchemaFactory.createCalciteSchema();
             var failure = assertThrows(RuntimeException.class,
-                    () -> ProxyAllBindable.wrap(root).bind(schema, context(schema)));
+                    () -> ProxyAllBindable.wrap(root).bind(context(schema)));
             assertTrue(hasMessage(failure, "Circular dependency detected: entry_a in stack: entry_a->entry_b"),
                     () -> ExceptionUtils.getRootCauseMessage(failure));
         }
@@ -105,7 +105,7 @@ class SqlCallResultSchemaTest {
 
             CalciteSchema schema = CalciteSchemaFactory.createCalciteSchema();
             RuntimeException failure = assertThrows(RuntimeException.class,
-                    () -> caller.bind(schema, context(schema)));
+                    () -> caller.bind(context(schema)));
             assertTrue(hasMessage(failure, "Circular dependency detected: recursive_schema"),
                     () -> failure.toString());
         }
@@ -123,7 +123,7 @@ class SqlCallResultSchemaTest {
                                 + like + " PARTITION BY seed_table SIZE 1", "RETURN output_table");
                 SqlRecConfigs.PARALLELISM_EXEC.setDefaultValue(parallel);
                 CalciteSchema schema = CalciteSchemaFactory.createCalciteSchema();
-                assertArrayEquals(new Object[]{7}, parent.bind(schema, context(schema)).toList().getFirst());
+                assertArrayEquals(new Object[]{7}, parent.bind(context(schema)).toList().getFirst());
             }
         }
     }
@@ -138,7 +138,7 @@ class SqlCallResultSchemaTest {
                     "RETURN SELECT id IS NULL AS missing, id + 1 AS next_id FROM output_table");
             SqlRecConfigs.PARALLELISM_EXEC.setDefaultValue(parallel);
             CalciteSchema schema = CalciteSchemaFactory.createCalciteSchema();
-            assertArrayEquals(new Object[]{false, 8}, parent.bind(schema, context(schema)).toList().getFirst());
+            assertArrayEquals(new Object[]{false, 8}, parent.bind(context(schema)).toList().getFirst());
         }
     }
 
@@ -168,7 +168,7 @@ class SqlCallResultSchemaTest {
         for (boolean parallel : List.of(false, true)) {
             SqlRecConfigs.PARALLELISM_EXEC.setDefaultValue(parallel);
             CalciteSchema schema = CalciteSchemaFactory.createCalciteSchema();
-            List<Object[]> rows = parent.bind(schema, context(schema)).toList();
+            List<Object[]> rows = parent.bind(context(schema)).toList();
             assertEquals(2, rows.size());
             assertArrayEquals(populated, rows.getFirst());
             assertArrayEquals(empty, rows.getLast());
@@ -221,7 +221,7 @@ class SqlCallResultSchemaTest {
 
         String policy = ignoreFailures ? "ignore failed partitions" : "strict";
         if (failures == PartitionFailures.ALL || failures == PartitionFailures.SOME && !ignoreFailures) {
-            var failure = assertThrows(RuntimeException.class, () -> caller.bind(schema, execution).toList(), policy);
+            var failure = assertThrows(RuntimeException.class, () -> caller.bind(execution).toList(), policy);
             String message = ignoreFailures ? "All 3 partition executions failed" : "Partition execution failed";
             assertTrue(hasMessage(failure, message), failure::toString);
             assertTrue(hasMessage(failure, "column 'partition_ok'"), failure::toString);
@@ -229,7 +229,7 @@ class SqlCallResultSchemaTest {
             assertNull(schema.getTable("dependent_output", false), policy);
         } else {
             List<Integer> ids = failures == PartitionFailures.NONE ? List.of(1, 2, 3) : List.of(1, 3);
-            var result = caller.bind(schema, execution).toList();
+            var result = caller.bind(execution).toList();
             assertEquals(ids.stream().map(id -> id + 100).toList(),
                     result.stream().map(row -> row[0]).toList(), policy);
             var published = (CacheTable) schema.getTable("partition_output", false).getTable();
@@ -259,7 +259,7 @@ class SqlCallResultSchemaTest {
                 CalciteSchema schema = CalciteSchemaFactory.createCalciteSchema();
                 ExecuteContextImpl execution = context(schema);
                 execution.setVariable("callee", "nested_mismatch");
-                RuntimeException failure = assertThrows(RuntimeException.class, () -> parent.bind(schema, execution));
+                RuntimeException failure = assertThrows(RuntimeException.class, () -> parent.bind(execution));
                 assertTrue(hasMessage(failure, "return schema does not match LIKE"), failure.toString());
                 assertNull(execution.getVariable("child_ran"));
             }
@@ -301,7 +301,7 @@ class SqlCallResultSchemaTest {
                 CalciteSchema schema = CalciteSchemaFactory.createCalciteSchema();
                 ExecuteContextImpl context = context(schema);
                 context.setVariable("ranker", ranker);
-                List<Object[]> rows = parent.bind(schema, context).toList();
+                List<Object[]> rows = parent.bind(context).toList();
                 assertEquals(1, parent.getReturnDataFields().size());
                 assertEquals(2, rows.size());
                 boolean sorted = ranker.equals("sorted_ranker");

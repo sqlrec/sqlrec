@@ -12,6 +12,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
+import static com.sqlrec.model.ModelTestSupport.preparedServiceYaml;
 import static com.sqlrec.common.config.SqlRecConfigs.SQLREC_VERSION;
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -25,6 +26,7 @@ public class CatBoostModelTest {
         ModelTrainConf train = new ModelTrainConf();
         train.setModelDir("/model");
         train.setTrainDataPaths(List.of("/data"));
+        train.setParams(new CatBoostModel().resolveParams(model, train.getParams()));
         String config = PipelineConfigUtils.generateTrainConfig(PipelineConfigUtils.ModelType.CATBOOST, model, train);
         assertTrue(config.contains("\"categorical_features\": [\n    \"age\"\n  ]"), config);
     }
@@ -192,6 +194,7 @@ data:
       "params": {
         "objective": "binary",
         "metric": "auc",
+        "random_seed": 0,
         "iterations": 1000,
         "depth": 6,
         "l2_leaf_reg": 3.0,
@@ -363,7 +366,7 @@ spec:
         serviceConf.setParams(params);
 
         CatBoostModel modelController = new CatBoostModel();
-        String k8sYaml = modelController.getServiceK8sYaml(model, serviceConf);
+        String k8sYaml = preparedServiceYaml(modelController, model, serviceConf);
 
         String expectedYaml = """
 ---
@@ -445,7 +448,7 @@ spec:
         serviceConf.setModelCheckpointDir("/model/checkpoint/default");
 
         CatBoostModel modelController = new CatBoostModel();
-        String k8sYaml = modelController.getServiceK8sYaml(model, serviceConf);
+        String k8sYaml = preparedServiceYaml(modelController, model, serviceConf);
 
         String expectedYaml = """
 ---

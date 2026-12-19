@@ -213,7 +213,7 @@ public class CalciteBuiltInFunctionSupportTest {
         assertEquals(SqlTypeName.ARRAY, arrayType.getSqlTypeName());
         assertEquals(SqlTypeName.BIGINT, arrayType.getComponentType().getSqlTypeName());
 
-        var rows = plan.bind(schema, executeContext).toList();
+        var rows = plan.bind(executeContext).toList();
         assertEquals(List.of(1, 2), rows.stream().map(row -> row[0]).toList());
         var firstUserIds = (List<?>) rows.get(0)[1];
         assertEquals(List.of(5L, 5L, 9_007_199_254_740_993L),
@@ -246,7 +246,7 @@ public class CalciteBuiltInFunctionSupportTest {
         assertEquals(SqlTypeName.ARRAY, arrayType.getSqlTypeName());
         assertEquals(SqlTypeName.BIGINT, arrayType.getComponentType().getSqlTypeName());
 
-        var excludedIdsByUser = plan.bind(schema, executeContext).toList().stream().collect(Collectors.toMap(
+        var excludedIdsByUser = plan.bind(executeContext).toList().stream().collect(Collectors.toMap(
                 row -> (Long) row[0], row -> ((List<?>) row[1]).stream().map(Long.class::cast).sorted().toList()));
         assertEquals(Map.of(1L, List.of(10L, 20L), 2L, List.of(30L), 3L, List.of()), excludedIdsByUser);
     }

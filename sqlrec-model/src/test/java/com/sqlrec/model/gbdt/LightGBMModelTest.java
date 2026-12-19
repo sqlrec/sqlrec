@@ -12,6 +12,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
+import static com.sqlrec.model.ModelTestSupport.preparedServiceYaml;
 import static com.sqlrec.common.config.SqlRecConfigs.SQLREC_VERSION;
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -208,6 +209,7 @@ data:
       "params": {
         "objective": "binary",
         "metric": "auc",
+        "random_seed": 0,
         "num_iterations": 300,
         "num_leaves": 63,
         "max_depth": 6,
@@ -262,12 +264,12 @@ spec:
         ModelConf model = new ModelConf();
         model.setModelName("cat_model");
 
-        // LightGBM only accepts float/double features; int/string/array are excluded.
+        // LightGBM rejects unsupported features instead of silently skipping them.
         List<FieldSchema> fieldSchemas = new ArrayList<>();
         fieldSchemas.add(new FieldSchema("f1", "float"));
         fieldSchemas.add(new FieldSchema("f2", "double"));
-        fieldSchemas.add(new FieldSchema("excluded_int", "int"));   // excluded
-        fieldSchemas.add(new FieldSchema("excluded_str", "string")); // excluded
+        fieldSchemas.add(new FieldSchema("excluded_int", "int"));
+        fieldSchemas.add(new FieldSchema("excluded_str", "string"));
         fieldSchemas.add(new FieldSchema("label", "int"));
         model.setInputFields(fieldSchemas);
 
@@ -284,11 +286,10 @@ spec:
         trainConf.setTrainDataPaths(trainDataPaths);
 
         LightGBMModel modelController = new LightGBMModel();
-        String k8sYaml = modelController.genModelTrainK8sYaml(model, trainConf);
-
-        // Only float/double features are included; int/string are filtered out.
-        assertTrue(k8sYaml.contains("\"feature_columns\": [\n        \"f1\",\n        \"f2\"\n      ]"));
-        assertTrue(k8sYaml.contains("\"categorical_features\": []"));
+        String error = assertThrows(IllegalArgumentException.class,
+                () -> modelController.genModelTrainK8sYaml(model, trainConf)).getMessage();
+        assertTrue(error.contains("excluded_int"));
+        assertTrue(error.contains("excluded_str"));
     }
 
     @Test
@@ -385,7 +386,7 @@ spec:
         serviceConf.setParams(params);
 
         LightGBMModel modelController = new LightGBMModel();
-        String k8sYaml = modelController.getServiceK8sYaml(model, serviceConf);
+        String k8sYaml = preparedServiceYaml(modelController, model, serviceConf);
 
         String expectedYaml = """
 ---
@@ -467,7 +468,7 @@ spec:
         serviceConf.setModelCheckpointDir("/model/checkpoint/default");
 
         LightGBMModel modelController = new LightGBMModel();
-        String k8sYaml = modelController.getServiceK8sYaml(model, serviceConf);
+        String k8sYaml = preparedServiceYaml(modelController, model, serviceConf);
 
         String expectedYaml = """
 ---

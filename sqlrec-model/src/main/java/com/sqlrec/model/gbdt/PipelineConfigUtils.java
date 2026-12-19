@@ -10,13 +10,8 @@ import com.sqlrec.common.schema.FieldSchema;
 import com.sqlrec.model.common.FieldTypeUtils;
 import com.sqlrec.model.common.ModelConfigUtils;
 
-import java.util.ArrayList;
-import java.util.Collections;
-import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
-import java.util.Objects;
-import java.util.Set;
 
 /**
  * Generates pipeline.config (JSON) for the GBDT Python train/export entry points.
@@ -40,12 +35,7 @@ public class PipelineConfigUtils {
     }
 
     public static String generateTrainConfig(ModelType modelType, ModelConf model, ModelTrainConf trainConf) {
-        return generateTrainConfig(modelType, model, trainConf,
-                operationParams(modelType, model, trainConf.getParams()));
-    }
-
-    static String generateTrainConfig(ModelType modelType, ModelConf model, ModelTrainConf trainConf,
-                                      Map<String, String> params) {
+        Map<String, String> params = trainConf.getParams();
         JsonObject config = new JsonObject();
 
         config.addProperty("model_type", modelType.getKey());
@@ -54,14 +44,13 @@ public class PipelineConfigUtils {
         config.addProperty("base_model_dir", orEmpty(trainConf.getBaseModelDir()));
         config.addProperty("label_columns", orEmpty(Config.LABEL_COLUMNS.getValue(params)));
 
-        List<String> labelColumns = FieldTypeUtils.parseCsvList(
-                model.getParams() == null ? null : model.getParams().get(Config.LABEL_COLUMNS.getKey()));
-        List<String> featureColumns = getFeatureNames(model, modelType, labelColumns);
-        if (featureColumns.isEmpty()) {
-            throw new IllegalArgumentException(GbdtModelBase.MISSING_FEATURE_COLUMNS);
-        }
-        config.add("feature_columns", toJsonArray(featureColumns));
-        config.add("categorical_features", toJsonArray(resolveCategoricalFeatures(model, modelType, labelColumns)));
+        List<FieldSchema> features = GbdtModelBase.validateFeatures(modelType, model);
+        config.add("feature_columns", toJsonArray(features.stream().map(FieldSchema::getName).toList()));
+        List<String> categorical = modelType == ModelType.CATBOOST
+                ? features.stream().filter(field -> !FieldTypeUtils.isFloat(field.getType()))
+                        .map(FieldSchema::getName).toList()
+                : List.of();
+        config.add("categorical_features", toJsonArray(categorical));
 
         config.add("params", buildParams(params, modelType));
 
@@ -85,11 +74,9 @@ public class PipelineConfigUtils {
         JsonObject json = new JsonObject();
         json.addProperty("objective", Config.OBJECTIVE.getValue(params));
         json.addProperty("metric", Config.METRIC.getValue(params));
-        if (Config.RANDOM_SEED.isSet(params)) {
-            int seed = Config.RANDOM_SEED.getValue(params);
-            if (seed < 0) throw new IllegalArgumentException("random_seed must be nonnegative");
-            json.addProperty("random_seed", seed);
-        }
+        int seed = Config.RANDOM_SEED.getValue(params);
+        if (seed < 0) throw new IllegalArgumentException("random_seed must be nonnegative");
+        json.addProperty("random_seed", seed);
 
         if (modelType == ModelType.CATBOOST) {
             // CatBoost uses its own param names; CB_* overrides generic GBDT params.
@@ -125,32 +112,6 @@ public class PipelineConfigUtils {
         return json;
     }
 
-    /** Merge base params with overrides; overrides take precedence. Returns unmodifiable. */
-    public static Map<String, String> mergeParams(Map<String, String> base, Map<String, String> overrides) {
-        return Collections.unmodifiableMap(ModelConfigUtils.mergeParams(base, overrides));
-    }
-
-    /** Operation settings may override runtime parameters, but cannot change the model contract. */
-    static Map<String, String> operationParams(ModelType modelType, ModelConf model,
-                                              Map<String, String> overrides) {
-        Map<String, String> params = mergeParams(model.getParams(), overrides);
-        if (overrides != null) {
-            if (overrides.containsKey("model") && !Objects.equals("gbdt." + modelType.getKey(), overrides.get("model"))) {
-                throw new IllegalArgumentException("Training/export/serving cannot change the model type; create a new model instead");
-            }
-            String labelKey = Config.LABEL_COLUMNS.getKey();
-            String declaredLabel = model.getParams() == null ? null : model.getParams().get(labelKey);
-            if (overrides.containsKey(labelKey) && !Objects.equals(declaredLabel, overrides.get(labelKey))) {
-                throw new IllegalArgumentException("Training/export/serving cannot change label_columns; create a new model instead");
-            }
-        }
-        String objective = Config.OBJECTIVE.getValue(params);
-        if (!"binary".equals(objective) && !"regression".equals(objective)) {
-            throw new IllegalArgumentException("GBDT serving supports only binary or regression objectives");
-        }
-        return params;
-    }
-
     /** Three-tier precedence: primary if set -> fallback if set -> primary default. */
     private static <T> T resolveOption(ConfigOption<T> primary, ConfigOption<T> fallback,
                                       Map<String, String> params) {
@@ -161,67 +122,6 @@ public class PipelineConfigUtils {
             return fallback.getValue(params);
         }
         return primary.getDefaultValue();
-    }
-
-    /**
-     * Get feature column names, excluding the label column.
-     * Unsupported types are rejected by {@link GbdtModelBase#checkModel} beforehand;
-     * the type filters here are defensive.
-     */
-    private static List<String> getFeatureNames(ModelConf model, ModelType modelType, List<String> labelColumns) {
-        List<String> features = new ArrayList<>();
-        if (model.getInputFields() != null) {
-            for (FieldSchema f : model.getInputFields()) {
-                if (labelColumns.contains(f.getName())) {
-                    continue;
-                }
-                // Defensive: skip types that checkModel should have rejected.
-                if (FieldTypeUtils.isArray(f.getType())) {
-                    continue;
-                }
-                if ((modelType == ModelType.LIGHTGBM || modelType == ModelType.XGBOOST) && !FieldTypeUtils.isFloat(f.getType())) {
-                    continue;
-                }
-                features.add(f.getName());
-            }
-        }
-        return features;
-    }
-
-    /**
-     * Resolve categorical feature names.
-     * CatBoost: int/bigint/string -> categorical; float/double -> numeric.
-     * LightGBM: no categoricals (only float features are included).
-     */
-    private static List<String> resolveCategoricalFeatures(ModelConf model, ModelType modelType,
-                                                           List<String> labelColumns) {
-        if (modelType == ModelType.LIGHTGBM || modelType == ModelType.XGBOOST) {
-            return Collections.emptyList();
-        }
-
-        Set<String> categorical = new LinkedHashSet<>();
-
-        // CatBoost: auto-detect int/bigint/string as categorical.
-        if (model.getInputFields() != null) {
-            for (FieldSchema f : model.getInputFields()) {
-                if (labelColumns.contains(f.getName())) {
-                    continue;
-                }
-                if (FieldTypeUtils.isArray(f.getType())) {
-                    continue;
-                }
-                if (isAutoCategoricalCatBoost(f.getType())) {
-                    categorical.add(f.getName());
-                }
-            }
-        }
-
-        return new ArrayList<>(categorical);
-    }
-
-    /** Returns true for CatBoost auto-categorical types: anything that is not float/double. */
-    private static boolean isAutoCategoricalCatBoost(String fieldType) {
-        return fieldType != null && !FieldTypeUtils.isFloat(fieldType);
     }
 
     private static String joinPaths(List<String> paths) {

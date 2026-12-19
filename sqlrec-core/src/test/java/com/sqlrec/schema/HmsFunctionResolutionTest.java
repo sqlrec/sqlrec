@@ -28,7 +28,7 @@ class HmsFunctionResolutionTest {
         context.setVariable("number", "123");
         String sql = "SELECT `get`('present'), `get`('missing', 'fallback'), `get`('number', 0)";
         List<Object[]> rows = NormalSqlCompiler.getNormalSqlBindable(sql, root, "default")
-                .bind(root, context).toList();
+                .bind(context).toList();
         assertArrayEquals(new Object[]{"value", "fallback", 123}, rows.get(0));
     }
 
@@ -38,7 +38,7 @@ class HmsFunctionResolutionTest {
         assertEquals(1, root.getSubSchema("default", false).getFunctions("get", false).size());
         String sql = "SELECT `get`('key')";
         List<Object[]> rows = NormalSqlCompiler.getNormalSqlBindable(sql, root, "default")
-                .bind(root, new ExecuteContextImpl(root)).toList();
+                .bind(new ExecuteContextImpl(root)).toList();
         assertArrayEquals(new Object[]{"override"}, rows.get(0));
     }
 
@@ -86,7 +86,7 @@ class HmsFunctionResolutionTest {
                 "CACHE TABLE vector_recall AS SELECT item_embedding.id AS movie_id "
                         + "FROM user_embedding JOIN item_embedding ON 1=1 "
                         + "ORDER BY ip(user_embedding.user_tower_emb, item_embedding.embedding) LIMIT 300")) {
-            compiler.compileSql(SqlRecSqlParser.parse(sql), root, "default", sql).bind(root, context);
+            compiler.compileSql(SqlRecSqlParser.parse(sql), root, "default", sql).bind(context);
         }
         List<Object[]> rows = SchemaUtils.getCacheTable("vector_recall", root).scan(null).toList();
         assertEquals(List.of(20, 10), rows.stream().map(row -> row[0]).toList());
@@ -110,7 +110,7 @@ class HmsFunctionResolutionTest {
         String sql = "SELECT ip(ARRAY[CAST(1 AS FLOAT), CAST(2 AS FLOAT)], "
                 + "ARRAY[CAST(3 AS DOUBLE), CAST(4 AS DOUBLE)]) AS score";
         List<Object[]> rows = NormalSqlCompiler.getNormalSqlBindable(sql, root, "default")
-                .bind(root, new ExecuteContextImpl(root)).toList();
+                .bind(new ExecuteContextImpl(root)).toList();
         assertEquals(1, rows.size());
         assertEquals(expected, rows.get(0)[0]);
     }

@@ -124,7 +124,7 @@ class TableNameCaseTest {
         SqlRecConfigs.PARALLELISM_EXEC.setDefaultValue(parallel);
         ExecuteContextImpl context = new ExecuteContextImpl(schema);
         context.setVariable(SqlRecConfigs.IGNORE_UNION_EXCEPTION.getKey(), "false");
-        return function.bind(schema, context).toList();
+        return function.bind(context).toList();
     }
 
     private SqlFunctionBindable compile(String name, String... body) throws Exception {

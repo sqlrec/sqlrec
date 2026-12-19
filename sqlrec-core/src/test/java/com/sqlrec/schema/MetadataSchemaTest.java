@@ -134,7 +134,7 @@ class MetadataSchemaTest {
 
             var recompiled = compiler.getSqlFunction(functionName);
             assertNotSame(cached, recompiled);
-            assertArrayEquals(new Object[]{5}, recompiled.bind(root, new ExecuteContextImpl(root)).single());
+            assertArrayEquals(new Object[]{5}, recompiled.bind(new ExecuteContextImpl(root)).single());
 
             when(metadata.getTables(database)).thenReturn(List.of());
             schema.invalidateMetadata();

@@ -69,18 +69,16 @@ final class TrainingOptions {
             throw new IllegalArgumentException("negative_pool_size must exceed batch_size");
         }
         String itemId = Config.ITEM_ID_COLUMN.getValue(params);
-        Map<String, String> modelParams = model.getParams();
-        List<String> users = FieldTypeUtils.parseCsvList(Config.USER_FEATURES.getValueOrNull(modelParams));
+        FeatureOptions.DssmTowers towers = FeatureOptions.dssmTowers(model);
         List<FieldSchema> features = FeatureOptions.features(model);
-        List<String> items = FeatureOptions.poolItemFeatures(modelParams, users, features);
-        if (!Collections.disjoint(users, items)) {
+        if (!Collections.disjoint(towers.user(), towers.item())) {
             throw new IllegalArgumentException("Pool sampling requires disjoint user_features and item_features");
         }
         FieldSchema id = features.stream()
                 .filter(field -> field.getName().equals(itemId))
                 .findFirst()
                 .orElse(null);
-        if (!items.contains(itemId) || id == null
+        if (!towers.item().contains(itemId) || id == null
                 || !(FieldTypeUtils.isInteger(id.getType()) || FieldTypeUtils.isString(id.getType()))) {
             throw new IllegalArgumentException("item_id_column must be a scalar STRING, INT or BIGINT item feature");
         }

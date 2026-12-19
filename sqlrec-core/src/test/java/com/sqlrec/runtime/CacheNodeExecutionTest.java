@@ -39,10 +39,10 @@ class CacheNodeExecutionTest {
     void successfulTimedCachePublishesWithoutTriggeringRecovery() {
         CalciteSchema schema = ConcurrentCalciteSchema.createRootSchema();
         BindableInterface proxy = recoverable(new Source() {
-            @Override public Enumerable<Object[]> bind(CalciteSchema s, ExecuteContext c) { return rows(); }
+            @Override public Enumerable<Object[]> bind(ExecuteContextImpl c) { return rows(); }
         });
         ExecuteContextImpl context = context(schema, 5000);
-        assertArrayEquals(new Object[]{"output", 1L}, proxy.bind(schema, context).single());
+        assertArrayEquals(new Object[]{"output", 1L}, proxy.bind(context).single());
         assertEquals(1, storedRows(schema));
         assertFalse(context.isCancelled());
     }
@@ -55,7 +55,7 @@ class CacheNodeExecutionTest {
         AtomicReference<Thread> worker = new AtomicReference<>();
         AtomicReference<ExecuteContext> child = new AtomicReference<>();
         BindableInterface proxy = recoverable(new Source() {
-            @Override public Enumerable<Object[]> bind(CalciteSchema s, ExecuteContext c) {
+            @Override public Enumerable<Object[]> bind(ExecuteContextImpl c) {
                 worker.set(Thread.currentThread());
                 child.set(c);
                 started.countDown();
@@ -65,7 +65,7 @@ class CacheNodeExecutionTest {
         });
         ExecuteContextImpl context = context(schema, 100);
         try {
-            assertArrayEquals(new Object[]{"output", 0L}, proxy.bind(schema, context).single());
+            assertArrayEquals(new Object[]{"output", 0L}, proxy.bind(context).single());
             assertTrue(started.await(2, TimeUnit.SECONDS));
             assertTrue(child.get().isCancelled());
             assertEquals(0, storedRows(schema));
@@ -91,14 +91,14 @@ class CacheNodeExecutionTest {
         }).when(schema).add(eq("output"), any(Table.class));
         AtomicReference<ExecuteContext> child = new AtomicReference<>();
         BindableInterface proxy = recoverable(new Source() {
-            @Override public Enumerable<Object[]> bind(CalciteSchema s, ExecuteContext c) {
+            @Override public Enumerable<Object[]> bind(ExecuteContextImpl c) {
                 child.set(c);
                 return rows();
             }
         });
         ExecuteContextImpl context = context(schema, 5000);
 
-        assertArrayEquals(new Object[]{"output", 0L}, proxy.bind(schema, context).single());
+        assertArrayEquals(new Object[]{"output", 0L}, proxy.bind(context).single());
         assertEquals(0, storedRows(schema));
         assertTrue(child.get().isCancelled());
         assertFalse(context.isCancelled());
@@ -114,8 +114,8 @@ class CacheNodeExecutionTest {
                 AtomicReference<CompletableFuture<?>> background = new AtomicReference<>();
                 CountDownLatch release = new CountDownLatch(1);
                 BindableInterface proxy = recoverable(new Source() {
-                    @Override public boolean isTimeoutAble(CalciteSchema s, ExecuteContext c) { return timeoutAble; }
-                    @Override public Enumerable<Object[]> bind(CalciteSchema s, ExecuteContext c) {
+                    @Override public boolean isTimeoutAble(ExecuteContextImpl c) { return timeoutAble; }
+                    @Override public Enumerable<Object[]> bind(ExecuteContextImpl c) {
                         child.set(c);
                         background.set(ExecutorServiceUtils.submit(() -> {
                             await(release);
@@ -127,14 +127,14 @@ class CacheNodeExecutionTest {
                 });
                 ExecuteContextImpl context = context(schema, timeout);
                 try {
-                    assertArrayEquals(new Object[]{"output", 0L}, proxy.bind(schema, context).single());
+                    assertArrayEquals(new Object[]{"output", 0L}, proxy.bind(context).single());
                     assertTrue(child.get().isCancelled());
                     assertFalse(context.isCancelled());
                     release.countDown();
                     background.get().get(2, TimeUnit.SECONDS);
                     assertNull(context.getVariable("background_write"));
 
-                    ProxyAllBindable.wrap(new SetBindable("next_node", "ran")).bind(schema, context);
+                    ProxyAllBindable.wrap(new SetBindable("next_node", "ran")).bind(context);
                     assertEquals("ran", context.getVariable("next_node"));
                 } finally {
                     release.countDown();

@@ -236,7 +236,7 @@ public class VectorJoinExecutorTest {
         ExecuteContextImpl executeContext = new ExecuteContextImpl(schema);
         executeContext.setVariable("IGNORE_JOIN_QUERY_EXCEPTION", "false");
         SqlRecDataContextImpl dataContext = new SqlRecDataContextImpl(
-                Collections.emptyMap(), schema, executeContext);
+                Collections.emptyMap(), executeContext);
         VectorSearchable rightTable = mock(VectorSearchable.class);
         doThrow(new RuntimeException("search failed"))
                 .when(rightTable).searchByEmbedding(any());

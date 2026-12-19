@@ -74,8 +74,8 @@ public class HuggingFaceK8sYamlUtils extends K8sYamlBuilder {
             throw new IllegalArgumentException("model checkpoint is required for huggingface.transformers service");
         }
         String name = serviceConf.getId();
-        Map<String, String> params = PipelineConfigUtils.operationParams(model, serviceConf.getParams());
-        String serviceConfig = PipelineConfigUtils.buildServiceConfig(model, params);
+        Map<String, String> params = serviceConf.getParams();
+        String serviceConfig = PipelineConfigUtils.generateServiceConfig(model, params);
         String shell = ShellUtils.genServeShell(serviceConf.getModelCheckpointDir());
         ConfigMap configMap = new ConfigMapBuilder()
                 .withNewMetadata().withName(name + "-cm").endMetadata()

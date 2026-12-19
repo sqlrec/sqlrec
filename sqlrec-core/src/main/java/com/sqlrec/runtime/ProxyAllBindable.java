@@ -11,7 +11,6 @@ import com.sqlrec.utils.SchemaUtils;
 import com.sqlrec.utils.TraceUtils;
 import io.micrometer.core.instrument.Tags;
 import io.opentelemetry.api.trace.Span;
-import org.apache.calcite.jdbc.CalciteSchema;
 import org.apache.calcite.linq4j.Enumerable;
 import org.apache.calcite.rel.type.RelDataTypeField;
 import org.apache.commons.lang3.StringUtils;
@@ -44,7 +43,7 @@ public class ProxyAllBindable extends ForwardingBindable {
     }
 
     @Override
-    public Enumerable<Object[]> bind(CalciteSchema schema, ExecuteContext context) {
+    public Enumerable<Object[]> bind(ExecuteContextImpl context) {
         if (context.isCancelled()) {
             recordCancelled(context, "before_start");
             throw new RuntimeException("node " + getName() + " execution cancelled before start");
@@ -57,7 +56,7 @@ public class ProxyAllBindable extends ForwardingBindable {
         String logId = context.getLogId();
         String nodeName = getName();
 
-        ExecuteContextImpl traceContext = ((ExecuteContextImpl) context).child();
+        ExecuteContextImpl traceContext = context.child();
         Span span = TraceUtils.startSpan(traceContext, nodeName);
 
         if (debugPrint) {
@@ -66,11 +65,11 @@ public class ProxyAllBindable extends ForwardingBindable {
 
         Throwable error = null;
         try {
-            Enumerable<Object[]> result = executeWithRecovery(schema, context, traceContext);
+            Enumerable<Object[]> result = executeWithRecovery(context, traceContext);
             if (context.isCancelled()) {
                 throw new RuntimeException("node " + nodeName + " execution cancelled");
             }
-            count = printAndCountResult(schema, context, debugPrint, result);
+            count = printAndCountResult(context, debugPrint, result);
 
             if (debugPrint) {
                 log.info("[{}] node [{}] execution complete, cost {} ms", logId, nodeName,
@@ -112,16 +111,15 @@ public class ProxyAllBindable extends ForwardingBindable {
     }
 
     private Enumerable<Object[]> executeWithRecovery(
-            CalciteSchema schema,
-            ExecuteContext context,
+            ExecuteContextImpl context,
             ExecuteContextImpl nodeContext
     ) throws Throwable {
         try {
-            return executeDelegate(schema, nodeContext);
+            return executeDelegate(nodeContext);
         } catch (Throwable failure) {
             nodeContext.cancel();
             Throwable cause = ExecutorServiceUtils.unwrap(failure);
-            Enumerable<Object[]> recovered = recoverIgnoredCacheFailure(schema, context, cause);
+            Enumerable<Object[]> recovered = recoverIgnoredCacheFailure(context, cause);
             if (recovered != null) {
                 return recovered;
             }
@@ -129,15 +127,15 @@ public class ProxyAllBindable extends ForwardingBindable {
         }
     }
 
-    private Enumerable<Object[]> executeDelegate(CalciteSchema schema, ExecuteContextImpl nodeContext)
+    private Enumerable<Object[]> executeDelegate(ExecuteContextImpl nodeContext)
             throws Throwable {
         long timeout = SqlRecConfigs.NODE_EXEC_TIMEOUT
                 .getValueWithEnvFallback(nodeContext.getVariables());
-        if (timeout <= 0 || !delegate.isTimeoutAble(schema, nodeContext)) {
-            return delegate.bind(schema, nodeContext);
+        if (timeout <= 0 || !delegate.isTimeoutAble(nodeContext)) {
+            return delegate.bind(nodeContext);
         }
 
-        return ExecutorServiceUtils.execute(() -> delegate.bind(schema, nodeContext), nodeContext, timeout);
+        return ExecutorServiceUtils.execute(() -> delegate.bind(nodeContext), nodeContext, timeout);
     }
 
     private RuntimeException propagate(Throwable failure) {
@@ -148,8 +146,7 @@ public class ProxyAllBindable extends ForwardingBindable {
     }
 
     private Enumerable<Object[]> recoverIgnoredCacheFailure(
-            CalciteSchema schema,
-            ExecuteContext context,
+            ExecuteContextImpl context,
             Throwable failure
     ) {
         if (!SqlRecConfigs.IGNORE_UNION_EXCEPTION
@@ -175,7 +172,7 @@ public class ProxyAllBindable extends ForwardingBindable {
                 .increment();
 
         return CacheTableBindable.publishRows(
-                schema, context, cacheTableName, cacheTableDataFields, delegate.getSql(), List.of());
+                context, cacheTableName, cacheTableDataFields, delegate.getSql(), List.of());
     }
 
     private void recordCancelled(ExecuteContext context, String phase) {
@@ -200,7 +197,7 @@ public class ProxyAllBindable extends ForwardingBindable {
         }
     }
 
-    private long printAndCountResult(CalciteSchema schema, ExecuteContext context,
+    private long printAndCountResult(ExecuteContextImpl context,
                                      boolean debugPrint, Enumerable<Object[]> result) {
         String logId = context.getLogId();
         String nodeName = getName();
@@ -216,7 +213,7 @@ public class ProxyAllBindable extends ForwardingBindable {
         String tableName = delegate.getCacheTableName();
         CacheTable table = null;
         if (StringUtils.isNotEmpty(tableName)) {
-            table = SchemaUtils.tryGetCacheTable(tableName, schema);
+            table = SchemaUtils.tryGetCacheTable(tableName, context.getSchema());
             if (table == null) {
                 return 0;
             }

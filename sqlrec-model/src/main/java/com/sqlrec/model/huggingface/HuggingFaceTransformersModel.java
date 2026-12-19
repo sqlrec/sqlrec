@@ -91,12 +91,40 @@ public class HuggingFaceTransformersModel implements ModelController {
         return "input field '" + name + "' is not defined";
     }
 
+    /** Operation overrides must preserve the declared SQL input/output contract. */
+    @Override
+    public Map<String, String> resolveParams(ModelConf model, Map<String, String> overrides) {
+        Map<String, String> params = ModelController.super.resolveParams(model, overrides);
+        if (!Config.TASK.getValue(model.getParams()).equals(Config.TASK.getValue(params))) {
+            throw new IllegalArgumentException("Training/serving cannot change the task; create a new model instead");
+        }
+        if (params.containsKey("model") && !"huggingface.transformers".equals(params.get("model"))) {
+            throw new IllegalArgumentException("Training/serving cannot change the model type; create a new model instead");
+        }
+        ModelConf effective = new ModelConf();
+        effective.setInputFields(model.getInputFields());
+        effective.setParams(params);
+        String error = checkModel(effective);
+        if (error != null) throw new IllegalArgumentException(error);
+        for (String key : List.of("text_column", "text_pair_column", "prompt_column", "image_column")) {
+            String column = params.get(key);
+            if (column == null || column.isBlank()) continue;
+            for (FieldSchema field : model.getInputFields()) {
+                if (field.getName().equalsIgnoreCase(column)) {
+                    params.put(key, field.getName());
+                    break;
+                }
+            }
+        }
+        return params;
+    }
+
     @Override
     public String genModelTrainK8sYaml(ModelConf model, ModelTrainConf trainConf) {
-        Map<String, String> params = PipelineConfigUtils.operationParams(model, trainConf.getParams());
-        String pipelineConfig = PipelineConfigUtils.buildTrainConfig(model, trainConf, params);
+        trainConf.setParams(resolveParams(model, trainConf.getParams()));
+        String pipelineConfig = PipelineConfigUtils.generateTrainConfig(model, trainConf);
         String shell = ShellUtils.genTrainShell(model.getPath(), trainConf.getModelDir(), trainConf.getId());
-        return HuggingFaceK8sYamlUtils.genTrainJobYaml(pipelineConfig, shell, trainConf.getId(), params);
+        return HuggingFaceK8sYamlUtils.genTrainJobYaml(pipelineConfig, shell, trainConf.getId(), trainConf.getParams());
     }
 
     @Override

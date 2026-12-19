@@ -71,24 +71,24 @@ public class FunctionProxyBindable extends ForwardingBindable {
     }
 
     @Override
-    public Enumerable<Object[]> bind(CalciteSchema schema, ExecuteContext context) {
-        BindableInterface targetBindable = resolveBindable(schema, context);
+    public Enumerable<Object[]> bind(ExecuteContextImpl context) {
+        BindableInterface targetBindable = resolveBindable(context);
 
         if (call.isAsync()) {
-            ExecutorServiceUtils.submit(() -> executeTarget(targetBindable, schema, context));
+            ExecutorServiceUtils.submit(() -> executeTarget(targetBindable, context));
             return null;
         }
-        return executeTarget(targetBindable, schema, context);
+        return executeTarget(targetBindable, context);
     }
 
     private Enumerable<Object[]> executeTarget(
-            BindableInterface target, CalciteSchema schema, ExecuteContext context) {
+            BindableInterface target, ExecuteContextImpl context) {
         return partitionExecutor == null
-                ? target.bind(schema, context)
-                : partitionExecutor.execute(schema, context, target);
+                ? target.bind(context)
+                : partitionExecutor.execute(context, target);
     }
 
-    private BindableInterface resolveBindable(CalciteSchema schema, ExecuteContext context) {
+    private BindableInterface resolveBindable(ExecuteContextImpl context) {
         if (delegate != null) {
             return delegate;
         }
@@ -96,7 +96,7 @@ public class FunctionProxyBindable extends ForwardingBindable {
         String functionName = resolveFunctionName(context);
         try {
             return FunctionBindableFactory.createByName(
-                    functionName, schema, call.getInputTableList(), declaredReturnFields, new CompileManager()
+                    functionName, context.getSchema(), call.getInputTableList(), declaredReturnFields, new CompileManager()
             );
         } catch (Exception e) {
             throw new RuntimeException(e);
@@ -126,9 +126,9 @@ public class FunctionProxyBindable extends ForwardingBindable {
     }
 
     @Override
-    public boolean isTimeoutAble(CalciteSchema schema, ExecuteContext context) {
+    public boolean isTimeoutAble(ExecuteContextImpl context) {
         if (delegate != null) {
-            return delegate.isTimeoutAble(schema, context);
+            return delegate.isTimeoutAble(context);
         }
         try {
             return JavaFunctionUtils.hasTableFunction(Consts.DEFAULT_SCHEMA_NAME, resolveFunctionName(context));

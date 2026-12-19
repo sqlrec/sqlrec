@@ -273,7 +273,7 @@ class RedisFlinkSqlTest {
 
     private static List<Object[]> executeSqlRec(CalciteSchema schema, String sql) throws Exception {
         return NormalSqlCompiler.getNormalSqlBindable(sql, schema, Consts.DEFAULT_SCHEMA_NAME)
-                .bind(schema, new ExecuteContextImpl(schema)).toList();
+                .bind(new ExecuteContextImpl(schema)).toList();
     }
 
     private static StreamTableEnvironment createTableEnv() {

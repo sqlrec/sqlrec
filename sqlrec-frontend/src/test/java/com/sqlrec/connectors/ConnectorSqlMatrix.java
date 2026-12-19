@@ -17,7 +17,6 @@ import org.apache.calcite.schema.impl.AbstractSchema;
 
 import java.util.Arrays;
 import java.util.List;
-import java.util.Map;
 import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -153,7 +152,7 @@ public final class ConnectorSqlMatrix {
     private static void assertSameRows(CalciteSchema schema, String sql) throws Exception {
         var reference = NormalSqlCompiler.getNormalSqlBindable(
                 sql.replace("%s", REFERENCE), schema, Consts.DEFAULT_SCHEMA_NAME);
-        List<Object[]> expected = reference.bind(schema, new ExecuteContextImpl(schema)).toList();
+        List<Object[]> expected = reference.bind(new ExecuteContextImpl(schema)).toList();
         new SqlTestCase(sql.replace("%s", ITEMS), expected).setDebugOutput(false).test(schema);
     }
 

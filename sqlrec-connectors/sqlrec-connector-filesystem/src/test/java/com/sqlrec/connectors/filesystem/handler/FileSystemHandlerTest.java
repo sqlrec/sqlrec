@@ -617,7 +617,8 @@ class FileSystemHandlerTest {
         assertArrayEquals(new Object[]{2, "bob", "unknown"},
                 handler.getByPrimaryKey(Collections.singleton(2)).get(2).get(0));
 
-        config.fieldSchemas.get(2).setType("BIGINT");
+        config.fieldSchemas = List.of(new FieldSchema("id", "INTEGER"),
+                new FieldSchema("name", "VARCHAR"), new FieldSchema("age", "BIGINT"));
         handler.insert(new Object[]{3, "chris", "40"});
         assertArrayEquals(new Object[]{3, "chris", 40L}, handler.getByPrimaryKey(Set.of(3)).get(3).get(0));
     }

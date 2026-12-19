@@ -36,15 +36,15 @@ final class PartitionExecutor {
     }
 
     Enumerable<Object[]> execute(
-            CalciteSchema schema,
-            ExecuteContext context,
+            ExecuteContextImpl context,
             BindableInterface bindable
     ) {
+        CalciteSchema schema = context.getSchema();
         CacheTable table = SchemaUtils.getCacheTable(tableName, schema);
         List<RelDataTypeField> fields = table.getDataFields();
         List<Object[]> rows = table.scan(null).into(new ArrayList<>());
 
-        ExecuteContextImpl partitionContext = ((ExecuteContextImpl) context).child();
+        ExecuteContextImpl partitionContext = context.child();
         List<CompletableFuture<List<Object[]>>> futures = new ArrayList<>();
         for (List<Object[]> partition : split(rows, resolveSize(context))) {
             futures.add(ExecutorServiceUtils.submit(() -> {
@@ -54,7 +54,7 @@ final class PartitionExecutor {
                     if (child.isCancelled()) {
                         throw new CancellationException("partition execution cancelled before start");
                     }
-                    Enumerable<Object[]> result = bindable.bind(partitionSchema, child);
+                    Enumerable<Object[]> result = bindable.bind(child);
                     // Lazy failures also belong to this partition and cancel only its scope.
                     return result == null ? List.of() : result.toList();
                 } catch (Throwable failure) {

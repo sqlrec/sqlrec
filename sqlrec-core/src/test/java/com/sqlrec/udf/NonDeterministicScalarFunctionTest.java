@@ -103,7 +103,7 @@ class NonDeterministicScalarFunctionTest {
         Set<String> identifiers = new HashSet<>();
         Set<List<Double>> vectors = new HashSet<>();
         for (int run = 0; run < 2; run++) {
-            List<Object[]> rows = plan.bind(schema, new ExecuteContextImpl(schema)).toList();
+            List<Object[]> rows = plan.bind(new ExecuteContextImpl(schema)).toList();
             assertEquals(3, rows.size());
             for (Object[] row : rows) {
                 String identifier = (String) row[0];
@@ -125,9 +125,9 @@ class NonDeterministicScalarFunctionTest {
         assertEquals(SqlTypeName.DOUBLE,
                 plan.getReturnDataFields().get(0).getType().getComponentType().getSqlTypeName());
         ExecuteContextImpl context = new ExecuteContextImpl(schema);
-        assertEquals(4, ((List<?>) plan.bind(schema, context).toList().get(0)[0]).size());
+        assertEquals(4, ((List<?>) plan.bind(context).toList().get(0)[0]).size());
         context.setVariable("embedding_dim", "7");
-        assertEquals(7, ((List<?>) plan.bind(schema, context).toList().get(0)[0]).size());
+        assertEquals(7, ((List<?>) plan.bind(context).toList().get(0)[0]).size());
     }
 
     private List<Double> vector(Object value) {

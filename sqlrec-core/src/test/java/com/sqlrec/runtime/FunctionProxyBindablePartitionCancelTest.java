@@ -55,7 +55,7 @@ public class FunctionProxyBindablePartitionCancelTest {
     public void testPartitionTasksObserveAncestorCancellation() throws Exception {
         CANCEL_OBSERVED.set(false);
         CalciteSchema schema = CalciteSchema.createRootSchema(false);
-        ExecuteContext executeContext = new ExecuteContextImpl(schema);
+        ExecuteContextImpl executeContext = new ExecuteContextImpl(schema);
         executeContext.setVariable("IGNORE_PARTITION_EXCEPTION", "true");
         schema.add(Consts.DEFAULT_SCHEMA_NAME, new AbstractSchema() {
             @Override
@@ -110,7 +110,7 @@ public class FunctionProxyBindablePartitionCancelTest {
     public void testPartitionFailurePropagates() throws Exception {
         // a regular partition failure (unrelated to cancellation) should still propagate as an exception
         CalciteSchema schema = CalciteSchema.createRootSchema(false);
-        ExecuteContext executeContext = new ExecuteContextImpl(schema);
+        ExecuteContextImpl executeContext = new ExecuteContextImpl(schema);
         schema.add(Consts.DEFAULT_SCHEMA_NAME, new AbstractSchema() {
             @Override
             protected Map<String, Table> getTableMap() {
@@ -144,7 +144,7 @@ public class FunctionProxyBindablePartitionCancelTest {
 
         RuntimeException exception = assertThrows(
                 RuntimeException.class,
-                () -> bindable.bind(schema, executeContext)
+                () -> bindable.bind(executeContext)
         );
         Throwable allFailed = findCause(exception, "All 3 partition executions failed");
         assertNotNull(allFailed, "the failure should report that every partition failed");

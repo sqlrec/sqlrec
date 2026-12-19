@@ -26,7 +26,7 @@ class ExecuteContextImplVariableTest {
         assertEquals(System.getenv("PATH"), context.getVariable("PATH"));
         assertEquals(System.getenv("PATH"), context.child().getVariable("PATH"));
         assertFalse(context.getVariables().containsKey("PATH"));
-        var dataContext = new SqlRecDataContextImpl(Map.of(), schema, context);
+        var dataContext = new SqlRecDataContextImpl(Map.of(), context);
         assertEquals(System.getenv("PATH"), GetFunction.evaluate(dataContext, "PATH"));
         assertEquals(System.getenv("PATH"), GetFunction.evaluate(dataContext, "PATH", "default"));
     }
@@ -46,7 +46,7 @@ class ExecuteContextImplVariableTest {
         SqlRecConfigs.ENABLE_VARIABLE_ENV_FALLBACK.setDefaultValue(false);
         context.setVariable("ENABLE_VARIABLE_ENV_FALLBACK", "true");
         assertNull(context.getVariable("PATH"));
-        var dataContext = new SqlRecDataContextImpl(Map.of(), schema, context);
+        var dataContext = new SqlRecDataContextImpl(Map.of(), context);
         assertEquals("default", GetFunction.evaluate(dataContext, "PATH", "default"));
         context.setVariable("PATH", "explicit");
         assertEquals("explicit", context.getVariable("PATH"));
@@ -57,7 +57,7 @@ class ExecuteContextImplVariableTest {
         String key = "SQLREC_TEST_MISSING_VARIABLE_8A4E63A1";
         assertNull(System.getenv(key));
         assertNull(context.getVariable(key));
-        var dataContext = new SqlRecDataContextImpl(Map.of(), schema, context);
+        var dataContext = new SqlRecDataContextImpl(Map.of(), context);
         assertEquals("default", GetFunction.evaluate(dataContext, key, "default"));
     }
 }

@@ -2,7 +2,9 @@ package com.sqlrec.common.model;
 
 import com.sqlrec.common.config.Consts;
 import com.sqlrec.common.schema.FieldSchema;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 
 public interface ModelController {
     String getModelName();
@@ -11,6 +13,18 @@ public interface ModelController {
 
     // return null when model is valid
     String checkModel(ModelConf model);
+
+    /** Resolves model defaults and operation overrides before constructing runtime resources. */
+    default Map<String, String> resolveParams(ModelConf model, Map<String, String> overrides) {
+        Map<String, String> params = new LinkedHashMap<>();
+        if (model.getParams() != null) {
+            params.putAll(model.getParams());
+        }
+        if (overrides != null) {
+            params.putAll(overrides);
+        }
+        return params;
+    }
 
     // return model train k8s yaml
     String genModelTrainK8sYaml(ModelConf model, ModelTrainConf trainConf);

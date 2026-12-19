@@ -23,34 +23,31 @@ logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(mess
 
 
 def _build_cb_params(p: dict) -> dict:
-    objective = p.get("objective", "binary")
-    metric = p.get("metric", "auc")
+    objective = p["objective"]
+    metric = p["metric"]
     loss_function = {
         "binary": "Logloss",
         "regression": "RMSE",
-        "multiclass": "MultiClass",
-    }.get(objective, "Logloss")
+    }[objective]
     eval_metric = {
         "auc": "AUC",
         "logloss": "Logloss",
         "rmse": "RMSE",
     }.get(metric.lower(), metric)
-    # AUC/Logloss are binary-only; use MultiClass for multiclass, RMSE for regression.
-    if objective == "multiclass" and eval_metric in ("AUC", "Logloss"):
-        eval_metric = "MultiClass"
-    elif objective == "regression" and eval_metric in ("AUC", "Logloss"):
+    # AUC/Logloss are binary-only; use RMSE for regression.
+    if objective == "regression" and eval_metric in ("AUC", "Logloss"):
         eval_metric = "RMSE"
 
     return {
         "loss_function": loss_function,
         "eval_metric": eval_metric,
-        "iterations": int(p.get("iterations", 1000)),
-        "depth": int(p.get("depth", 6)),
-        "learning_rate": float(p.get("learning_rate", 0.1)),
-        "l2_leaf_reg": float(p.get("l2_leaf_reg", 3.0)),
+        "iterations": int(p["iterations"]),
+        "depth": int(p["depth"]),
+        "learning_rate": float(p["learning_rate"]),
+        "l2_leaf_reg": float(p["l2_leaf_reg"]),
         "verbose": False,
         "allow_writing_files": False,
-        "random_seed": int(p.get("random_seed", 0)),
+        "random_seed": int(p["random_seed"]),
     }
 
 
@@ -75,7 +72,7 @@ def train(config: dict) -> None:
     label_col = config["label_columns"]
     feature_cols = config.get("feature_columns")
     categorical_features = list(config.get("categorical_features", []))
-    params_block = config.get("params", {})
+    params_block = config["params"]
 
     logger.info("Loading training data from %s", train_input_path)
     table = load_training_table(train_input_path, label_col, feature_cols)
@@ -147,7 +144,7 @@ def train(config: dict) -> None:
         "feature_columns": feature_cols,
         "categorical_features": categorical_features,
         "label_columns": label_col,
-        "objective": params_block.get("objective", "binary"),
+        "objective": params_block["objective"],
     }
     common.write_text(f"{model_dir}/schema.json", json.dumps(schema, indent=2))
     logger.info("Training complete")

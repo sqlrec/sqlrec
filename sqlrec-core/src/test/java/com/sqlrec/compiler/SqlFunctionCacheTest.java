@@ -242,10 +242,7 @@ class SqlFunctionCacheTest {
 
     private int executeScalar(SqlFunctionBindable bindable) {
         CalciteSchema schema = CalciteSchemaFactory.createCalciteSchema();
-        Enumerable<Object[]> result = bindable.bind(
-                schema,
-                new ExecuteContextImpl(schema)
-        );
+        Enumerable<Object[]> result = bindable.bind(new ExecuteContextImpl(schema));
         return ((Number) result.toList().getFirst()[0]).intValue();
     }
 

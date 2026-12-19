@@ -2,11 +2,11 @@ package com.sqlrec.common.schema;
 
 import java.io.Serializable;
 
-public class FieldSchema implements Serializable {
+public final class FieldSchema implements Serializable {
     private static final long serialVersionUID = 1L;
 
-    private String name;
-    private String type;
+    private final String name;
+    private final String type;
 
     public FieldSchema(String name, String type) {
         this.name = name;
@@ -17,15 +17,8 @@ public class FieldSchema implements Serializable {
         return name;
     }
 
-    public void setName(String name) {
-        this.name = name;
-    }
-
     public String getType() {
         return type;
     }
 
-    public void setType(String type) {
-        this.type = type;
-    }
 }

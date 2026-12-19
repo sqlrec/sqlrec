@@ -8,6 +8,7 @@ import org.junit.jupiter.api.Test;
 import java.util.List;
 import java.util.Map;
 
+import static com.sqlrec.model.ModelTestSupport.preparedServiceYaml;
 import static org.junit.jupiter.api.Assertions.*;
 
 class GbdtServingTest {
@@ -16,24 +17,29 @@ class GbdtServingTest {
         for (ModelController controller : List.of(new LightGBMModel(), new XGBoostModel(), new CatBoostModel())) {
             ModelConf model = new ModelConf();
             Map<String, String> params = Map.of("image", "custom/gbdt", "version", "v2",
-                    "pod_memory", "8Gi", "pod_cpu_cores", "4", "replicas", "2");
+                    "pod_memory", "8Gi", "pod_cpu_cores", "4", "replicas", "2", "NAMESPACE", "model-ns");
             model.setParams(params);
             ServiceConf service = service(Map.of());
             String server = controller instanceof CatBoostModel ? "catboost_server" : "onnx_server";
             assertEquals(expectedServingYaml(server, "v2", 2, "4", "8Gi"),
-                    controller.getServiceK8sYaml(model, service), controller.getModelName());
+                    preparedServiceYaml(controller, model, service), controller.getModelName());
             assertEquals(params, model.getParams());
-            assertEquals(Map.of(), service.getParams());
+            assertEquals(params, service.getParams());
+            assertEquals("http://gbdt-serving-test.model-ns.svc.cluster.local:80/predict",
+                    controller.getServiceUrl(model, service));
         }
     }
 
     @Test
     void serviceSettingsOverrideModelSettings() {
         ModelConf model = new ModelConf();
-        model.setParams(Map.of("image", "custom/gbdt", "version", "v2", "pod_memory", "8Gi", "replicas", "2"));
-        ServiceConf service = service(Map.of("version", "v3", "pod_memory", "16Gi", "replicas", "3"));
+        model.setParams(Map.of("image", "custom/gbdt", "version", "v2", "pod_memory", "8Gi", "replicas", "2", "NAMESPACE", "model-ns"));
+        ServiceConf service = service(Map.of("version", "v3", "pod_memory", "16Gi", "replicas", "3", "NAMESPACE", "service-ns"));
+        LightGBMModel controller = new LightGBMModel();
         assertEquals(expectedServingYaml("onnx_server", "v3", 3, "1", "16Gi"),
-                new LightGBMModel().getServiceK8sYaml(model, service));
+                preparedServiceYaml(controller, model, service));
+        assertEquals("http://gbdt-serving-test.service-ns.svc.cluster.local:80/predict",
+                controller.getServiceUrl(model, service));
     }
 
     private static ServiceConf service(Map<String, String> params) {

@@ -223,6 +223,7 @@ class CheckpointJobYamlTest {
                   "params": {
                     "objective": "binary",
                     "metric": "auc",
+                    "random_seed": 0,
                     "num_iterations": 300,
                     "num_leaves": 63,
                     "max_depth": 6,

@@ -23,7 +23,7 @@ class JsonSchemaConversionQueryTest {
         schema.add(Consts.DEFAULT_SCHEMA_NAME, new AbstractSchema()).add("items", table);
         var query = NormalSqlCompiler.getNormalSqlBindable(
                 "select n, n + 1, flag, xs[1], xs[2] from items order by n desc nulls last", schema, "default");
-        var rows = query.bind(schema, new ExecuteContextImpl(schema)).toList();
+        var rows = query.bind(new ExecuteContextImpl(schema)).toList();
         assertEquals(3, rows.size());
         assertArrayEquals(new Object[]{2.5d, 3.5d, true, 3.0d, null}, rows.get(0));
         assertArrayEquals(new Object[]{1.0d, 2.0d, false, 1.0d, null}, rows.get(1));
@@ -41,7 +41,7 @@ class JsonSchemaConversionQueryTest {
         schema.add(Consts.DEFAULT_SCHEMA_NAME, new AbstractSchema()).add("items", table);
         var query = NormalSqlCompiler.getNormalSqlBindable(
                 "select n, n + 1, xs[1], xs[2] from items order by n desc nulls last", schema, "default");
-        var rows = query.bind(schema, new ExecuteContextImpl(schema)).toList();
+        var rows = query.bind(new ExecuteContextImpl(schema)).toList();
         assertEquals(3, rows.size());
         assertArrayEquals(new Object[]{2L, 3L, 3L, null}, rows.get(0));
         assertArrayEquals(new Object[]{1L, 2L, 1L, null}, rows.get(1));

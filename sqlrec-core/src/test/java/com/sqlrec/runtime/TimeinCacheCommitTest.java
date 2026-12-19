@@ -1,6 +1,5 @@
 package com.sqlrec.runtime;
 
-import com.sqlrec.common.runtime.ExecuteContext;
 import com.sqlrec.common.schema.CacheTable;
 import com.sqlrec.common.utils.DataTypeUtils;
 import com.sqlrec.common.utils.SilenceLoggers;
@@ -41,7 +40,7 @@ class TimeinCacheCommitTest {
         CountDownLatch started = new CountDownLatch(1), release = new CountDownLatch(1);
         AtomicReference<Thread> worker = new AtomicReference<>();
         IfBindable conditional = conditional(100, new Source() {
-            @Override public Enumerable<Object[]> bind(CalciteSchema s, ExecuteContext c) {
+            @Override public Enumerable<Object[]> bind(ExecuteContextImpl c) {
                 worker.set(Thread.currentThread());
                 started.countDown();
                 await(release); // Deliberately does not inspect cancellation.
@@ -50,7 +49,7 @@ class TimeinCacheCommitTest {
         }, constant(2));
         ExecuteContextImpl context = new ExecuteContextImpl(schema);
         try {
-            conditional.bind(schema, context);
+            conditional.bind(context);
             assertTrue(started.await(2, TimeUnit.SECONDS));
             assertEquals(2, value(schema));
             release.countDown();
@@ -70,14 +69,15 @@ class TimeinCacheCommitTest {
         CalciteSchema schema = ConcurrentCalciteSchema.createRootSchema();
         AtomicBoolean primaryVisible = new AtomicBoolean();
         Source lazy = new Source() {
-            @Override public Enumerable<Object[]> bind(CalciteSchema s, ExecuteContext c) {
+            @Override public Enumerable<Object[]> bind(ExecuteContextImpl c) {
+                CalciteSchema s = c.getSchema();
                 return rows(1).select(row -> {
                     primaryVisible.set(s.getTable("output_table", false) != null);
                     throw new IllegalStateException("lazy failure");
                 });
             }
         };
-        conditional(5000, lazy, constant(2)).bind(schema, new ExecuteContextImpl(schema));
+        conditional(5000, lazy, constant(2)).bind(new ExecuteContextImpl(schema));
         assertFalse(primaryVisible.get());
         assertEquals(2, value(schema));
     }
@@ -91,7 +91,7 @@ class TimeinCacheCommitTest {
             if ((int) table.scan(null).first()[0] == 1) throw new IllegalStateException("store failure");
             return invocation.callRealMethod();
         }).when(schema).add(eq("output_table"), any(Table.class));
-        conditional(5000, constant(1), constant(2)).bind(schema, new ExecuteContextImpl(schema));
+        conditional(5000, constant(1), constant(2)).bind(new ExecuteContextImpl(schema));
         assertEquals(2, value(schema));
     }
 
@@ -102,7 +102,7 @@ class TimeinCacheCommitTest {
     }
     private static Source constant(int value) {
         return new Source() {
-            @Override public Enumerable<Object[]> bind(CalciteSchema s, ExecuteContext c) { return rows(value); }
+            @Override public Enumerable<Object[]> bind(ExecuteContextImpl c) { return rows(value); }
         };
     }
     private static Enumerable<Object[]> rows(int value) { return Linq4j.singletonEnumerable(new Object[]{value}); }

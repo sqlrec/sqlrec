@@ -1,7 +1,6 @@
 package com.sqlrec.runtime;
 
 import com.sqlrec.common.config.Consts;
-import com.sqlrec.common.runtime.ExecuteContext;
 import com.sqlrec.common.schema.CacheTable;
 import com.sqlrec.common.utils.DataTypeUtils;
 import com.sqlrec.runtime.ExecuteContextImpl;
@@ -92,7 +91,7 @@ public class JavaFunctionSchemaCheckTest {
     @Test
     public void testSchemaMatch() throws Exception {
         CalciteSchema schema = CalciteSchema.createRootSchema(false);
-        ExecuteContext executeContext = new ExecuteContextImpl(schema);
+        ExecuteContextImpl executeContext = new ExecuteContextImpl(schema);
         schema.add(Consts.DEFAULT_SCHEMA_NAME, new AbstractSchema() {
             @Override
             protected Map<String, Table> getTableMap() {
@@ -128,7 +127,7 @@ public class JavaFunctionSchemaCheckTest {
     @Test
     public void testSchemaFieldNameMismatch() throws Exception {
         CalciteSchema schema = CalciteSchema.createRootSchema(false);
-        ExecuteContext executeContext = new ExecuteContextImpl(schema);
+        ExecuteContextImpl executeContext = new ExecuteContextImpl(schema);
         schema.add(Consts.DEFAULT_SCHEMA_NAME, new AbstractSchema() {
             @Override
             protected Map<String, Table> getTableMap() {
@@ -161,7 +160,7 @@ public class JavaFunctionSchemaCheckTest {
     @Test
     public void testSchemaFieldTypeMismatch() throws Exception {
         CalciteSchema schema = CalciteSchema.createRootSchema(false);
-        ExecuteContext executeContext = new ExecuteContextImpl(schema);
+        ExecuteContextImpl executeContext = new ExecuteContextImpl(schema);
         schema.add(Consts.DEFAULT_SCHEMA_NAME, new AbstractSchema() {
             @Override
             protected Map<String, Table> getTableMap() {
@@ -194,7 +193,7 @@ public class JavaFunctionSchemaCheckTest {
     @Test
     public void testSchemaFieldCountMismatch() throws Exception {
         CalciteSchema schema = CalciteSchema.createRootSchema(false);
-        ExecuteContext executeContext = new ExecuteContextImpl(schema);
+        ExecuteContextImpl executeContext = new ExecuteContextImpl(schema);
         schema.add(Consts.DEFAULT_SCHEMA_NAME, new AbstractSchema() {
             @Override
             protected Map<String, Table> getTableMap() {

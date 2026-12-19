@@ -17,6 +17,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
+import static com.sqlrec.model.ModelTestSupport.preparedServiceYaml;
 import static org.junit.jupiter.api.Assertions.*;
 
 class HuggingFaceTransformersModelTest {
@@ -26,7 +27,7 @@ class HuggingFaceTransformersModelTest {
     void openAiIsAlwaysAvailableWithAServiceAliasAndSecretReference() {
         ModelConf model = model("embedding", "text", "STRING");
         model.getParams().put("text_column", "text");
-        var defaults = JsonParser.parseString(PipelineConfigUtils.generateServiceConfig(model, Map.of())).getAsJsonObject();
+        var defaults = JsonParser.parseString(generateServiceConfig(model, Map.of())).getAsJsonObject();
         assertEquals("test_model", defaults.get("served_model_name").getAsString());
         assertFalse(defaults.has("enable_openai_api"));
         ServiceConf service = new ServiceConf();
@@ -34,7 +35,7 @@ class HuggingFaceTransformersModelTest {
         service.setModelCheckpointDir("hdfs://namenode/models/embedding/v1");
         service.setParams(Map.of("served_model_name", "public-alias", "openai_api_key_secret", "api-key",
                 "openai_api_key_secret_key", "value", "NAMESPACE", "test"));
-        String yaml = controller.getServiceK8sYaml(model, service);
+        String yaml = preparedServiceYaml(controller, model, service);
         assertTrue(yaml.contains("SQLREC_OPENAI_API_KEY"));
         assertTrue(yaml.contains("secretKeyRef:"));
         assertTrue(yaml.contains("name: \"api-key\""));
@@ -45,8 +46,23 @@ class HuggingFaceTransformersModelTest {
                 Map.of("openai_max_request_bytes", "0"), Map.of("openai_max_batch_inputs", "-1"),
                 Map.of("openai_api_key_secret", ""),
                 Map.of("openai_api_key_secret", "api-key", "openai_api_key_secret_key", ""))) {
-            assertThrows(IllegalArgumentException.class, () -> PipelineConfigUtils.generateServiceConfig(model, invalid));
+            assertThrows(IllegalArgumentException.class, () -> generateServiceConfig(model, invalid));
         }
+    }
+
+    @Test
+    void serviceNamespaceUsesResolvedModelDefaultsAndOverrides() {
+        ModelConf model = model("embedding", "text", "STRING");
+        model.getParams().putAll(Map.of("text_column", "text", "NAMESPACE", "model-ns"));
+        ServiceConf service = new ServiceConf();
+        service.setId("embedding-service");
+        service.setParams(controller.resolveParams(model, Map.of()));
+        assertEquals("http://embedding-service.model-ns.svc.cluster.local:80/predict",
+                controller.getServiceUrl(model, service));
+        service.setParams(controller.resolveParams(model, Map.of("NAMESPACE", "service-ns")));
+        assertEquals("http://embedding-service.service-ns.svc.cluster.local:80/predict",
+                controller.getServiceUrl(model, service));
+        assertEquals("model-ns", model.getParams().get("NAMESPACE"));
     }
 
     @Test
@@ -54,7 +70,7 @@ class HuggingFaceTransformersModelTest {
         ModelConf model = model("embedding", "text", "STRING");
         model.getParams().putAll(Map.of("text_column", "text", "served_model_name", "public-alias",
                 "openai_api_key_secret", "api-key", "openai_max_request_bytes", "2048"));
-        var train = JsonParser.parseString(PipelineConfigUtils.generateTrainConfig(model, new ModelTrainConf()))
+        var train = JsonParser.parseString(generateTrainConfig(model, new ModelTrainConf()))
                 .getAsJsonObject().getAsJsonObject("model_params");
         assertFalse(train.has("served_model_name"));
         assertFalse(train.has("openai_api_key_secret"));
@@ -70,9 +86,9 @@ class HuggingFaceTransformersModelTest {
             model.getParams().put(key, "BODY");
             if (task.equals("text-classification")) model.getParams().put("text_pair_column", "body");
             assertNull(controller.checkModel(model));
-            var train = JsonParser.parseString(PipelineConfigUtils.generateTrainConfig(model, new ModelTrainConf()))
+            var train = JsonParser.parseString(generateTrainConfig(model, new ModelTrainConf()))
                     .getAsJsonObject().getAsJsonObject("model_params");
-            var service = JsonParser.parseString(PipelineConfigUtils.generateServiceConfig(model, Map.of(key, "body")))
+            var service = JsonParser.parseString(generateServiceConfig(model, Map.of(key, "body")))
                     .getAsJsonObject();
             assertEquals("Body", train.get(key).getAsString());
             assertEquals("Body", service.get(key).getAsString());
@@ -150,7 +166,7 @@ class HuggingFaceTransformersModelTest {
         service.setModelCheckpointDir("hdfs://namenode/models/image/v1");
         service.setParams(new HashMap<>(Map.of("pod_gpu", "1")));
 
-        String yaml = controller.getServiceK8sYaml(model, service);
+        String yaml = preparedServiceYaml(controller, model, service);
         assertTrue(yaml.contains("path: \"/ready\""));
         assertTrue(yaml.contains("nvidia.com/gpu"));
         assertTrue(yaml.contains("huggingface.server"));
@@ -193,7 +209,7 @@ class HuggingFaceTransformersModelTest {
     }
 
     private PodTemplateSpec servicePodTemplate(ModelConf model, ServiceConf service) {
-        String yaml = controller.getServiceK8sYaml(model, service);
+        String yaml = preparedServiceYaml(controller, model, service);
         for (Object resource : (Iterable<?>) Serialization.unmarshal(yaml)) {
             if (resource instanceof Deployment deployment) {
                 return deployment.getSpec().getTemplate();
@@ -222,15 +238,15 @@ class HuggingFaceTransformersModelTest {
         train.setParams(Map.of("task", "embedding"));
         assertTrue(assertThrows(IllegalArgumentException.class,
                 () -> controller.genModelTrainK8sYaml(model, train)).getMessage().contains("cannot change the task"));
-        assertThrows(IllegalArgumentException.class, () -> PipelineConfigUtils.generateTrainConfig(model, train));
+        assertThrows(IllegalArgumentException.class, () -> generateTrainConfig(model, train));
 
         ServiceConf service = new ServiceConf();
         service.setId("hf-test");
         service.setModelCheckpointDir("hdfs://namenode/models/v1");
         service.setParams(Map.of("task", "embedding"));
-        assertThrows(IllegalArgumentException.class, () -> controller.getServiceK8sYaml(model, service));
+        assertThrows(IllegalArgumentException.class, () -> preparedServiceYaml(controller, model, service));
         assertThrows(IllegalArgumentException.class,
-                () -> PipelineConfigUtils.generateServiceConfig(model, service.getParams()));
+                () -> generateServiceConfig(model, service.getParams()));
         assertEquals(List.of("label", "score"), controller.getOutputFields(model).stream().map(FieldSchema::getName).toList());
     }
 
@@ -240,14 +256,14 @@ class HuggingFaceTransformersModelTest {
         model.getParams().put("text_column", "text");
         ModelTrainConf train = new ModelTrainConf();
         train.setParams(Map.of("task", "embedding", "revision", "abc123", "max_length", "256"));
-        var config = JsonParser.parseString(PipelineConfigUtils.generateTrainConfig(model, train)).getAsJsonObject();
+        var config = JsonParser.parseString(generateTrainConfig(model, train)).getAsJsonObject();
         assertEquals("embedding", config.get("task").getAsString());
         assertEquals("embedding", config.getAsJsonObject("model_params").get("task").getAsString());
         assertEquals("abc123", config.getAsJsonObject("model_params").get("revision").getAsString());
         assertEquals("256", config.getAsJsonObject("model_params").get("max_length").getAsString());
         assertFalse(model.getParams().containsKey("max_length"));
         train.setParams(Map.of("text_column", "missing"));
-        assertThrows(IllegalArgumentException.class, () -> PipelineConfigUtils.generateTrainConfig(model, train));
+        assertThrows(IllegalArgumentException.class, () -> generateTrainConfig(model, train));
     }
 
     private static ModelConf model(String task, String fieldName, String fieldType) {
@@ -260,5 +276,13 @@ class HuggingFaceTransformersModelTest {
                 "repo_id", "org/test-model"
         )));
         return model;
+    }
+    private String generateTrainConfig(ModelConf model, ModelTrainConf train) {
+        train.setParams(controller.resolveParams(model, train.getParams()));
+        return PipelineConfigUtils.generateTrainConfig(model, train);
+    }
+
+    private String generateServiceConfig(ModelConf model, Map<String, String> overrides) {
+        return PipelineConfigUtils.generateServiceConfig(model, controller.resolveParams(model, overrides));
     }
 }

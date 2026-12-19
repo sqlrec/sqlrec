@@ -702,7 +702,7 @@ class UnionDependencyTest {
             SqlRecConfigs.PARALLELISM_EXEC.setDefaultValue(parallel);
             CalciteSchema schema = ConcurrentCalciteSchema.createRootSchema();
             RuntimeException error = assertThrows(RuntimeException.class,
-                    () -> function.bind(schema, new ExecuteContextImpl(schema)),
+                    () -> function.bind(new ExecuteContextImpl(schema)),
                     "parallel=" + parallel);
             Throwable cause = error;
             while (cause.getCause() != null) {
@@ -716,7 +716,7 @@ class UnionDependencyTest {
         for (boolean parallel : List.of(false, true)) {
             SqlRecConfigs.PARALLELISM_EXEC.setDefaultValue(parallel);
             CalciteSchema schema = ConcurrentCalciteSchema.createRootSchema();
-            assertEquals(expected, function.bind(schema, new ExecuteContextImpl(schema))
+            assertEquals(expected, function.bind(new ExecuteContextImpl(schema))
                     .select(row -> (Integer) row[0]).toList(), "parallel=" + parallel);
         }
     }

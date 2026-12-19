@@ -390,6 +390,7 @@ class ServiceManagerSafetyTest {
             }
             metadata.when(MetadataAccessFactory::getInstance).thenReturn(db);
             controllers.when(() -> ModelControllerFactory.getRequiredModelController(any())).thenReturn(controller);
+            when(controller.resolveParams(any(), any())).thenCallRealMethod();
             Model model = new Model();
             model.setDdl(MODEL_DDL);
             when(db.getModel("rank")).thenReturn(model);

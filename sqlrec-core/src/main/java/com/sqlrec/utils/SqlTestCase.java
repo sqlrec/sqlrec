@@ -2,7 +2,6 @@ package com.sqlrec.utils;
 
 import com.sqlrec.common.config.Consts;
 import com.sqlrec.common.utils.DataCheckUtils;
-import com.sqlrec.common.runtime.ExecuteContext;
 import com.sqlrec.compiler.CompileManager;
 import com.sqlrec.sql.parser.SqlRecSqlParser;
 import com.sqlrec.runtime.BindableInterface;
@@ -89,7 +88,7 @@ public class SqlTestCase {
         test(schema, new ExecuteContextImpl(schema));
     }
 
-    public void test(CalciteSchema schema, ExecuteContext executeContext) throws Exception {
+    public void test(CalciteSchema schema, ExecuteContextImpl executeContext) throws Exception {
         log.info(sql);
         Exception actualException = null;
         List<Object[]> actualResults = new ArrayList<>();
@@ -110,7 +109,7 @@ public class SqlTestCase {
                 }
             }
             checkBindable(bindable);
-            Enumerable<Object[]> enumerable = bindable.bind(schema, executeContext);
+            Enumerable<Object[]> enumerable = bindable.bind(executeContext);
             // Failures may be deferred until the enumerable is consumed.
             if (enumerable != null) {
                 actualResults = enumerable.toList();

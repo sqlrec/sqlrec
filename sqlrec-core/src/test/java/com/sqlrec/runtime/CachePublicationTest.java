@@ -44,7 +44,7 @@ class CachePublicationTest {
                 return cancelled;
             }).when(worker).isCancelled();
             CompletableFuture<?> publication = ExecutorServiceUtils.submit(() -> {
-                CacheTableBindable.publish(schema, worker, table(1));
+                CacheTableBindable.publish(worker, table(1));
                 return null;
             });
             CompletableFuture<?> cancellation = null;
@@ -63,12 +63,12 @@ class CachePublicationTest {
                 cancellation.get(2, TimeUnit.SECONDS);
 
                 // Recovery starts only after cancellation, so it must remain the last write.
-                CacheTableBindable.publish(schema, root, table(2));
+                CacheTableBindable.publish(root, table(2));
                 assertTrue(worker.isCancelled());
                 assertFalse(root.isCancelled());
                 assertEquals(2, value(schema));
                 assertThrows(RuntimeException.class,
-                        () -> CacheTableBindable.publish(schema, worker, table(3)));
+                        () -> CacheTableBindable.publish(worker, table(3)));
                 assertEquals(2, value(schema));
             } finally {
                 release.countDown();
@@ -87,8 +87,8 @@ class CachePublicationTest {
             context.cancel();
             CacheTableBindable cache = new CacheTableBindable("output", new ReturnBindable("input", FIELDS));
 
-            assertThrows(RuntimeException.class, () -> cache.ensureTable(schema, context));
-            assertThrows(RuntimeException.class, () -> CacheTableBindable.publish(schema, context, table(0)));
+            assertThrows(RuntimeException.class, () -> cache.ensureTable(context));
+            assertThrows(RuntimeException.class, () -> CacheTableBindable.publish(context, table(0)));
             if (existing) assertEquals(9, value(schema));
             else assertNull(schema.getTable("output", false));
         }
@@ -103,7 +103,7 @@ class CachePublicationTest {
 
         synchronized (callerSchema) {
             ExecutorServiceUtils.submit(() -> {
-                CacheTableBindable.publish(calleeSchema, callee, table(1));
+                CacheTableBindable.publish(callee, table(1));
                 callee.cancel();
                 return null;
             }).get(2, TimeUnit.SECONDS);
@@ -143,7 +143,7 @@ class CachePublicationTest {
         ExecuteContextImpl child = parent.child(second);
         parent.cancel();
         assertTrue(child.isCancelled());
-        assertThrows(RuntimeException.class, () -> CacheTableBindable.publish(second, child, table(1)));
+        assertThrows(RuntimeException.class, () -> CacheTableBindable.publish(child, table(1)));
     }
 
     private static CacheTable table(int value) {

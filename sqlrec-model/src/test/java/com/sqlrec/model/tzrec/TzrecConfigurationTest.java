@@ -205,12 +205,15 @@ class TzrecConfigurationTest {
         ServiceConf service = service(serviceParams);
         WideAndDeepModel controller = new WideAndDeepModel();
 
+        service.setParams(controller.resolveParams(model, serviceParams));
+        Map<String, String> resolved = service.getParams();
         assertEquals("http://stage-service." + namespace + ".svc.cluster.local:80/predict",
                 controller.getServiceUrl(model, service));
-        assertSame(serviceParams, service.getParams());
+        assertSame(resolved, service.getParams());
         assertEquals(modelParams, model.getParams());
 
         ServiceConf deploymentOnly = service(serviceParams);
+        deploymentOnly.setParams(controller.resolveParams(model, deploymentOnly.getParams()));
         String directYaml = controller.getServiceK8sYaml(model, deploymentOnly);
         String yaml = controller.getServiceK8sYaml(model, service);
         assertEquals(directYaml, yaml);

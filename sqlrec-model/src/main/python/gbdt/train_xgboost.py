@@ -22,20 +22,17 @@ logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(mess
 
 def _build_xgb_params(p: dict) -> dict:
     """Translate the JSON params block into an XGBoost params dict."""
-    objective = p.get("objective", "binary")
-    metric = p.get("metric", "auc")
+    objective = p["objective"]
+    metric = p["metric"]
 
     # Map generic objective names to XGBoost-native names.
     xgb_objective = {
         "binary": "binary:logistic",
         "regression": "reg:squarederror",
-        "multiclass": "multi:softprob",
-    }.get(objective, "binary:logistic")
+    }[objective]
 
     # Map generic metric names to XGBoost-native names.
-    if objective == "multiclass" and metric in ("auc", "logloss"):
-        xgb_eval_metric = "mlogloss"
-    elif objective == "regression" and metric in ("auc", "logloss"):
+    if objective == "regression" and metric in ("auc", "logloss"):
         xgb_eval_metric = "rmse"
     else:
         xgb_eval_metric = metric
@@ -43,14 +40,14 @@ def _build_xgb_params(p: dict) -> dict:
     return {
         "objective": xgb_objective,
         "eval_metric": xgb_eval_metric,
-        "max_depth": int(p.get("max_depth", 6)),
-        "learning_rate": float(p.get("learning_rate", 0.1)),
-        "subsample": float(p.get("bagging_fraction", 0.9)),
-        "colsample_bytree": float(p.get("feature_fraction", 0.9)),
-        "min_child_weight": int(p.get("min_child_weight", 1)),
-        "reg_lambda": float(p.get("l2_regularization", 1.0)),
+        "max_depth": int(p["max_depth"]),
+        "learning_rate": float(p["learning_rate"]),
+        "subsample": float(p["bagging_fraction"]),
+        "colsample_bytree": float(p["feature_fraction"]),
+        "min_child_weight": int(p["min_child_weight"]),
+        "reg_lambda": float(p["l2_regularization"]),
         "verbosity": 0,
-        "seed": int(p.get("random_seed", 0)),
+        "seed": int(p["random_seed"]),
     }
 
 
@@ -58,12 +55,12 @@ def train(config: dict) -> None:
     model_dir = config["model_dir"]
     base_model_dir = config.get("base_model_dir", "")
     label_col = config["label_columns"]
-    params_block = config.get("params", {})
+    params_block = config["params"]
 
     X, y, feature_cols = load_float_training_data(config, label_col, "XGBoost", logger)
 
     params = _build_xgb_params(params_block)
-    num_iterations = int(params_block.get("num_iterations", 100))
+    num_iterations = int(params_block["num_iterations"])
 
     # Load base model for incremental training (FROM 'checkpoint' syntax).
     init_model = None
@@ -74,11 +71,6 @@ def train(config: dict) -> None:
             common.copy_file(base_path, tmp_base)
             init_model = xgb.Booster()
             init_model.load_model(tmp_base)
-
-    if params.get("objective") == "multi:softprob":
-        num_class = int(y.nunique())
-        params["num_class"] = num_class
-        logger.info("Multiclass: %d classes detected from label data", num_class)
 
     logger.info("Training XGBoost with params=%s, num_iterations=%d", params, num_iterations)
 
@@ -103,7 +95,7 @@ def train(config: dict) -> None:
     schema = {
         "feature_columns": feature_cols,
         "label_columns": label_col,
-        "objective": params_block.get("objective", "binary"),
+        "objective": params_block["objective"],
     }
     common.write_text(f"{model_dir}/schema.json", json.dumps(schema, indent=2))
     logger.info("Training complete")

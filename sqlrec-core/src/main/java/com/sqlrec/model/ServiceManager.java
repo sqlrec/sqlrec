@@ -38,7 +38,11 @@ public class ServiceManager {
                             if (service == null) {
                                 return Optional.empty();
                             }
-                            return Optional.of(loadServiceConfig(db, service));
+                            ServiceConf config = ModelEntityConverter.convertToServiceConfig(service);
+                            ModelConf model = config.getModelConfig();
+                            config.setParams(ModelControllerFactory.getRequiredModelController(model)
+                                    .resolveParams(model, config.getParams()));
+                            return Optional.of(config);
                         } catch (Exception e) {
                             throw new RuntimeException(
                                     "Failed to get service config for service: " + serviceName,
@@ -47,20 +51,6 @@ public class ServiceManager {
                         }
                     }
             );
-
-    private static ServiceConf loadServiceConfig(MetadataAccess db, Service service) throws Exception {
-        ServiceConf config = ModelEntityConverter.convertToServiceConfig(service);
-        if (config.getCheckpointName() != null) {
-            Checkpoint checkpoint = db.getCheckpoint(config.getModelName(), config.getCheckpointName());
-            ModelConf model = config.getModelConfig();
-            if (checkpoint == null) {
-                Model currentModel = ModelManager.getRequiredModel(db, config.getModelName());
-                model = ModelEntityConverter.convertToModel(currentModel.getDdl());
-            }
-            config.setModelCheckpointDir(ModelManager.checkpointPath(model, checkpoint, config.getCheckpointName()));
-        }
-        return config;
-    }
 
     public static void invalidateCache() {
         serviceConfigCache.invalidateAll();
@@ -149,6 +139,7 @@ public class ServiceManager {
             modelDdl = checkpoint.getModelDdl();
         }
 
+        config.setParams(controller.resolveParams(definition, config.getParams()));
         String url = controller.getServiceUrl(definition, config);
         String yaml = "";
         if (mode == BuildMode.DEPLOYMENT) {

@@ -98,7 +98,7 @@ class RemoteLlmSqlTest {
                 assertEquals(SqlTypeName.DOUBLE, plan.getReturnDataFields().get(0).getType().getComponentType().getSqlTypeName());
             }
             for (int run = 1; run <= 2; run++) {
-                Object actual = plan.bind(schema, new ExecuteContextImpl(schema)).toList().get(0)[0];
+                Object actual = plan.bind(new ExecuteContextImpl(schema)).toList().get(0)[0];
                 assertEquals(function.equals("llm_complete") ? "summary" : Arrays.asList(3.0, 4.0), actual);
                 assertEquals(before + run, requests.get());
             }
@@ -141,7 +141,7 @@ class RemoteLlmSqlTest {
             BindableInterface plan = compile("select " + function + "('" + url
                     + "/error', 'key', 'model', '" + input + "', '{}')");
             RuntimeException failure = assertThrows(RuntimeException.class,
-                    () -> plan.bind(schema, new ExecuteContextImpl(schema)).toList());
+                    () -> plan.bind(new ExecuteContextImpl(schema)).toList());
             Throwable cause = failure;
             while (cause.getCause() != null) {
                 cause = cause.getCause();
@@ -170,6 +170,6 @@ class RemoteLlmSqlTest {
     }
 
     private List<Object[]> execute(String sql) throws Exception {
-        return compile(sql).bind(schema, new ExecuteContextImpl(schema)).toList();
+        return compile(sql).bind(new ExecuteContextImpl(schema)).toList();
     }
 }

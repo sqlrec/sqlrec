@@ -1,9 +1,7 @@
 package com.sqlrec.runtime;
 
-import com.sqlrec.common.runtime.ExecuteContext;
 import com.sqlrec.common.runtime.SqlRecDataContext;
 import org.apache.calcite.adapter.java.JavaTypeFactory;
-import org.apache.calcite.jdbc.CalciteSchema;
 import org.apache.calcite.jdbc.JavaTypeFactoryImpl;
 import org.apache.calcite.linq4j.QueryProvider;
 import org.apache.calcite.schema.SchemaPlus;
@@ -18,18 +16,15 @@ import static org.apache.calcite.linq4j.Linq4j.DEFAULT_PROVIDER;
 
 public class SqlRecDataContextImpl implements SqlRecDataContext {
     private final Map<String, Object> parameters;
-    private final CalciteSchema schema;
-    private final ExecuteContext executeContext;
+    private final ExecuteContextImpl executeContext;
     private final Map<String, Object> builtInVariables;
 
-    public SqlRecDataContextImpl(Map<String, Object> parameters, CalciteSchema schema, ExecuteContext executeContext) {
-        this(parameters, schema, executeContext, Clock.systemDefaultZone());
+    public SqlRecDataContextImpl(Map<String, Object> parameters, ExecuteContextImpl executeContext) {
+        this(parameters, executeContext, Clock.systemDefaultZone());
     }
 
-    SqlRecDataContextImpl(Map<String, Object> parameters, CalciteSchema schema,
-                         ExecuteContext executeContext, Clock clock) {
+    SqlRecDataContextImpl(Map<String, Object> parameters, ExecuteContextImpl executeContext, Clock clock) {
         this.parameters = parameters;
-        this.schema = schema;
         this.executeContext = executeContext;
 
         // Calcite represents local wall time as epoch milliseconds plus the zone offset.
@@ -50,7 +45,7 @@ public class SqlRecDataContextImpl implements SqlRecDataContext {
 
     @Override
     public @Nullable SchemaPlus getRootSchema() {
-        return schema.plus();
+        return executeContext.getSchema().plus();
     }
 
     @Override

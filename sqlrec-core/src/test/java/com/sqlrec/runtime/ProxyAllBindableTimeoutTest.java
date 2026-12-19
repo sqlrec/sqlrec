@@ -3,7 +3,6 @@ package com.sqlrec.runtime;
 import com.sqlrec.common.utils.SilenceLoggers;
 import com.sqlrec.common.config.Consts;
 import com.sqlrec.common.config.SqlRecConfigs;
-import com.sqlrec.common.runtime.ExecuteContext;
 import com.sqlrec.common.schema.CacheTable;
 import com.sqlrec.common.utils.DataTypeUtils;
 import com.sqlrec.common.utils.MetricsUtils;
@@ -74,7 +73,7 @@ public class ProxyAllBindableTimeoutTest {
 
         ProxyAllBindable proxy = new ProxyAllBindable(new TestBindable() {
             @Override
-            public Enumerable<Object[]> bind(CalciteSchema schema, ExecuteContext childContext) {
+            public Enumerable<Object[]> bind(ExecuteContextImpl childContext) {
                 try {
                     while (!childContext.isCancelled()) {
                         Thread.sleep(10);
@@ -94,7 +93,7 @@ public class ProxyAllBindableTimeoutTest {
 
         try {
             RuntimeException exception = assertThrows(RuntimeException.class,
-                    () -> proxy.bind(schema, context));
+                    () -> proxy.bind(context));
 
             assertEquals("Node slow_node execution timeout", exception.getMessage());
             assertTrue(finished.await(5, TimeUnit.SECONDS));
@@ -121,13 +120,13 @@ public class ProxyAllBindableTimeoutTest {
 
         ProxyAllBindable proxy = new ProxyAllBindable(new TestBindable() {
             @Override
-            public Enumerable<Object[]> bind(CalciteSchema schema, ExecuteContext context) {
+            public Enumerable<Object[]> bind(ExecuteContextImpl context) {
                 executionThread.set(Thread.currentThread());
                 return Linq4j.singletonEnumerable(new Object[]{"ok"});
             }
         });
 
-        Enumerable<Object[]> result = proxy.bind(schema, context);
+        Enumerable<Object[]> result = proxy.bind(context);
 
         assertEquals(1L, result.count());
         assertNotSame(callerThread, executionThread.get());
@@ -142,13 +141,13 @@ public class ProxyAllBindableTimeoutTest {
 
         ProxyAllBindable proxy = new ProxyAllBindable(new TestBindable() {
             @Override
-            public Enumerable<Object[]> bind(CalciteSchema schema, ExecuteContext context) {
+            public Enumerable<Object[]> bind(ExecuteContextImpl context) {
                 executionThread.set(Thread.currentThread());
                 return Linq4j.emptyEnumerable();
             }
         });
 
-        proxy.bind(schema, context);
+        proxy.bind(context);
 
         assertSame(Thread.currentThread(), executionThread.get());
     }
@@ -162,18 +161,18 @@ public class ProxyAllBindableTimeoutTest {
 
         ProxyAllBindable proxy = new ProxyAllBindable(new TestBindable() {
             @Override
-            public Enumerable<Object[]> bind(CalciteSchema schema, ExecuteContext context) {
+            public Enumerable<Object[]> bind(ExecuteContextImpl context) {
                 executionThread.set(Thread.currentThread());
                 return Linq4j.emptyEnumerable();
             }
 
             @Override
-            public boolean isTimeoutAble(CalciteSchema schema, ExecuteContext context) {
+            public boolean isTimeoutAble(ExecuteContextImpl context) {
                 return false;
             }
         });
 
-        Enumerable<Object[]> result = proxy.bind(schema, context);
+        Enumerable<Object[]> result = proxy.bind(context);
 
         assertNotNull(result);
         assertSame(Thread.currentThread(), executionThread.get());
@@ -188,14 +187,14 @@ public class ProxyAllBindableTimeoutTest {
 
         ProxyAllBindable proxy = new ProxyAllBindable(new TestBindable() {
             @Override
-            public Enumerable<Object[]> bind(CalciteSchema schema, ExecuteContext context) {
+            public Enumerable<Object[]> bind(ExecuteContextImpl context) {
                 throw delegateFailure;
             }
         });
         proxy.setName("failed_node");
 
         RuntimeException exception = assertThrows(RuntimeException.class,
-                () -> proxy.bind(schema, context));
+                () -> proxy.bind(context));
 
         assertEquals("Node failed_node execution failed", exception.getMessage());
         assertSame(delegateFailure, exception.getCause());
@@ -212,7 +211,7 @@ public class ProxyAllBindableTimeoutTest {
 
         TestBindable delegate = new TestBindable() {
             @Override
-            public Enumerable<Object[]> bind(CalciteSchema schema, ExecuteContext context) {
+            public Enumerable<Object[]> bind(ExecuteContextImpl context) {
                 throw new IllegalStateException("recoverable failure");
             }
 
@@ -231,7 +230,7 @@ public class ProxyAllBindableTimeoutTest {
         proxy.setName("recovered_cache_node");
 
         try {
-            Enumerable<Object[]> result = proxy.bind(schema, context);
+            Enumerable<Object[]> result = proxy.bind(context);
             List<Object[]> rows = new ArrayList<>();
             result.forEach(rows::add);
 
@@ -259,7 +258,7 @@ public class ProxyAllBindableTimeoutTest {
 
         TestBindable delegate = new TestBindable() {
             @Override
-            public Enumerable<Object[]> bind(CalciteSchema schema, ExecuteContext context) {
+            public Enumerable<Object[]> bind(ExecuteContextImpl context) {
                 throw new IllegalStateException("must not be ignored");
             }
 
@@ -278,7 +277,7 @@ public class ProxyAllBindableTimeoutTest {
         proxy.setName("required_cache_node");
 
         RuntimeException exception = assertThrows(RuntimeException.class,
-                () -> proxy.bind(schema, context));
+                () -> proxy.bind(context));
 
         assertEquals("Node required_cache_node execution failed", exception.getMessage());
         assertEquals("must not be ignored", exception.getCause().getMessage());
@@ -293,13 +292,13 @@ public class ProxyAllBindableTimeoutTest {
 
         ProxyAllBindable proxy = new ProxyAllBindable(new TestBindable() {
             @Override
-            public Enumerable<Object[]> bind(CalciteSchema schema, ExecuteContext context) {
+            public Enumerable<Object[]> bind(ExecuteContextImpl context) {
                 throw delegateFailure;
             }
         });
 
         AssertionError exception = assertThrows(AssertionError.class,
-                () -> proxy.bind(schema, context));
+                () -> proxy.bind(context));
 
         assertSame(delegateFailure, exception);
     }
@@ -316,7 +315,7 @@ public class ProxyAllBindableTimeoutTest {
                 context.setVariable(SqlRecConfigs.NODE_EXEC_TIMEOUT.getKey(), Long.toString(timeout));
                 context.setVariable(SqlRecConfigs.IGNORE_UNION_EXCEPTION.getKey(), "true");
 
-                Object[] result = recoverableFailure(failure).bind(schema, context).single();
+                Object[] result = recoverableFailure(failure).bind(context).single();
 
                 assertEquals("recovered_cache", result[0]);
                 assertEquals(0L, result[1]);
@@ -339,7 +338,7 @@ public class ProxyAllBindableTimeoutTest {
                     ProxyAllBindable proxy = recoverableFailure(failure);
                     proxy.setIgnoreException(!enabled);
 
-                    assertThrows(Throwable.class, () -> proxy.bind(schema, context));
+                    assertThrows(Throwable.class, () -> proxy.bind(context));
                     assertNull(schema.getTable("recovered_cache", false));
                 }
             }
@@ -355,7 +354,7 @@ public class ProxyAllBindableTimeoutTest {
         context.setVariable(SqlRecConfigs.IGNORE_UNION_EXCEPTION.getKey(), "true");
         ProxyAllBindable proxy = new ProxyAllBindable(new CacheTableBindable("interrupted_cache", new TestBindable() {
             @Override
-            public Enumerable<Object[]> bind(CalciteSchema schema, ExecuteContext childContext) {
+            public Enumerable<Object[]> bind(ExecuteContextImpl childContext) {
                 while (!childContext.isCancelled()) {
                     Thread.yield();
                 }
@@ -365,17 +364,17 @@ public class ProxyAllBindableTimeoutTest {
         proxy.setIgnoreException(true);
         try {
             Thread.currentThread().interrupt();
-            assertEquals(0L, proxy.bind(schema, context).single()[1]);
+            assertEquals(0L, proxy.bind(context).single()[1]);
             assertFalse(Thread.currentThread().isInterrupted());
             assertFalse(context.isCancelled());
 
             ProxyAllBindable next = new ProxyAllBindable(new TestBindable() {
                 @Override
-                public Enumerable<Object[]> bind(CalciteSchema schema, ExecuteContext childContext) {
+                public Enumerable<Object[]> bind(ExecuteContextImpl childContext) {
                     return Linq4j.singletonEnumerable(new Object[]{"healthy"});
                 }
             });
-            assertEquals("healthy", next.bind(schema, context).single()[0]);
+            assertEquals("healthy", next.bind(context).single()[0]);
         } finally {
             Thread.interrupted();
         }
@@ -384,7 +383,7 @@ public class ProxyAllBindableTimeoutTest {
     private static ProxyAllBindable recoverableFailure(Throwable failure) {
         ProxyAllBindable proxy = new ProxyAllBindable(new CacheTableBindable("recovered_cache", new TestBindable() {
             @Override
-            public Enumerable<Object[]> bind(CalciteSchema schema, ExecuteContext context) {
+            public Enumerable<Object[]> bind(ExecuteContextImpl context) {
                 return ProxyAllBindableTimeoutTest.<RuntimeException, Enumerable<Object[]>>sneakyThrow(failure);
             }
         }));
@@ -401,7 +400,7 @@ public class ProxyAllBindableTimeoutTest {
 
         ProxyAllBindable proxy = new ProxyAllBindable(new TestBindable() {
             @Override
-            public Enumerable<Object[]> bind(CalciteSchema schema, ExecuteContext context) {
+            public Enumerable<Object[]> bind(ExecuteContextImpl context) {
                 return ProxyAllBindableTimeoutTest
                         .<RuntimeException, Enumerable<Object[]>>sneakyThrow(delegateFailure);
             }
@@ -409,7 +408,7 @@ public class ProxyAllBindableTimeoutTest {
         proxy.setName("checked_failure_node");
 
         RuntimeException exception = assertThrows(RuntimeException.class,
-                () -> proxy.bind(schema, context));
+                () -> proxy.bind(context));
 
         assertEquals("Node checked_failure_node execution failed", exception.getMessage());
         assertSame(delegateFailure, exception.getCause());
@@ -429,7 +428,7 @@ public class ProxyAllBindableTimeoutTest {
 
         ProxyAllBindable proxy = new ProxyAllBindable(new TestBindable() {
             @Override
-            public Enumerable<Object[]> bind(CalciteSchema schema, ExecuteContext childContext) {
+            public Enumerable<Object[]> bind(ExecuteContextImpl childContext) {
                 started.countDown();
                 try {
                     while (!childContext.isCancelled() && release.getCount() > 0) {
@@ -449,7 +448,7 @@ public class ProxyAllBindableTimeoutTest {
 
         Thread caller = new Thread(() -> {
             try {
-                proxy.bind(schema, context);
+                proxy.bind(context);
             } catch (Throwable e) {
                 failure.set(e);
                 interruptRestored.set(Thread.currentThread().isInterrupted());
@@ -485,7 +484,7 @@ public class ProxyAllBindableTimeoutTest {
 
         TestBindable delegate = new TestBindable() {
             @Override
-            public Enumerable<Object[]> bind(CalciteSchema schema, ExecuteContext childContext) {
+            public Enumerable<Object[]> bind(ExecuteContextImpl childContext) {
                 try {
                     while (!childContext.isCancelled()) {
                         Thread.sleep(10);
@@ -504,7 +503,7 @@ public class ProxyAllBindableTimeoutTest {
         proxy.setName("non_cache_node");
 
         RuntimeException exception = assertThrows(RuntimeException.class,
-                () -> proxy.bind(schema, context));
+                () -> proxy.bind(context));
 
         assertEquals("Node non_cache_node execution timeout", exception.getMessage());
         assertTrue(finished.await(5, TimeUnit.SECONDS));
@@ -519,7 +518,7 @@ public class ProxyAllBindableTimeoutTest {
 
         TestBindable delegate = new TestBindable() {
             @Override
-            public Enumerable<Object[]> bind(CalciteSchema schema, ExecuteContext childContext) {
+            public Enumerable<Object[]> bind(ExecuteContextImpl childContext) {
                 try {
                     while (!childContext.isCancelled()) {
                         Thread.sleep(10);
@@ -543,7 +542,7 @@ public class ProxyAllBindableTimeoutTest {
         proxy.setName("incomplete_cache_node");
 
         RuntimeException exception = assertThrows(RuntimeException.class,
-                () -> proxy.bind(schema, context));
+                () -> proxy.bind(context));
 
         assertEquals("Node incomplete_cache_node execution timeout", exception.getMessage());
         assertNull(schema.getTable("incomplete_cache", false));
@@ -560,7 +559,7 @@ public class ProxyAllBindableTimeoutTest {
 
         TestBindable delegate = new TestBindable() {
             @Override
-            public Enumerable<Object[]> bind(CalciteSchema schema, ExecuteContext childContext) {
+            public Enumerable<Object[]> bind(ExecuteContextImpl childContext) {
                 try {
                     while (!childContext.isCancelled()) {
                         Thread.sleep(10);
@@ -595,7 +594,7 @@ public class ProxyAllBindableTimeoutTest {
         proxy.setName("cancelled_cache_node");
 
         RuntimeException exception = assertThrows(RuntimeException.class,
-                () -> proxy.bind(schema, context));
+                () -> proxy.bind(context));
 
         assertEquals("cache table cancelled_cache execution cancelled", exception.getMessage());
         assertTrue(context.isCancelled());
@@ -615,7 +614,7 @@ public class ProxyAllBindableTimeoutTest {
 
         TestBindable delegate = new TestBindable() {
             @Override
-            public Enumerable<Object[]> bind(CalciteSchema schema, ExecuteContext context) {
+            public Enumerable<Object[]> bind(ExecuteContextImpl context) {
                 started.countDown();
                 try {
                     release.await(5, TimeUnit.SECONDS);
@@ -643,7 +642,7 @@ public class ProxyAllBindableTimeoutTest {
         try {
             canceller.start();
             RuntimeException exception = assertThrows(RuntimeException.class,
-                    () -> proxy.bind(schema, context));
+                    () -> proxy.bind(context));
 
             assertTrue(exception.getMessage().contains("Task execution timeout"));
             assertFalse(exception.getMessage().contains("Node ancestor_cancelled_node execution timeout"));

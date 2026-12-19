@@ -217,7 +217,7 @@ class BatchCallServiceBatchingTest {
         var call = (SqlCallSqlFunction) SqlRecSqlParser.parse(
                 "CALL call_service('document-model', documents) LIKE prediction_shape");
         return FunctionProxyBindable.getFunctionBindable(call, schema, new CompileManager())
-                .bind(schema, context).toList().stream().map(Row::of).collect(Collectors.toList());
+                .bind(context).toList().stream().map(Row::of).collect(Collectors.toList());
     }
 
     private static List<Row> flinkPredictions(String serviceUrl, int batchSize, List<Long> ids) throws Exception {

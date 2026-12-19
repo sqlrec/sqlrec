@@ -1,6 +1,5 @@
 package com.sqlrec.common.schema;
 
-import java.util.ArrayList;
 import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -21,7 +20,7 @@ public final class ConnectorTableMetadata {
         this.database = database;
         this.tableName = tableName;
         this.options = Collections.unmodifiableMap(new LinkedHashMap<>(options));
-        this.fieldSchemas = copyFields(fieldSchemas);
+        this.fieldSchemas = List.copyOf(fieldSchemas);
         this.primaryKey = primaryKey;
         this.primaryKeyIndex = findPrimaryKeyIndex(this.fieldSchemas, primaryKey);
     }
@@ -38,9 +37,8 @@ public final class ConnectorTableMetadata {
         return options;
     }
 
-    /** Returns an independent list because backend configurations use mutable FieldSchema values. */
     public List<FieldSchema> getFieldSchemas() {
-        return copyFields(fieldSchemas);
+        return fieldSchemas;
     }
 
     public String getPrimaryKey() {
@@ -58,13 +56,5 @@ public final class ConnectorTableMetadata {
             }
         }
         throw new IllegalArgumentException("Table primary key " + primaryKey + " not found");
-    }
-
-    private static List<FieldSchema> copyFields(List<FieldSchema> fields) {
-        List<FieldSchema> copy = new ArrayList<>(fields.size());
-        for (FieldSchema field : fields) {
-            copy.add(new FieldSchema(field.getName(), field.getType()));
-        }
-        return copy;
     }
 }

@@ -654,7 +654,7 @@ class MilvusSqlTest {
         assertTrue(physical.contains("FilterableTableScan(table=[[default, candidates]]"), physical);
         assertTrue(physical.contains("$condition="), physical);
         assertTrue(physical.contains("CHAR_LENGTH"), physical);
-        assertEquals(List.of(101L, 102L, 202L), plan.bind(schema, new ExecuteContextImpl(schema)).toList()
+        assertEquals(List.of(101L, 102L, 202L), plan.bind(new ExecuteContextImpl(schema)).toList()
                 .stream().map(row -> row[0]).toList());
     }
 
@@ -730,12 +730,12 @@ class MilvusSqlTest {
         assertEquals(List.of(expected), lookups, plan::getPhysicalPlan);
         ExecuteContextImpl context = new ExecuteContextImpl(schema);
         context.setVariable("IGNORE_JOIN_QUERY_EXCEPTION", "false");
-        return plan.bind(schema, context).toList();
+        return plan.bind(context).toList();
     }
 
     private static List<Object[]> execute(CalciteSchema schema, String sql) throws Exception {
         var plan = new CompileManager().compileSql(SqlRecSqlParser.parse(sql), schema, Consts.DEFAULT_SCHEMA_NAME, sql);
-        var rows = plan.bind(schema, new ExecuteContextImpl(schema));
+        var rows = plan.bind(new ExecuteContextImpl(schema));
         return rows == null ? List.of() : rows.toList();
     }
 

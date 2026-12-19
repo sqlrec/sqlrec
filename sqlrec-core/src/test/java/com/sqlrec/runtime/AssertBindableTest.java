@@ -37,7 +37,7 @@ public class AssertBindableTest {
         BindableInterface plan = new CompileManager().compileSql(
                 SqlRecSqlParser.parse(sql), schema, Consts.DEFAULT_SCHEMA_NAME, sql);
         RuntimeException error = assertThrows(RuntimeException.class,
-                () -> plan.bind(schema, new ExecuteContextImpl(schema)));
+                () -> plan.bind(new ExecuteContextImpl(schema)));
         Throwable cause = error;
         while (cause.getCause() != null) cause = cause.getCause();
         assertTrue(cause.getMessage().toLowerCase(Locale.ROOT).contains("has_candidates"));
@@ -52,9 +52,9 @@ public class AssertBindableTest {
             BindableInterface source = mock(BindableInterface.class);
             when(source.getReturnDataFields()).thenReturn(List.of(
                     DataTypeUtils.getRelDataTypeField("expected_boolean", 0, SqlTypeName.BOOLEAN)));
-            when(source.bind(schema, context)).thenReturn(Linq4j.singletonEnumerable(new Object[]{value}));
+            when(source.bind(context)).thenReturn(Linq4j.singletonEnumerable(new Object[]{value}));
             AssertBindable assertion = new AssertBindable(source);
-            RuntimeException error = assertThrows(RuntimeException.class, () -> assertion.bind(schema, context));
+            RuntimeException error = assertThrows(RuntimeException.class, () -> assertion.bind(context));
             assertTrue(error.getMessage().contains("column 'expected_boolean'"));
             assertTrue(error.getMessage().contains("index 0"));
         }
@@ -70,8 +70,8 @@ public class AssertBindableTest {
         AssertBindable assertion = new AssertBindable(source);
 
         for (Object[] row : List.of(new Object[0], new Object[]{true, true})) {
-            when(source.bind(schema, context)).thenReturn(Linq4j.singletonEnumerable(row));
-            RuntimeException error = assertThrows(RuntimeException.class, () -> assertion.bind(schema, context));
+            when(source.bind(context)).thenReturn(Linq4j.singletonEnumerable(row));
+            RuntimeException error = assertThrows(RuntimeException.class, () -> assertion.bind(context));
             assertTrue(error.getMessage().contains("columns, expected 1"));
         }
     }

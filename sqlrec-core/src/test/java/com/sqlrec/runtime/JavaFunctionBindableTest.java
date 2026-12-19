@@ -52,7 +52,7 @@ public class JavaFunctionBindableTest {
 
         assertEquals(1, function.calls);
         assertEquals(createStringField("result"), bindable.getReturnDataFields());
-        assertArrayEquals(new Object[]{"result"}, bindable.bind(schema, new ExecuteContextImpl(schema)).single());
+        assertArrayEquals(new Object[]{"result"}, bindable.bind(new ExecuteContextImpl(schema)).single());
         assertEquals(2, function.calls);
     }
 
@@ -79,7 +79,7 @@ public class JavaFunctionBindableTest {
 
         assertEquals(0, function.calls);
         assertNull(bindable.getReturnDataFields());
-        assertNull(bindable.bind(schema, new ExecuteContextImpl(schema)));
+        assertNull(bindable.bind(new ExecuteContextImpl(schema)));
         assertEquals(1, function.calls);
     }
 
@@ -95,7 +95,7 @@ public class JavaFunctionBindableTest {
 
             assertEquals(0, function.calls);
             assertSame(fields, bindable.getReturnDataFields());
-            assertArrayEquals(new Object[]{"result"}, bindable.bind(schema, new ExecuteContextImpl(schema)).single());
+            assertArrayEquals(new Object[]{"result"}, bindable.bind(new ExecuteContextImpl(schema)).single());
             assertEquals(1, function.calls);
         }
     }
@@ -106,7 +106,7 @@ public class JavaFunctionBindableTest {
         CalciteSchema schema = CalciteSchema.createRootSchema(false);
         CalciteSchemaFactory.setGlobalSchema(schema);
         JavaFunctionUtils.registerTableFunction("default", "counting_fun", TestCountingFun.class);
-        ExecuteContext context = new ExecuteContextImpl(schema);
+        ExecuteContextImpl context = new ExecuteContextImpl(schema);
 
         new SqlTestCase("cache table output as select 'template' as `result`")
                 .test(schema, context);
@@ -119,7 +119,7 @@ public class JavaFunctionBindableTest {
     @Test
     public void testTableFunction() throws Exception {
         CalciteSchema schema = CalciteSchema.createRootSchema(false);
-        ExecuteContext executeContext = new ExecuteContextImpl(schema);
+        ExecuteContextImpl executeContext = new ExecuteContextImpl(schema);
         schema.add(Consts.DEFAULT_SCHEMA_NAME, new AbstractSchema() {
             @Override
             protected Map<String, Table> getTableMap() {
@@ -218,7 +218,7 @@ public class JavaFunctionBindableTest {
         CalciteSchema schema = CalciteSchema.createRootSchema(false);
         CacheTable input = new CacheTable("input", Linq4j.emptyEnumerable(), createStringField("value"));
         schema.add("input", input);
-        ExecuteContext context = new ExecuteContextImpl(schema);
+        ExecuteContextImpl context = new ExecuteContextImpl(schema);
         context.setVariable("empty", "");
         SqlCallSqlFunction call = (SqlCallSqlFunction) SqlRecSqlParser.parse(
                 "CALL context_args(get('empty', 'fallback'), input, "
@@ -228,7 +228,7 @@ public class JavaFunctionBindableTest {
         JavaFunctionBindable bindable = new JavaFunctionBindable(
                 "context_args", function, call.getInputTableList(), null, schema);
 
-        assertNull(bindable.bind(schema, context));
+        assertNull(bindable.bind(context));
 
         assertEquals("", function.first);
         assertSame(context, function.readonlyContext);
@@ -254,7 +254,7 @@ public class JavaFunctionBindableTest {
     @Test
     public void testOverloadAndVarArgs() throws Exception {
         CalciteSchema schema = CalciteSchema.createRootSchema(false);
-        ExecuteContext executeContext = new ExecuteContextImpl(schema);
+        ExecuteContextImpl executeContext = new ExecuteContextImpl(schema);
         schema.add(Consts.DEFAULT_SCHEMA_NAME, new AbstractSchema() {
             @Override
             protected Map<String, Table> getTableMap() {
@@ -460,15 +460,15 @@ public class JavaFunctionBindableTest {
     @Test
     public void missingDynamicFunctionNameFailsBeforeAsyncSubmission() throws Exception {
         CalciteSchema schema = CalciteSchema.createRootSchema(false);
-        ExecuteContext context = new ExecuteContextImpl(schema);
+        ExecuteContextImpl context = new ExecuteContextImpl(schema);
         SqlCallSqlFunction call = (SqlCallSqlFunction) SqlRecSqlParser.parse(
                 "call get('target')() like output async");
         var bindable = new FunctionProxyBindable(call, createStringField("result"));
 
         for (String value : Arrays.asList(null, "")) {
             context.setVariable("target", value);
-            assertFalse(bindable.isTimeoutAble(schema, context));
-            RuntimeException error = assertThrows(RuntimeException.class, () -> bindable.bind(schema, context));
+            assertFalse(bindable.isTimeoutAble(context));
+            RuntimeException error = assertThrows(RuntimeException.class, () -> bindable.bind(context));
             assertEquals("cant get function name from variable: target", error.getMessage());
             assertNull(error.getCause());
         }
@@ -485,9 +485,9 @@ public class JavaFunctionBindableTest {
         var context = new ExecuteContextImpl(schema);
 
         try (var instances = mockConstruction(TestOverloadFun.class)) {
-            assertTrue(bindable.isTimeoutAble(schema, context));
+            assertTrue(bindable.isTimeoutAble(context));
             assertEquals(0, instances.constructed().size());
-            bindable.bind(schema, context);
+            bindable.bind(context);
             assertEquals(1, instances.constructed().size());
         }
     }
@@ -498,19 +498,19 @@ public class JavaFunctionBindableTest {
         CalciteSchemaFactory.setGlobalSchema(schema);
         JavaFunctionUtils.registerTableFunction("default", "dynamic_default", TestOverloadFun.class);
         JavaFunctionUtils.registerTableFunction("default", "dynamic_override", TestVarArgsFun.class);
-        ExecuteContext context = new ExecuteContextImpl(schema);
+        ExecuteContextImpl context = new ExecuteContextImpl(schema);
         SqlCallSqlFunction call = (SqlCallSqlFunction) SqlRecSqlParser.parse(
                 "call get('target', 'dynamic_default')() like output");
         var bindable = new FunctionProxyBindable(call, createStringField("result"));
 
         for (String value : Arrays.asList(null, "")) {
             context.setVariable("target", value);
-            assertTrue(bindable.isTimeoutAble(schema, context));
-            assertArrayEquals(new Object[]{"no_args"}, bindable.bind(schema, context).single());
+            assertTrue(bindable.isTimeoutAble(context));
+            assertArrayEquals(new Object[]{"no_args"}, bindable.bind(context).single());
         }
         context.setVariable("target", "dynamic_override");
-        assertTrue(bindable.isTimeoutAble(schema, context));
-        assertArrayEquals(new Object[]{"varargs: []"}, bindable.bind(schema, context).single());
+        assertTrue(bindable.isTimeoutAble(context));
+        assertArrayEquals(new Object[]{"varargs: []"}, bindable.bind(context).single());
     }
 
     public static class TestCountingFun {

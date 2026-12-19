@@ -105,7 +105,7 @@ class SqlrecEnumerableKvJoinTest {
         caller.add("upstream", new CacheTable("upstream", Linq4j.asEnumerable(rows), fields));
         try (var schemas = mockStatic(CalciteSchemaFactory.class)) {
             schemas.when(CalciteSchemaFactory::createCalciteSchema).thenReturn(schemaWithRightTable(right));
-            return call.bind(caller, new ExecuteContextImpl(caller)).toList();
+            return call.bind(new ExecuteContextImpl(caller)).toList();
         }
     }
 
@@ -130,7 +130,7 @@ class SqlrecEnumerableKvJoinTest {
             var context = new ExecuteContextImpl(schema);
             context.setVariable("IGNORE_JOIN_QUERY_EXCEPTION", "true");
             assertSame(right.scanFailure, assertThrows(UnsupportedOperationException.class,
-                    () -> bindable.bind(schema, context).toList()), join);
+                    () -> bindable.bind(context).toList()), join);
         }
     }
 
@@ -149,7 +149,7 @@ class SqlrecEnumerableKvJoinTest {
         var bindable = NormalSqlCompiler.getNormalSqlBindable(
                 "SELECT L.ID AS LI, R.ID AS RI FROM L " + join + " JOIN R ON L.ID = R.ID",
                 schema, Consts.DEFAULT_SCHEMA_NAME);
-        List<String> actual = bindable.bind(schema, new ExecuteContextImpl(schema)).toList().stream()
+        List<String> actual = bindable.bind(new ExecuteContextImpl(schema)).toList().stream()
                 .map(Arrays::toString).sorted().toList();
         assertEquals(expected.stream().sorted().toList(), actual);
         assertEquals(join.equals("INNER") || join.equals("LEFT"), right.keyLookupUsed);

@@ -75,7 +75,7 @@ class GetFunctionSqlTest {
                     "SELECT `get`('invalid', " + defaultValue + ")", root, "default");
             for (String value : List.of("invalid", "")) {
                 context.setVariable("invalid", value);
-                assertThrows(IllegalArgumentException.class, () -> plan.bind(root, context).toList());
+                assertThrows(IllegalArgumentException.class, () -> plan.bind(context).toList());
             }
         }
         for (String[] testCase : new String[][]{
@@ -83,7 +83,7 @@ class GetFunctionSqlTest {
             context.setVariable("invalid", testCase[1]);
             var plan = NormalSqlCompiler.getNormalSqlBindable(
                     "SELECT `get`('invalid', " + testCase[0] + ")", root, "default");
-            assertThrows(NumberFormatException.class, () -> plan.bind(root, context).toList());
+            assertThrows(NumberFormatException.class, () -> plan.bind(context).toList());
         }
     }
 
@@ -92,11 +92,11 @@ class GetFunctionSqlTest {
         var plan = NormalSqlCompiler.getNormalSqlBindable(
                 "SELECT `get`('number', 0) + 1 FROM (VALUES (0)) AS t(n) "
                         + "WHERE `get`('flag', false)", root, "default");
-        assertArrayEquals(new Object[]{124}, plan.bind(root, context).toList().get(0));
+        assertArrayEquals(new Object[]{124}, plan.bind(context).toList().get(0));
         context.setVariable("number", "456");
-        assertArrayEquals(new Object[]{457}, plan.bind(root, context).toList().get(0));
+        assertArrayEquals(new Object[]{457}, plan.bind(context).toList().get(0));
         context.setVariable("flag", "FaLsE");
-        assertTrue(plan.bind(root, context).toList().isEmpty());
+        assertTrue(plan.bind(context).toList().isEmpty());
     }
 
     private void assertResult(String sql, Object[] expected, SqlTypeName... types) throws Exception {
@@ -104,7 +104,7 @@ class GetFunctionSqlTest {
         assertEquals(List.of(types), plan.getReturnDataFields().stream()
                 .map(field -> field.getType().getSqlTypeName()).toList());
         assertTrue(plan.getReturnDataFields().stream().allMatch(field -> field.getType().isNullable()));
-        var rows = plan.bind(root, context).toList();
+        var rows = plan.bind(context).toList();
         assertEquals(1, rows.size());
         assertArrayEquals(expected, rows.get(0));
     }

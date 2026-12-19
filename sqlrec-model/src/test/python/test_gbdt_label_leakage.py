@@ -9,6 +9,8 @@ from unittest.mock import patch
 
 from common import filesystem
 
+from gbdt_test_params import training_params
+
 
 class LabelLeakageTest(unittest.TestCase):
     def test_all_frameworks_reject_label_before_constructing_training_inputs(self):
@@ -32,7 +34,7 @@ class LabelLeakageTest(unittest.TestCase):
                 with (patch.object(filesystem, "read_parquet_table", return_value=object()),
                       patch.object(filesystem, "to_pandas", return_value=Frame())):
                     with self.assertRaisesRegex(ValueError, "Label column must not"):
-                        module["train"](config)
+                        module["train"]({**config, "params": training_params(framework)})
 
 
 if __name__ == "__main__":

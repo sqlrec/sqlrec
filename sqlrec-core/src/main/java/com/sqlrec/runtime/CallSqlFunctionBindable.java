@@ -1,6 +1,5 @@
 package com.sqlrec.runtime;
 
-import com.sqlrec.common.runtime.ExecuteContext;
 import com.sqlrec.common.schema.CacheTable;
 import com.sqlrec.common.utils.DataTypeUtils;
 import com.sqlrec.runtime.SqlFunctionBindable.InputTable;
@@ -32,19 +31,16 @@ public class CallSqlFunctionBindable extends BindableInterface {
     }
 
     @Override
-    public Enumerable<Object[]> bind(CalciteSchema schema, ExecuteContext context) {
-        List<CacheTable> resolvedInputs = resolveInputTables(schema);
+    public Enumerable<Object[]> bind(ExecuteContextImpl context) {
+        List<CacheTable> resolvedInputs = resolveInputTables(context.getSchema());
 
-        if (!(context instanceof ExecuteContextImpl)) {
-            throw new RuntimeException("function call context must be ExecuteContextImpl");
-        }
         CalciteSchema calleeSchema = CalciteSchemaFactory.createCalciteSchema();
-        ExecuteContextImpl calleeContext = ((ExecuteContextImpl) context).child(calleeSchema);
+        ExecuteContextImpl calleeContext = context.child(calleeSchema);
         for (int i = 0; i < resolvedInputs.size(); i++) {
             calleeSchema.add(tablePlaceholders.get(i).name(), resolvedInputs.get(i));
         }
 
-        return executionProxy.bind(calleeSchema, calleeContext);
+        return executionProxy.bind(calleeContext);
     }
 
     public void checkInputTable(CalciteSchema schema) {
@@ -87,8 +83,8 @@ public class CallSqlFunctionBindable extends BindableInterface {
     }
 
     @Override
-    public boolean isTimeoutAble(CalciteSchema schema, ExecuteContext context) {
-        return callee.isTimeoutAble(schema, context);
+    public boolean isTimeoutAble(ExecuteContextImpl context) {
+        return callee.isTimeoutAble(context);
     }
 
     @Override

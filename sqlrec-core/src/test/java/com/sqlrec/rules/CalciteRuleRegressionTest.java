@@ -357,7 +357,7 @@ public class CalciteRuleRegressionTest {
     }
 
     private List<Object[]> execute(BindableInterface bindable) {
-        return bindable.bind(rootSchema, new ExecuteContextImpl(rootSchema)).toList();
+        return bindable.bind(new ExecuteContextImpl(rootSchema)).toList();
     }
 
     private RelBuilder relBuilder() {

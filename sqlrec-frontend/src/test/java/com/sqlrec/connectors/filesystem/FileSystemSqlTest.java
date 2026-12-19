@@ -418,7 +418,7 @@ class FileSystemSqlTest {
 
     private static List<Object[]> query(CalciteSchema schema, String sql) throws Exception {
         var bindable = NormalSqlCompiler.getNormalSqlBindable(sql, schema, Consts.DEFAULT_SCHEMA_NAME);
-        return bindable.bind(schema, new ExecuteContextImpl(schema)).toList();
+        return bindable.bind(new ExecuteContextImpl(schema)).toList();
     }
 
     private static CalciteSchema csvSchema() {

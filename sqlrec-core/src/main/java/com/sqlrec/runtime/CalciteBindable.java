@@ -1,9 +1,7 @@
 package com.sqlrec.runtime;
 
-import com.sqlrec.common.runtime.ExecuteContext;
 import com.sqlrec.common.utils.RowTransformUtils;
 import com.sqlrec.utils.NodeUtils;
-import org.apache.calcite.jdbc.CalciteSchema;
 import org.apache.calcite.linq4j.Enumerable;
 import org.apache.calcite.linq4j.Linq4j;
 import org.apache.calcite.rel.RelNode;
@@ -46,8 +44,8 @@ public class CalciteBindable extends BindableInterface {
     }
 
     @Override
-    public Enumerable<Object[]> bind(CalciteSchema schema, ExecuteContext context) {
-        Enumerable<?> rawData = bindable.bind(new SqlRecDataContextImpl(parameters, schema, context));
+    public Enumerable<Object[]> bind(ExecuteContextImpl context) {
+        Enumerable<?> rawData = bindable.bind(new SqlRecDataContextImpl(parameters, context));
         return Linq4j.asEnumerable(RowTransformUtils.materializeArrayRows(rawData));
     }
 

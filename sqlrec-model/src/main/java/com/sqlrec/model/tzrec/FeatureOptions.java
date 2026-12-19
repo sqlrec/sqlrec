@@ -48,18 +48,6 @@ final class FeatureOptions {
         return result;
     }
 
-    static List<String> poolItemFeatures(Map<String, String> modelParams, List<String> userFeatures,
-                                         List<FieldSchema> features) {
-        List<String> items = FieldTypeUtils.parseCsvList(Config.ITEM_FEATURES.getValueOrNull(modelParams));
-        if (!items.isEmpty()) {
-            return items;
-        }
-        return features.stream()
-                .map(FieldSchema::getName)
-                .filter(name -> !userFeatures.contains(name))
-                .toList();
-    }
-
     static List<String> sparseFeatures(ModelConf model) {
         List<String> result = new ArrayList<>();
         for (FieldSchema field : features(model)) {
@@ -177,10 +165,10 @@ final class FeatureOptions {
                 return "DeepFM sparse feature embedding dimensions must match";
             }
             if (modelType == ModelType.DSSM) {
-                String error = validateDssmTowers(features, params);
-                if (error != null) {
-                    return error;
-                }
+                dssmTowers(model);
+                positive(Config.OUTPUT_DIM.getValue(params), "output_dim");
+                hiddenUnits(Config.USER_HIDDEN_UNITS.getValue(params));
+                hiddenUnits(Config.ITEM_HIDDEN_UNITS.getValue(params));
             } else if (usesWideGroup) {
                 hiddenUnits(Config.HIDDEN_UNITS.getValue(params));
             }
@@ -294,36 +282,41 @@ final class FeatureOptions {
         return null;
     }
 
-    private static String validateDssmTowers(List<FieldSchema> features, Map<String, String> params) {
-        Set<String> available = new HashSet<>();
-        for (FieldSchema field : features) {
-            available.add(field.getName());
-        }
-        List<String> user = FieldTypeUtils.parseCsvList(params.get("user_features"));
-        List<String> item = FieldTypeUtils.parseCsvList(params.get("item_features"));
+    record DssmTowers(List<String> user, List<String> item) {}
+
+    static DssmTowers dssmTowers(ModelConf model) {
+        List<String> names = features(model).stream().map(FieldSchema::getName).toList();
+        Set<String> available = new HashSet<>(names);
+        Map<String, String> params = model.getParams();
+        List<String> user = FieldTypeUtils.parseCsvList(Config.USER_FEATURES.getValueOrNull(params));
+        List<String> item = FieldTypeUtils.parseCsvList(Config.ITEM_FEATURES.getValueOrNull(params));
         if (user.isEmpty() && item.isEmpty()) {
-            return "At least one of user_features or item_features is required for DSSM model";
+            throw new IllegalArgumentException("At least one of user_features or item_features is required for DSSM model");
         }
         for (List<String> tower : List.of(user, item)) {
             if (new HashSet<>(tower).size() != tower.size() || !available.containsAll(tower)) {
-                return "DSSM tower features must be unique, declared and must not include labels";
+                throw new IllegalArgumentException("DSSM tower features must be unique, declared and must not include labels");
             }
         }
-        if (!user.isEmpty() && !item.isEmpty()) {
-            Set<String> assigned = new HashSet<>(user);
-            assigned.addAll(item);
-            if (!assigned.equals(available)) {
-                return "DSSM towers must cover all non-label input features";
-            }
+        if (user.isEmpty()) {
+            user = remainingFeatures(names, item);
         }
-        if (user.isEmpty() && available.size() == item.size()
-                || item.isEmpty() && available.size() == user.size()) {
-            return "Both DSSM towers require at least one feature";
+        if (item.isEmpty()) {
+            item = remainingFeatures(names, user);
         }
-        positive(Config.OUTPUT_DIM.getValue(params), "output_dim");
-        hiddenUnits(Config.USER_HIDDEN_UNITS.getValue(params));
-        hiddenUnits(Config.ITEM_HIDDEN_UNITS.getValue(params));
-        return null;
+        if (user.isEmpty() || item.isEmpty()) {
+            throw new IllegalArgumentException("Both DSSM towers require at least one feature");
+        }
+        Set<String> assigned = new HashSet<>(user);
+        assigned.addAll(item);
+        if (!assigned.equals(available)) {
+            throw new IllegalArgumentException("DSSM towers must cover all non-label input features");
+        }
+        return new DssmTowers(List.copyOf(user), List.copyOf(item));
+    }
+
+    private static List<String> remainingFeatures(List<String> names, List<String> assigned) {
+        return names.stream().filter(name -> !assigned.contains(name)).toList();
     }
 
     private static void hiddenUnits(String value) {

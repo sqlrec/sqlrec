@@ -10,6 +10,7 @@ import org.junit.jupiter.api.Test;
 import java.util.List;
 import java.util.Map;
 
+import static com.sqlrec.model.ModelTestSupport.preparedServiceYaml;
 import static com.sqlrec.common.config.SqlRecConfigs.SQLREC_VERSION;
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -553,6 +554,6 @@ spec:
         service.setParams(custom ? Map.of("image", "custom/tzrec", "version", "v2", "replicas", "3",
                 "pod_cpu_cores", "4", "pod_memory", "16Gi", "pod_cpu_limit", "8", "pod_memory_limit", "32Gi",
                 "USE_FSSPEC", "0", "random_seed", "27") : Map.of());
-        return controller.getServiceK8sYaml(model(), service);
+        return preparedServiceYaml(controller, model(), service);
     }
 }

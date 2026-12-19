@@ -22,16 +22,14 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 
 class ConnectorTableMetadataTest {
     @Test
-    void snapshotsMutableFieldsAndOptionsWithoutSharingBackendConfiguration() {
+    void snapshotsFieldsAndOptions() {
         List<FieldSchema> fields = new ArrayList<>(Collections.singletonList(new FieldSchema("id", "BIGINT")));
         Map<String, String> options = new LinkedHashMap<>(Map.of("connector", "redis"));
         ConnectorTableMetadata metadata = new ConnectorTableMetadata("db", "items", options, fields, "id");
-        fields.get(0).setName("changed");
         fields.clear();
         options.clear();
         List<FieldSchema> backendFields = metadata.getFieldSchemas();
-        backendFields.get(0).setType("STRING");
-        backendFields.clear();
+        assertThrows(UnsupportedOperationException.class, backendFields::clear);
 
         assertEquals("id", metadata.getFieldSchemas().get(0).getName());
         assertEquals("BIGINT", metadata.getFieldSchemas().get(0).getType());

@@ -1,7 +1,6 @@
 package com.sqlrec.runtime;
 
 import com.sqlrec.common.config.Consts;
-import com.sqlrec.common.runtime.ExecuteContext;
 import com.sqlrec.common.utils.DataTypeUtils;
 import com.sqlrec.common.utils.MetricsUtils;
 import io.micrometer.core.instrument.Counter;
@@ -17,7 +16,6 @@ import org.junit.jupiter.api.Test;
 
 import java.util.ArrayList;
 import java.util.Collections;
-import java.util.Iterator;
 import java.util.List;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -70,7 +68,7 @@ public class ProxyAllBindableCancelTest {
     public void testWrapIsIdempotent() {
         ProxyAllBindable proxy = new ProxyAllBindable(new TestBindable() {
             @Override
-            public Enumerable<Object[]> bind(CalciteSchema schema, ExecuteContext context) {
+            public Enumerable<Object[]> bind(ExecuteContextImpl context) {
                 return Linq4j.emptyEnumerable();
             }
         });
@@ -83,7 +81,7 @@ public class ProxyAllBindableCancelTest {
         AtomicBoolean executed = new AtomicBoolean(false);
         ProxyAllBindable proxy = new ProxyAllBindable(new TestBindable() {
             @Override
-            public Enumerable<Object[]> bind(CalciteSchema schema, ExecuteContext context) {
+            public Enumerable<Object[]> bind(ExecuteContextImpl context) {
                 executed.set(true);
                 return Linq4j.emptyEnumerable();
             }
@@ -94,7 +92,7 @@ public class ProxyAllBindableCancelTest {
         ExecuteContextImpl context = new ExecuteContextImpl(schema);
         context.cancel();
 
-        RuntimeException ex = assertThrows(RuntimeException.class, () -> proxy.bind(schema, context));
+        RuntimeException ex = assertThrows(RuntimeException.class, () -> proxy.bind(context));
         assertTrue(ex.getMessage().contains("cancelled before start"));
         assertFalse(executed.get(), "delegate should not execute when context already cancelled");
     }
@@ -105,7 +103,7 @@ public class ProxyAllBindableCancelTest {
         ExecuteContextImpl context = new ExecuteContextImpl(schema);
         ProxyAllBindable proxy = new ProxyAllBindable(new TestBindable() {
             @Override
-            public Enumerable<Object[]> bind(CalciteSchema schema, ExecuteContext ctx) {
+            public Enumerable<Object[]> bind(ExecuteContextImpl ctx) {
                 // simulate the context being cancelled by an ancestor during execution
                 context.cancel();
                 return new FailOnMaterializeEnumerable();
@@ -114,7 +112,7 @@ public class ProxyAllBindableCancelTest {
         proxy.setName("mid_cancel_node");
 
         RuntimeException ex = assertThrows(RuntimeException.class,
-                () -> proxy.bind(schema, context));
+                () -> proxy.bind(context));
         assertTrue(ex.getMessage().contains("mid_cancel_node"));
         assertTrue(ex.getMessage().contains("cancelled"));
     }
@@ -125,7 +123,7 @@ public class ProxyAllBindableCancelTest {
         ExecuteContextImpl context = new ExecuteContextImpl(schema);
         ProxyAllBindable proxy = new ProxyAllBindable(new TestBindable() {
             @Override
-            public Enumerable<Object[]> bind(CalciteSchema schema, ExecuteContext ctx) {
+            public Enumerable<Object[]> bind(ExecuteContextImpl ctx) {
                 // simulate a child node failing after the context was cancelled by an ancestor
                 context.cancel();
                 throw new RuntimeException("boom from cancelled subtree");
@@ -133,7 +131,7 @@ public class ProxyAllBindableCancelTest {
         });
 
         RuntimeException ex = assertThrows(RuntimeException.class,
-                () -> proxy.bind(schema, context));
+                () -> proxy.bind(context));
         // the cancelled path must not wrap into "Node xxx execution failed"
         assertEquals("boom from cancelled subtree", ex.getMessage());
     }
@@ -142,7 +140,7 @@ public class ProxyAllBindableCancelTest {
     public void testDelegateRegularExceptionStillWrapped() {
         ProxyAllBindable proxy = new ProxyAllBindable(new TestBindable() {
             @Override
-            public Enumerable<Object[]> bind(CalciteSchema schema, ExecuteContext context) {
+            public Enumerable<Object[]> bind(ExecuteContextImpl context) {
                 throw new RuntimeException("boom");
             }
         });
@@ -150,7 +148,7 @@ public class ProxyAllBindableCancelTest {
 
         CalciteSchema schema = CalciteSchema.createRootSchema(false);
         ExecuteContextImpl context = new ExecuteContextImpl(schema);
-        RuntimeException ex = assertThrows(RuntimeException.class, () -> proxy.bind(schema, context));
+        RuntimeException ex = assertThrows(RuntimeException.class, () -> proxy.bind(context));
         assertEquals("Node failed_node execution failed", ex.getMessage());
     }
 
@@ -158,7 +156,7 @@ public class ProxyAllBindableCancelTest {
     public void testNormalExecutionUnaffected() {
         ProxyAllBindable proxy = new ProxyAllBindable(new TestBindable() {
             @Override
-            public Enumerable<Object[]> bind(CalciteSchema schema, ExecuteContext context) {
+            public Enumerable<Object[]> bind(ExecuteContextImpl context) {
                 List<Object[]> rows = new ArrayList<>();
                 rows.add(new Object[]{"x"});
                 return Linq4j.asEnumerable(rows);
@@ -167,7 +165,7 @@ public class ProxyAllBindableCancelTest {
 
         CalciteSchema schema = CalciteSchema.createRootSchema(false);
         ExecuteContextImpl context = new ExecuteContextImpl(schema);
-        Enumerable<Object[]> result = proxy.bind(schema, context);
+        Enumerable<Object[]> result = proxy.bind(context);
         assertEquals(1, result.count());
     }
 
@@ -179,7 +177,7 @@ public class ProxyAllBindableCancelTest {
         try {
             ProxyAllBindable proxy = new ProxyAllBindable(new TestBindable() {
                 @Override
-                public Enumerable<Object[]> bind(CalciteSchema schema, ExecuteContext context) {
+                public Enumerable<Object[]> bind(ExecuteContextImpl context) {
                     return Linq4j.emptyEnumerable();
                 }
             });
@@ -189,7 +187,7 @@ public class ProxyAllBindableCancelTest {
             ExecuteContextImpl context = new ExecuteContextImpl(schema);
             context.cancel();
 
-            assertThrows(RuntimeException.class, () -> proxy.bind(schema, context));
+            assertThrows(RuntimeException.class, () -> proxy.bind(context));
 
             Counter counter = simple.find(Consts.METRICS_NODE_CANCELLED)
                     .tag("name", "metric_cancel_node")
@@ -210,14 +208,14 @@ public class ProxyAllBindableCancelTest {
             ExecuteContextImpl context = new ExecuteContextImpl(schema);
             ProxyAllBindable proxy = new ProxyAllBindable(new TestBindable() {
                 @Override
-                public Enumerable<Object[]> bind(CalciteSchema schema, ExecuteContext ctx) {
+                public Enumerable<Object[]> bind(ExecuteContextImpl ctx) {
                     context.cancel();
                     throw new RuntimeException("boom from cancelled subtree");
                 }
             });
             proxy.setName("metric_cancel_node_delegate");
 
-            assertThrows(RuntimeException.class, () -> proxy.bind(schema, context));
+            assertThrows(RuntimeException.class, () -> proxy.bind(context));
 
             Counter counter = simple.find(Consts.METRICS_NODE_CANCELLED)
                     .tag("name", "metric_cancel_node_delegate")

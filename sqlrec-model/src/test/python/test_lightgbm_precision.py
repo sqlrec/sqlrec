@@ -11,6 +11,8 @@ import numpy as np
 import pandas as pd
 from common import filesystem
 
+from gbdt_test_params import training_params
+
 
 class LightGBMPrecisionTest(unittest.TestCase):
     def train(self, values):
@@ -24,7 +26,8 @@ class LightGBMPrecisionTest(unittest.TestCase):
               patch.object(filesystem, "to_pandas", return_value=frame),
               patch.object(filesystem, "write_text")):
             module["train"]({"train_input_path": "/data", "model_dir": "/model",
-                             "label_columns": "label", "feature_columns": ["feature"]})
+                             "label_columns": "label", "feature_columns": ["feature"],
+                             "params": training_params("lightgbm")})
         return library.Dataset.call_args.args[0]
 
     def test_double_values_are_narrowed_before_the_training_dataset_is_constructed(self):

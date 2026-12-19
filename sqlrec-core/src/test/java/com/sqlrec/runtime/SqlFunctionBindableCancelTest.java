@@ -65,14 +65,14 @@ public class SqlFunctionBindableCancelTest {
         AtomicBoolean secondExecuted = new AtomicBoolean(false);
         ProxyAllBindable nodeA = new ProxyAllBindable(new TestBindable() {
             @Override
-            public Enumerable<Object[]> bind(CalciteSchema schema, ExecuteContext context) {
+            public Enumerable<Object[]> bind(ExecuteContextImpl context) {
                 firstExecuted.set(true);
                 return Linq4j.emptyEnumerable();
             }
         });
         ProxyAllBindable nodeB = new ProxyAllBindable(new TestBindable() {
             @Override
-            public Enumerable<Object[]> bind(CalciteSchema schema, ExecuteContext context) {
+            public Enumerable<Object[]> bind(ExecuteContextImpl context) {
                 secondExecuted.set(true);
                 return Linq4j.emptyEnumerable();
             }
@@ -82,7 +82,7 @@ public class SqlFunctionBindableCancelTest {
         CalciteSchema schema = CalciteSchema.createRootSchema(false);
         ExecuteContextImpl context = new ExecuteContextImpl(schema);
 
-        Enumerable<Object[]> result = sqlFunctionBindable.bind(schema, context);
+        Enumerable<Object[]> result = sqlFunctionBindable.bind(context);
 
         assertTrue(firstExecuted.get());
         assertTrue(secondExecuted.get());
@@ -100,7 +100,7 @@ public class SqlFunctionBindableCancelTest {
         // node B: starts first (unblocks node A), then polls its own context waiting for cancellation
         ProxyAllBindable nodeB = new ProxyAllBindable(new TestBindable() {
             @Override
-            public Enumerable<Object[]> bind(CalciteSchema schema, ExecuteContext context) {
+            public Enumerable<Object[]> bind(ExecuteContextImpl context) {
                 siblingStarted.countDown();
                 try {
                     while (!context.isCancelled()) {
@@ -120,7 +120,7 @@ public class SqlFunctionBindableCancelTest {
         // node A: waits until B starts, then fails immediately
         ProxyAllBindable nodeA = new ProxyAllBindable(new TestBindable() {
             @Override
-            public Enumerable<Object[]> bind(CalciteSchema schema, ExecuteContext context) {
+            public Enumerable<Object[]> bind(ExecuteContextImpl context) {
                 try {
                     assertTrue(siblingStarted.await(5, TimeUnit.SECONDS), "node b should start first");
                 } catch (InterruptedException e) {
@@ -134,7 +134,7 @@ public class SqlFunctionBindableCancelTest {
         CalciteSchema schema = CalciteSchema.createRootSchema(false);
         ExecuteContextImpl context = new ExecuteContextImpl(schema);
 
-        assertThrows(RuntimeException.class, () -> sqlFunctionBindable.bind(schema, context));
+        assertThrows(RuntimeException.class, () -> sqlFunctionBindable.bind(context));
 
         // sibling node B should observe the cancellation (instead of running to natural completion)
         assertTrue(siblingFinished.await(5, TimeUnit.SECONDS),
@@ -156,7 +156,7 @@ public class SqlFunctionBindableCancelTest {
             // node 1: spawns a background task (simulating a leftover async task inside the node), then fails
             ProxyAllBindable node1 = new ProxyAllBindable(new TestBindable() {
                 @Override
-                public Enumerable<Object[]> bind(CalciteSchema schema, ExecuteContext context) {
+                public Enumerable<Object[]> bind(ExecuteContextImpl context) {
                     ExecutorServiceUtils.getExecutorService().submit(() -> {
                         while (!context.isCancelled()) {
                             try {
@@ -173,7 +173,7 @@ public class SqlFunctionBindableCancelTest {
             });
             ProxyAllBindable node2 = new ProxyAllBindable(new TestBindable() {
                 @Override
-                public Enumerable<Object[]> bind(CalciteSchema schema, ExecuteContext context) {
+                public Enumerable<Object[]> bind(ExecuteContextImpl context) {
                     secondExecuted.set(true);
                     return Linq4j.emptyEnumerable();
                 }
@@ -183,7 +183,7 @@ public class SqlFunctionBindableCancelTest {
             CalciteSchema schema = CalciteSchema.createRootSchema(false);
             ExecuteContextImpl context = new ExecuteContextImpl(schema);
 
-            assertThrows(RuntimeException.class, () -> sqlFunctionBindable.bind(schema, context));
+            assertThrows(RuntimeException.class, () -> sqlFunctionBindable.bind(context));
 
             assertFalse(secondExecuted.get(), "serial mode: later nodes should not run after failure");
             // node 1's leftover background task should observe the functionContext cancellation
@@ -204,7 +204,7 @@ public class SqlFunctionBindableCancelTest {
             AtomicReference<ExecuteContext> failedContext = new AtomicReference<>();
             BindableInterface node = new TestBindable() {
                 @Override
-                public Enumerable<Object[]> bind(CalciteSchema schema, ExecuteContext context) {
+                public Enumerable<Object[]> bind(ExecuteContextImpl context) {
                     failedContext.set(context);
                     throw new AssertionError("failed child function");
                 }
@@ -213,7 +213,7 @@ public class SqlFunctionBindableCancelTest {
             ExecuteContextImpl caller = new ExecuteContextImpl(schema);
 
             assertThrows(AssertionError.class,
-                    () -> function.bind(schema, caller));
+                    () -> function.bind(caller));
             assertTrue(failedContext.get().isCancelled());
             assertFalse(caller.isCancelled());
         } finally {
@@ -227,14 +227,14 @@ public class SqlFunctionBindableCancelTest {
         AtomicBoolean secondExecuted = new AtomicBoolean(false);
         ProxyAllBindable nodeA = new ProxyAllBindable(new TestBindable() {
             @Override
-            public Enumerable<Object[]> bind(CalciteSchema schema, ExecuteContext context) {
+            public Enumerable<Object[]> bind(ExecuteContextImpl context) {
                 firstExecuted.set(true);
                 return Linq4j.emptyEnumerable();
             }
         });
         ProxyAllBindable nodeB = new ProxyAllBindable(new TestBindable() {
             @Override
-            public Enumerable<Object[]> bind(CalciteSchema schema, ExecuteContext context) {
+            public Enumerable<Object[]> bind(ExecuteContextImpl context) {
                 secondExecuted.set(true);
                 return Linq4j.emptyEnumerable();
             }
@@ -245,7 +245,7 @@ public class SqlFunctionBindableCancelTest {
         ExecuteContextImpl context = new ExecuteContextImpl(schema);
         context.cancel();
 
-        assertThrows(RuntimeException.class, () -> sqlFunctionBindable.bind(schema, context));
+        assertThrows(RuntimeException.class, () -> sqlFunctionBindable.bind(context));
         assertFalse(firstExecuted.get());
         assertFalse(secondExecuted.get());
     }
@@ -258,7 +258,7 @@ public class SqlFunctionBindableCancelTest {
         CountDownLatch started = new CountDownLatch(1), release = new CountDownLatch(1), finished = new CountDownLatch(1);
         AtomicReference<ExecuteContext> runningContext = new AtomicReference<>();
         BindableInterface blocked = ProxyAllBindable.wrap(new TestBindable() {
-            @Override public Enumerable<Object[]> bind(CalciteSchema schema, ExecuteContext context) {
+            @Override public Enumerable<Object[]> bind(ExecuteContextImpl context) {
                 runningContext.set(context);
                 started.countDown();
                 try {
@@ -273,7 +273,7 @@ public class SqlFunctionBindableCancelTest {
         });
         List<BindableInterface> nodes = new ArrayList<>(List.of(blocked));
         nodes.add(ProxyAllBindable.wrap(new TestBindable() {
-            @Override public Enumerable<Object[]> bind(CalciteSchema schema, ExecuteContext context) {
+            @Override public Enumerable<Object[]> bind(ExecuteContextImpl context) {
                 try {
                     if (!started.await(5, TimeUnit.SECONDS)) throw new AssertionError("start timeout");
                 } catch (InterruptedException failure) {
@@ -286,7 +286,7 @@ public class SqlFunctionBindableCancelTest {
         ExecuteContextImpl request = new ExecuteContextImpl(schema);
         request.setVariable(SqlRecConfigs.NODE_EXEC_TIMEOUT.getKey(), "0");
         CompletableFuture<?> call = CompletableFuture.runAsync(
-                () -> function.bind(schema, request));
+                () -> function.bind(request));
         try {
             assertTrue(started.await(2, TimeUnit.SECONDS));
             ExecutionException failure = assertThrows(ExecutionException.class, () -> call.get(2, TimeUnit.SECONDS));

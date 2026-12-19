@@ -6,7 +6,6 @@ import com.sqlrec.utils.ExecutorServiceUtils;
 import com.sqlrec.common.utils.DataTypeUtils;
 import com.sqlrec.common.utils.MetricsUtils;
 import io.micrometer.core.instrument.Tags;
-import org.apache.calcite.jdbc.CalciteSchema;
 import org.apache.calcite.linq4j.Enumerable;
 import org.apache.calcite.linq4j.Linq4j;
 import org.apache.calcite.rel.type.RelDataTypeField;
@@ -113,16 +112,16 @@ public class IfBindable extends BindableInterface {
     }
 
     @Override
-    public Enumerable<Object[]> bind(CalciteSchema schema, ExecuteContext context) {
+    public Enumerable<Object[]> bind(ExecuteContextImpl context) {
         if (timein) {
-            return bindWithTimein(schema, context);
+            return bindWithTimein(context);
         } else {
-            return bindWithCondition(schema, context);
+            return bindWithCondition(context);
         }
     }
 
-    private Object getSingleConditionValue(CalciteSchema schema, ExecuteContext context) {
-        List<Object[]> conditionList = condition.bind(schema, context).toList();
+    private Object getSingleConditionValue(ExecuteContextImpl context) {
+        List<Object[]> conditionList = condition.bind(context).toList();
 
         if (conditionList.size() != 1) {
             throw new RuntimeException("condition must return exactly one row");
@@ -135,8 +134,8 @@ public class IfBindable extends BindableInterface {
         return row[0];
     }
 
-    private Enumerable<Object[]> bindWithCondition(CalciteSchema schema, ExecuteContext context) {
-        Object value = getSingleConditionValue(schema, context);
+    private Enumerable<Object[]> bindWithCondition(ExecuteContextImpl context) {
+        Object value = getSingleConditionValue(context);
 
         boolean conditionValue = false;
         if (value != null) {
@@ -154,22 +153,22 @@ public class IfBindable extends BindableInterface {
                 .increment();
 
         if (selectedClause != null) {
-            return selectedClause.bind(schema, context);
+            return selectedClause.bind(context);
         }
 
         // no else clause and condition is false: keep the cache table visible as an empty table
         if (thenClause instanceof CacheTableBindable thenCache) {
-            thenCache.ensureTable(schema, context);
+            thenCache.ensureTable(context);
         }
         return Linq4j.emptyEnumerable();
     }
 
-    private Enumerable<Object[]> bindWithTimein(CalciteSchema schema, ExecuteContext context) {
+    private Enumerable<Object[]> bindWithTimein(ExecuteContextImpl context) {
         if (elseClause == null) {
             throw new RuntimeException("elseClause must exist when timein is set");
         }
 
-        Object value = getSingleConditionValue(schema, context);
+        Object value = getSingleConditionValue(context);
         if (!(value instanceof Number)) {
             throw new RuntimeException("condition must return a numeric value for timein mode");
         }
@@ -180,20 +179,19 @@ public class IfBindable extends BindableInterface {
         long timeout = ((Number) value).longValue();
         if (timeout <= 0) {
             recordTimeinOutcome(context, "direct");
-            return elseClause.bind(schema, context);
+            return elseClause.bind(context);
         }
-        return executeThen(schema, context, timeout);
+        return executeThen(context, timeout);
     }
 
-    private Enumerable<Object[]> executeThen(CalciteSchema schema, ExecuteContext context, long timeout) {
-        ExecuteContextImpl functionContext = (ExecuteContextImpl) context;
+    private Enumerable<Object[]> executeThen(ExecuteContextImpl context, long timeout) {
         boolean containsReturn = containsReturn();
         ExecuteContextImpl thenContext = containsReturn
-                ? functionContext.childWithIsolatedReturn()
-                : functionContext.child();
+                ? context.childWithIsolatedReturn()
+                : context.child();
         Enumerable<Object[]> result;
         try {
-            result = ExecutorServiceUtils.execute(() -> thenClause.bind(schema, thenContext), thenContext, timeout);
+            result = ExecutorServiceUtils.execute(() -> thenClause.bind(thenContext), thenContext, timeout);
         } catch (Throwable failure) {
             thenContext.cancel();
             boolean waitingTimedOut = failure instanceof TimeoutException;
@@ -213,12 +211,12 @@ public class IfBindable extends BindableInterface {
             }
             // ELSE starts after the failed THEN's interruption has been handled.
             Thread.interrupted();
-            return elseClause.bind(schema, context);
+            return elseClause.bind(context);
         }
 
         recordTimeinOutcome(context, "primary_success");
         if (containsReturn) {
-            functionContext.commitFunctionReturnFrom(thenContext);
+            context.commitFunctionReturnFrom(thenContext);
         }
         return result;
     }

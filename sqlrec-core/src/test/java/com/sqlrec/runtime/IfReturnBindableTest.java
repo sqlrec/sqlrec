@@ -1,7 +1,6 @@
 package com.sqlrec.runtime;
 
 import com.sqlrec.common.utils.SilenceLoggers;
-import com.sqlrec.common.runtime.ExecuteContext;
 import com.sqlrec.common.utils.DataTypeUtils;
 import org.apache.calcite.jdbc.CalciteSchema;
 import org.apache.calcite.linq4j.Enumerable;
@@ -54,7 +53,7 @@ class IfReturnBindableTest {
         );
 
         ExecuteContextImpl function = new ExecuteContextImpl(schema).childWithIsolatedReturn();
-        Enumerable<Object[]> result = bindable.bind(schema, function);
+        Enumerable<Object[]> result = bindable.bind(function);
 
         assertEquals(2, result.single()[0]);
         assertSame(result, function.getFunctionReturnResult());
@@ -71,7 +70,7 @@ class IfReturnBindableTest {
         );
         ExecuteContextImpl function = new ExecuteContextImpl(schema).childWithIsolatedReturn();
 
-        Enumerable<Object[]> result = bindable.bind(schema, function);
+        Enumerable<Object[]> result = bindable.bind(function);
 
         assertEquals(0, result.count());
         assertFalse(function.hasReturnedFromFunction());
@@ -164,7 +163,7 @@ class IfReturnBindableTest {
         );
         ExecuteContextImpl function = new ExecuteContextImpl(schema).childWithIsolatedReturn();
 
-        Enumerable<Object[]> result = bindable.bind(schema, function);
+        Enumerable<Object[]> result = bindable.bind(function);
 
         assertEquals(1, result.single()[0]);
         assertEquals(1, function.getFunctionReturnResult().single()[0]);
@@ -184,7 +183,7 @@ class IfReturnBindableTest {
             );
             ExecuteContextImpl function = new ExecuteContextImpl(schema).childWithIsolatedReturn();
 
-            Enumerable<Object[]> result = bindable.bind(schema, function);
+            Enumerable<Object[]> result = bindable.bind(function);
 
             assertFalse(thenExecuted.get());
             assertEquals(2, function.getFunctionReturnResult().single()[0]);
@@ -199,7 +198,7 @@ class IfReturnBindableTest {
         CountDownLatch thenFinished = new CountDownLatch(1);
         BindableInterface slowValue = new ValueBindable(INT_FIELDS, 1) {
             @Override
-            public Enumerable<Object[]> bind(CalciteSchema schema, ExecuteContext context) {
+            public Enumerable<Object[]> bind(ExecuteContextImpl context) {
                 long deadline = System.currentTimeMillis() + 150;
                 while (System.currentTimeMillis() < deadline) {
                     try {
@@ -209,7 +208,7 @@ class IfReturnBindableTest {
                     }
                 }
                 thenFinished.countDown();
-                return super.bind(schema, context);
+                return super.bind(context);
             }
         };
         IfBindable bindable = new IfBindable(
@@ -220,7 +219,7 @@ class IfReturnBindableTest {
         );
         ExecuteContextImpl function = new ExecuteContextImpl(schema).childWithIsolatedReturn();
 
-        bindable.bind(schema, function);
+        bindable.bind(function);
 
         assertEquals(2, function.getFunctionReturnResult().single()[0]);
         assertTrue(thenFinished.await(2, TimeUnit.SECONDS));
@@ -233,7 +232,7 @@ class IfReturnBindableTest {
         CalciteSchema schema = CalciteSchema.createRootSchema(false);
         BindableInterface failure = new ValueBindable(INT_FIELDS, 1) {
             @Override
-            public Enumerable<Object[]> bind(CalciteSchema schema, ExecuteContext context) {
+            public Enumerable<Object[]> bind(ExecuteContextImpl context) {
                 throw new RuntimeException("expected failure");
             }
         };
@@ -245,7 +244,7 @@ class IfReturnBindableTest {
         );
         ExecuteContextImpl function = new ExecuteContextImpl(schema).childWithIsolatedReturn();
 
-        bindable.bind(schema, function);
+        bindable.bind(function);
 
         assertEquals(2, function.getFunctionReturnResult().single()[0]);
     }
@@ -256,9 +255,9 @@ class IfReturnBindableTest {
         CalciteSchema schema = CalciteSchema.createRootSchema(false);
         BindableInterface partialReturnThenFailure = new ValueBindable(INT_FIELDS, 1) {
             @Override
-            public Enumerable<Object[]> bind(CalciteSchema schema, ExecuteContext context) {
-                Enumerable<Object[]> temporary = super.bind(schema, context);
-                ((ExecuteContextImpl) context).returnFromFunction(temporary);
+            public Enumerable<Object[]> bind(ExecuteContextImpl context) {
+                Enumerable<Object[]> temporary = super.bind(context);
+                context.returnFromFunction(temporary);
                 throw new RuntimeException("failure after temporary return");
             }
 
@@ -275,7 +274,7 @@ class IfReturnBindableTest {
         );
         ExecuteContextImpl function = new ExecuteContextImpl(schema).childWithIsolatedReturn();
 
-        bindable.bind(schema, function);
+        bindable.bind(function);
 
         assertEquals(2, function.getFunctionReturnResult().single()[0]);
     }
@@ -291,7 +290,7 @@ class IfReturnBindableTest {
         );
         ExecuteContextImpl function = new ExecuteContextImpl(schema).childWithIsolatedReturn();
 
-        bindable.bind(schema, function);
+        bindable.bind(function);
 
         assertEquals(2, function.getFunctionReturnResult().single()[0]);
     }
@@ -307,7 +306,7 @@ class IfReturnBindableTest {
         );
         ExecuteContextImpl function = new ExecuteContextImpl(schema).childWithIsolatedReturn();
 
-        assertNull(bindable.bind(schema, function));
+        assertNull(bindable.bind(function));
         assertTrue(function.hasReturnedFromFunction());
         assertNull(function.getFunctionReturnResult());
     }
@@ -323,9 +322,9 @@ class IfReturnBindableTest {
     ) {
         return new ReturnBindable(new ValueBindable(fields, value) {
             @Override
-            public Enumerable<Object[]> bind(CalciteSchema schema, ExecuteContext context) {
+            public Enumerable<Object[]> bind(ExecuteContextImpl context) {
                 executed.set(true);
-                return super.bind(schema, context);
+                return super.bind(context);
             }
         });
     }
@@ -364,7 +363,7 @@ class IfReturnBindableTest {
         }
 
         @Override
-        public Enumerable<Object[]> bind(CalciteSchema schema, ExecuteContext context) {
+        public Enumerable<Object[]> bind(ExecuteContextImpl context) {
             return Linq4j.singletonEnumerable(new Object[]{value});
         }
 

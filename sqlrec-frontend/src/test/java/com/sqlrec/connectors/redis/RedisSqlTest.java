@@ -878,7 +878,7 @@ class RedisSqlTest {
         var bindable = NormalSqlCompiler.getNormalSqlBindable(
                 "select name from items where cnt >= 200", schema, Consts.DEFAULT_SCHEMA_NAME);
         var failure = assertThrows(UnsupportedOperationException.class,
-                () -> bindable.bind(schema, new ExecuteContextImpl(schema)).toList());
+                () -> bindable.bind(new ExecuteContextImpl(schema)).toList());
         assertEquals("Redis scan requires a primary key equality predicate", failure.getMessage());
     }
 
@@ -984,7 +984,7 @@ class RedisSqlTest {
         var bindable = NormalSqlCompiler.getNormalSqlBindable(sql, schema, Consts.DEFAULT_SCHEMA_NAME);
         assertEquals(lookupCount, bindable.getPhysicalPlan().lines()
                 .filter(line -> line.contains("SqlrecEnumerableKvJoin(")).count(), bindable.getPhysicalPlan());
-        var rows = bindable.bind(schema, new ExecuteContextImpl(schema)).toList();
+        var rows = bindable.bind(new ExecuteContextImpl(schema)).toList();
         DataCheckUtils.checkResultEqual(rows, expected);
     }
 

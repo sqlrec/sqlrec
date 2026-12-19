@@ -49,6 +49,10 @@ public class ExecuteContextImpl implements ExecuteContext {
         parent = parentContext;
     }
 
+    public CalciteSchema getSchema() {
+        return executionSchema;
+    }
+
     public String getVariable(String key) {
         String value = variableMap.get(key);
         if (value == null && SqlRecConfigs.ENABLE_VARIABLE_ENV_FALLBACK.getValue()) {

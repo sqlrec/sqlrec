@@ -4,6 +4,7 @@ import com.sqlrec.common.schema.FieldSchema;
 import org.junit.jupiter.api.Test;
 import java.util.List;
 import java.util.Map;
+import static com.sqlrec.model.ModelTestSupport.preparedServiceYaml;
 import static org.junit.jupiter.api.Assertions.*;
 class GbdtValidationTest {
     private ModelConf model(String labels, String objective) {
@@ -30,7 +31,7 @@ class GbdtValidationTest {
             assertThrows(IllegalArgumentException.class, () -> backend.genModelTrainK8sYaml(model, train));
             ServiceConf service = new ServiceConf(); service.setParams(Map.of());
             ModelConf legacy = model("y1", "multiclass");
-            assertThrows(IllegalArgumentException.class, () -> backend.getServiceK8sYaml(legacy, service));
+            assertThrows(IllegalArgumentException.class, () -> preparedServiceYaml(backend, legacy, service));
         }
     }
     @Test
@@ -68,7 +69,7 @@ class GbdtValidationTest {
                 ServiceConf service = new ServiceConf(); service.setParams(overrides);
                 assertThrows(IllegalArgumentException.class, () -> backend.genModelTrainK8sYaml(model, train));
                 assertThrows(IllegalArgumentException.class, () -> backend.genModelExportK8sYaml(model, export));
-                assertThrows(IllegalArgumentException.class, () -> backend.getServiceK8sYaml(model, service));
+                assertThrows(IllegalArgumentException.class, () -> preparedServiceYaml(backend, model, service));
             }
         }
     }
@@ -82,15 +83,24 @@ class GbdtValidationTest {
         for (PipelineConfigUtils.ModelType type : PipelineConfigUtils.ModelType.values()) {
             train.setParams(Map.of("label_columns", "y1", "model", "gbdt." + type.getKey(), "learning_rate", "0.25"));
             var config = com.google.gson.JsonParser.parseString(
-                    PipelineConfigUtils.generateTrainConfig(type, model, train)).getAsJsonObject();
+                    generateTrainConfig(type, model, train)).getAsJsonObject();
             assertEquals("y1", config.get("label_columns").getAsString());
             assertEquals(0.25, config.getAsJsonObject("params").get("learning_rate").getAsDouble());
             assertEquals(1, config.getAsJsonArray("feature_columns").size());
             assertEquals("feature", config.getAsJsonArray("feature_columns").get(0).getAsString());
             train.setParams(Map.of("label_columns", "y2"));
-            assertThrows(IllegalArgumentException.class, () -> PipelineConfigUtils.generateTrainConfig(type, model, train));
+            assertThrows(IllegalArgumentException.class, () -> generateTrainConfig(type, model, train));
         }
         assertEquals(Map.of("label_columns", "y1", "objective", "binary"), model.getParams());
     }
 
+    private static String generateTrainConfig(PipelineConfigUtils.ModelType type, ModelConf model, ModelTrainConf train) {
+        GbdtModelBase controller = switch (type) {
+            case LIGHTGBM -> new LightGBMModel();
+            case XGBOOST -> new XGBoostModel();
+            case CATBOOST -> new CatBoostModel();
+        };
+        train.setParams(controller.resolveParams(model, train.getParams()));
+        return PipelineConfigUtils.generateTrainConfig(type, model, train);
+    }
 }

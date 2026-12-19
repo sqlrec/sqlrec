@@ -115,7 +115,7 @@ class SqlConvenienceTest {
             execute("CACHE TABLE " + table + " AS CALL add_col(items, 'extra', " + testCase[0] + ")");
             var plan = NormalSqlCompiler.getNormalSqlBindable("SELECT extra FROM " + table, root, "default");
             assertEquals(testCase[1], plan.getReturnDataFields().get(0).getType().getSqlTypeName());
-            var rows = plan.bind(root, context).toList();
+            var rows = plan.bind(context).toList();
             assertEquals(3, rows.size());
             for (Object[] row : rows) assertArrayEquals(new Object[]{testCase[2]}, row);
         }
@@ -176,7 +176,7 @@ class SqlConvenienceTest {
         assertEquals(SqlTypeName.BIGINT, fields.get(0).getType().getSqlTypeName());
         assertEquals(SqlTypeName.BIGINT, fields.get(1).getType().getComponentType().getSqlTypeName());
         assertEquals(SqlTypeName.DOUBLE, fields.get(2).getType().getSqlTypeName());
-        var rows = plan.bind(root, context).toList();
+        var rows = plan.bind(context).toList();
         assertArrayEquals(new Object[]{9007199254740993L, List.of(9007199254740993L), 1.0d}, rows.get(0));
         assertArrayEquals(new Object[]{Long.MAX_VALUE, List.of(Long.MAX_VALUE), 0.5d}, rows.get(1));
         assertArrayEquals(new Object[]{9007199254740993L}, execute(
@@ -185,7 +185,7 @@ class SqlConvenienceTest {
 
     private List<Object[]> execute(String sql) throws Exception {
         var plan = new CompileManager().compileSql(SqlRecSqlParser.parse(sql), root, "default", sql);
-        var result = plan.bind(root, context);
+        var result = plan.bind(context);
         return result == null ? null : result.toList();
     }
 

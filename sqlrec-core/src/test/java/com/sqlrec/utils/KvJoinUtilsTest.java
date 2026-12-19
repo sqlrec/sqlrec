@@ -179,7 +179,7 @@ public class KvJoinUtilsTest {
         ExecuteContextImpl executeContext = new ExecuteContextImpl(schema);
         executeContext.setVariable("IGNORE_JOIN_QUERY_EXCEPTION", "false");
         SqlRecDataContext dataContext = new SqlRecDataContextImpl(
-                Collections.emptyMap(), schema, executeContext);
+                Collections.emptyMap(), executeContext);
 
         Enumerable left = Linq4j.asEnumerable(Collections.singletonList(new Object[]{1, "Alice"}));
         SqlRecKvTable rightTable = mock(SqlRecKvTable.class);

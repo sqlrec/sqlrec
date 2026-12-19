@@ -8,6 +8,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.*;
 
+import static com.sqlrec.model.ModelTestSupport.preparedServiceYaml;
 import static com.sqlrec.common.config.SqlRecConfigs.SQLREC_VERSION;
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -450,7 +451,7 @@ spec:
   selector:
     app: "mmoe-service"
 """.formatted(SQLREC_VERSION.getValue());
-        assertEquals(expectedYaml, controller.getServiceK8sYaml(model(true, false), service));
+        assertEquals(expectedYaml, preparedServiceYaml(controller, model(true, false), service));
     }
 
     @Test
@@ -487,10 +488,10 @@ spec:
         assertNull(controller.checkModel(model));
         assertThrows(IllegalArgumentException.class, () -> controller.genModelTrainK8sYaml(model(true, false), train(Map.of("task.watch_time.metrics", "auc"))));
         model = model(false, false);
-        model.getInputFields().get(2).setType("ARRAY<INT>");
+        model.getInputFields().set(2, new FieldSchema(model.getInputFields().get(2).getName(), "ARRAY<INT>"));
         assertNotNull(controller.checkModel(model));
         model = model(false, false);
-        model.getInputFields().get(0).setName("PROBS_LABEL");
+        model.getInputFields().set(0, new FieldSchema("PROBS_LABEL", model.getInputFields().get(0).getType()));
         assertNotNull(controller.checkModel(model));
     }
 
@@ -498,7 +499,7 @@ spec:
     void regressionRequiresFloatingLabelsWhileBinaryAllowsNumericLabels() {
         for (String type : List.of("INT", "BIGINT", "FLOAT", "DOUBLE")) {
             ModelConf model = model(true, false);
-            model.getInputFields().get(3).setType(type);
+            model.getInputFields().set(3, new FieldSchema(model.getInputFields().get(3).getName(), type));
             if (Set.of("FLOAT", "DOUBLE").contains(type)) assertNull(controller.checkModel(model));
             else assertTrue(controller.checkModel(model).contains("Regression label must be FLOAT or DOUBLE"));
             model.getParams().remove("task.watch_time.type");
@@ -509,7 +510,7 @@ spec:
     @Test
     void allRegressionTasksDeclareRegressionLossesAndOutputs() {
         ModelConf model = model(true, false);
-        model.getInputFields().get(2).setType("FLOAT");
+        model.getInputFields().set(2, new FieldSchema(model.getInputFields().get(2).getName(), "FLOAT"));
         model.getParams().put("task.label.type", "regression");
         assertNull(controller.checkModel(model));
         assertEquals(List.of("y_label", "y_watch_time"),
@@ -533,7 +534,7 @@ spec:
             export.setParams(overrides); service.setParams(overrides);
             assertDoesNotThrow(() -> controller.genModelTrainK8sYaml(model, train(overrides)));
             assertDoesNotThrow(() -> controller.genModelExportK8sYaml(model, export));
-            assertDoesNotThrow(() -> controller.getServiceK8sYaml(model, service));
+            assertDoesNotThrow(() -> preparedServiceYaml(controller, model, service));
         }
         Map<String, String> runtime = Map.of("batch_size", "16", "dense_lr", "0.02", "eval_input_path", "/fixture/eval.parquet",
                 "task.label.weight", "1", "task_hidden_units", "8, 8", "enable_train_metrics", "false",

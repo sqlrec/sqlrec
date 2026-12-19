@@ -1,7 +1,6 @@
 package com.sqlrec.udf.table;
 
 import com.sqlrec.common.config.Consts;
-import com.sqlrec.common.runtime.ExecuteContext;
 import com.sqlrec.common.schema.SqlRecTable;
 import com.sqlrec.runtime.ExecuteContextImpl;
 import com.sqlrec.schema.CalciteSchemaFactory;
@@ -34,7 +33,7 @@ public class DppDiversityE2ETest {
     @Test
     public void testDppDiversityThroughSqlCall() throws Exception {
         CalciteSchema schema = CalciteSchema.createRootSchema(false);
-        ExecuteContext executeContext = new ExecuteContextImpl(schema);
+        ExecuteContextImpl executeContext = new ExecuteContextImpl(schema);
         schema.add(Consts.DEFAULT_SCHEMA_NAME, new AbstractSchema() {
             @Override
             protected Map<String, Table> getTableMap() {

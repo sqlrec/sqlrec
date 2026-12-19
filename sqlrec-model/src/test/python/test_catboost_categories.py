@@ -11,6 +11,8 @@ from unittest.mock import patch
 import pyarrow as pa
 import pyarrow.parquet as pq
 
+from gbdt_test_params import training_params
+
 
 class PoolCaptured(Exception):
     pass
@@ -40,6 +42,7 @@ class CatBoostCategoriesTest(unittest.TestCase):
                     "label_columns": "label",
                     "feature_columns": [name for name in table.column_names if name != "label"],
                     "categorical_features": categoricals,
+                    "params": training_params("catboost"),
                 })
         return captured
 

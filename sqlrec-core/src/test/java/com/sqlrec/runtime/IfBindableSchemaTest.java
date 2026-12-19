@@ -1,6 +1,5 @@
 package com.sqlrec.runtime;
 
-import com.sqlrec.common.runtime.ExecuteContext;
 import com.sqlrec.common.schema.CacheTable;
 import com.sqlrec.common.utils.DataTypeUtils;
 import com.sqlrec.utils.SchemaUtils;
@@ -89,7 +88,7 @@ public class IfBindableSchemaTest {
         }
         return new TestBindable() {
             @Override
-            public Enumerable<Object[]> bind(CalciteSchema schema, ExecuteContext context) {
+            public Enumerable<Object[]> bind(ExecuteContextImpl context) {
                 return Linq4j.asEnumerable(rows);
             }
         };
@@ -121,7 +120,7 @@ public class IfBindableSchemaTest {
                 Collections.singletonList(DataTypeUtils.getRelDataTypeField("col1", 0, SqlTypeName.VARCHAR)),
                 Collections.singletonList(new Object[]{"old"}));
 
-        Enumerable<Object[]> result = ifBindable.bind(schema, context);
+        Enumerable<Object[]> result = ifBindable.bind(context);
 
         assertEquals(0, result.count());
         CacheTable table = SchemaUtils.tryGetCacheTable("t", schema);
@@ -150,7 +149,7 @@ public class IfBindableSchemaTest {
                 ),
                 Collections.singletonList(new Object[]{"old", "x"}));
 
-        RuntimeException ex = assertThrows(RuntimeException.class, () -> ifBindable.bind(schema, context));
+        RuntimeException ex = assertThrows(RuntimeException.class, () -> ifBindable.bind(context));
         assertEquals("field count not equal: 1 != 2", ex.getMessage());
     }
 
@@ -169,7 +168,7 @@ public class IfBindableSchemaTest {
                 Collections.emptyList(),
                 Collections.emptyList());
 
-        RuntimeException ex = assertThrows(RuntimeException.class, () -> ifBindable.bind(schema, context));
+        RuntimeException ex = assertThrows(RuntimeException.class, () -> ifBindable.bind(context));
         assertEquals("field count not equal: 1 != 0", ex.getMessage());
     }
 
@@ -188,7 +187,7 @@ public class IfBindableSchemaTest {
                 Collections.singletonList(DataTypeUtils.getRelDataTypeField("other", 0, SqlTypeName.VARCHAR)),
                 Collections.singletonList(new Object[]{"old"}));
 
-        RuntimeException ex = assertThrows(RuntimeException.class, () -> ifBindable.bind(schema, context));
+        RuntimeException ex = assertThrows(RuntimeException.class, () -> ifBindable.bind(context));
         assertEquals("field name not equal: col1 != other", ex.getMessage());
     }
 
@@ -207,7 +206,7 @@ public class IfBindableSchemaTest {
                 Collections.singletonList(DataTypeUtils.getRelDataTypeField("col1", 0, SqlTypeName.BIGINT)),
                 Collections.singletonList(new Object[]{1L}));
 
-        RuntimeException ex = assertThrows(RuntimeException.class, () -> ifBindable.bind(schema, context));
+        RuntimeException ex = assertThrows(RuntimeException.class, () -> ifBindable.bind(context));
         assertTrue(ex.getMessage().contains("field type not equal"),
                 "unexpected message: " + ex.getMessage());
     }

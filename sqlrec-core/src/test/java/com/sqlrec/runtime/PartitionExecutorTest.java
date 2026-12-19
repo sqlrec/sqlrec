@@ -62,9 +62,10 @@ class PartitionExecutorTest {
     @SilenceLoggers(PartitionExecutor.class)
     void partitionsPublishAndCancelUsingTheirOwnSchemas() throws Exception {
         Source source = new Source() {
-            @Override public Enumerable<Object[]> bind(CalciteSchema s, ExecuteContext c) {
+            @Override public Enumerable<Object[]> bind(ExecuteContextImpl c) {
+                CalciteSchema s = c.getSchema();
                 assertNotSame(schema, s);
-                CacheTableBindable.publish(s, c, new CacheTable("partition_output",
+                CacheTableBindable.publish(c, new CacheTable("partition_output",
                         Linq4j.singletonEnumerable(new Object[]{id(s)}), FIELDS));
                 if (id(s) == 1) throw new IllegalStateException("discard this partition");
                 return Linq4j.singletonEnumerable(new Object[]{id(s)});
@@ -72,7 +73,7 @@ class PartitionExecutorTest {
         };
         ExecuteContextImpl parent = context(true);
         synchronized (schema) {
-            assertArrayEquals(new Object[]{0}, ExecutorServiceUtils.submit(() -> executor.execute(schema, parent, source))
+            assertArrayEquals(new Object[]{0}, ExecutorServiceUtils.submit(() -> executor.execute(parent, source))
                     .get(5, TimeUnit.SECONDS).single());
         }
         assertNull(schema.getTable("partition_output", false));
@@ -83,7 +84,8 @@ class PartitionExecutorTest {
     @SilenceLoggers(PartitionExecutor.class)
     void partitionWithoutOutputStillCountsAsSuccessful() {
         Source source = new Source() {
-            @Override public Enumerable<Object[]> bind(CalciteSchema s, ExecuteContext c) {
+            @Override public Enumerable<Object[]> bind(ExecuteContextImpl c) {
+                CalciteSchema s = c.getSchema();
                 if (id(s) == 1) {
                     throw new IllegalStateException("discard this partition");
                 }
@@ -91,7 +93,7 @@ class PartitionExecutorTest {
             }
         };
 
-        assertTrue(executor.execute(schema, context(true), source).toList().isEmpty());
+        assertTrue(executor.execute(context(true), source).toList().isEmpty());
     }
 
     @Test
@@ -100,14 +102,15 @@ class PartitionExecutorTest {
         schema.add("input", new CacheTable("input", Linq4j.asEnumerable(inputRows), FIELDS));
         CountDownLatch started = new CountDownLatch(2), release = new CountDownLatch(1);
         Source source = new Source() {
-            @Override public Enumerable<Object[]> bind(CalciteSchema s, ExecuteContext c) {
+            @Override public Enumerable<Object[]> bind(ExecuteContextImpl c) {
+                CalciteSchema s = c.getSchema();
                 started.countDown();
                 await(release);
                 return Linq4j.singletonEnumerable(new Object[]{id(s)});
             }
         };
         CompletableFuture<Enumerable<Object[]>> call = ExecutorServiceUtils.submit(
-                () -> executor.execute(schema, context(false), source));
+                () -> executor.execute(context(false), source));
         try {
             assertTrue(started.await(2, TimeUnit.SECONDS));
             inputRows.clear();
@@ -129,7 +132,8 @@ class PartitionExecutorTest {
         AtomicReference<ExecuteContext> child = new AtomicReference<>();
         IllegalStateException original = new IllegalStateException("later partition failed");
         Source source = new Source() {
-            @Override public Enumerable<Object[]> bind(CalciteSchema s, ExecuteContext c) {
+            @Override public Enumerable<Object[]> bind(ExecuteContextImpl c) {
+                CalciteSchema s = c.getSchema();
                 if (id(s) == 1) {
                     await(started);
                     throw original;
@@ -145,7 +149,7 @@ class PartitionExecutorTest {
             }
         };
         ExecuteContextImpl parent = context(false);
-        CompletableFuture<?> call = ExecutorServiceUtils.submit(() -> executor.execute(schema, parent, source));
+        CompletableFuture<?> call = ExecutorServiceUtils.submit(() -> executor.execute(parent, source));
         try {
             ExecutionException thrown = assertThrows(ExecutionException.class, () -> call.get(2, TimeUnit.SECONDS));
             assertEquals("Partition execution failed", thrown.getCause().getMessage());
@@ -165,7 +169,8 @@ class PartitionExecutorTest {
         CountDownLatch started = new CountDownLatch(1), failed = new CountDownLatch(1), release = new CountDownLatch(1);
         AtomicReference<ExecuteContext> child = new AtomicReference<>();
         Source source = new Source() {
-            @Override public Enumerable<Object[]> bind(CalciteSchema s, ExecuteContext c) {
+            @Override public Enumerable<Object[]> bind(ExecuteContextImpl c) {
+                CalciteSchema s = c.getSchema();
                 if (id(s) == 1) {
                     await(started);
                     failed.countDown();
@@ -179,7 +184,7 @@ class PartitionExecutorTest {
         };
         ExecuteContextImpl parent = context(true);
         CompletableFuture<Enumerable<Object[]>> call = ExecutorServiceUtils.submit(
-                () -> executor.execute(schema, parent, source));
+                () -> executor.execute(parent, source));
         try {
             assertTrue(failed.await(2, TimeUnit.SECONDS));
             assertThrows(TimeoutException.class, () -> call.get(100, TimeUnit.MILLISECONDS));
@@ -206,7 +211,7 @@ class PartitionExecutorTest {
         AtomicReference<Throwable> failure = new AtomicReference<>();
         AtomicBoolean interrupted = new AtomicBoolean();
         Source source = new Source() {
-            @Override public Enumerable<Object[]> bind(CalciteSchema s, ExecuteContext c) {
+            @Override public Enumerable<Object[]> bind(ExecuteContextImpl c) {
                 child.set(c);
                 started.countDown();
                 try {
@@ -220,7 +225,7 @@ class PartitionExecutorTest {
         ExecuteContextImpl parent = context(ignoreFailures);
         Thread caller = Thread.ofVirtual().start(() -> {
             try {
-                executor.execute(schema, parent, source);
+                executor.execute(parent, source);
             } catch (RuntimeException exception) {
                 failure.set(exception);
                 interrupted.set(Thread.currentThread().isInterrupted());
@@ -251,7 +256,8 @@ class PartitionExecutorTest {
             AtomicReference<ExecuteContext> succeeded = new AtomicReference<>(), failed = new AtomicReference<>();
             AtomicReference<CompletableFuture<?>> background = new AtomicReference<>();
             Source source = new Source() {
-                @Override public Enumerable<Object[]> bind(CalciteSchema s, ExecuteContext c) {
+                @Override public Enumerable<Object[]> bind(ExecuteContextImpl c) {
+                    CalciteSchema s = c.getSchema();
                     if (id(s) == 0) {
                         succeeded.set(c);
                         return Linq4j.singletonEnumerable(new Object[]{0});
@@ -272,7 +278,7 @@ class PartitionExecutorTest {
             };
             ExecuteContextImpl parent = context(true);
             try {
-                assertArrayEquals(new Object[]{0}, executor.execute(schema, parent, source).single());
+                assertArrayEquals(new Object[]{0}, executor.execute(parent, source).single());
                 assertNotSame(succeeded.get(), failed.get());
                 assertTrue(failed.get().isCancelled());
                 assertFalse(succeeded.get().isCancelled());

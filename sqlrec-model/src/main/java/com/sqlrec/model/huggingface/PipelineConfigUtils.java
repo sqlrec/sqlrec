@@ -19,39 +19,8 @@ public final class PipelineConfigUtils {
     private PipelineConfigUtils() {
     }
 
-    /** Operation overrides must preserve the declared SQL input/output contract. */
-    static Map<String, String> operationParams(ModelConf model, Map<String, String> overrides) {
-        Map<String, String> params = ModelConfigUtils.mergeParams(model.getParams(), overrides);
-        if (!Config.TASK.getValue(model.getParams()).equals(Config.TASK.getValue(params))) {
-            throw new IllegalArgumentException("Training/serving cannot change the task; create a new model instead");
-        }
-        if (params.containsKey("model") && !"huggingface.transformers".equals(params.get("model"))) {
-            throw new IllegalArgumentException("Training/serving cannot change the model type; create a new model instead");
-        }
-        ModelConf effective = new ModelConf();
-        effective.setInputFields(model.getInputFields());
-        effective.setParams(params);
-        String error = new HuggingFaceTransformersModel().checkModel(effective);
-        if (error != null) throw new IllegalArgumentException(error);
-        for (String key : List.of("text_column", "text_pair_column", "prompt_column", "image_column")) {
-            String column = params.get(key);
-            if (column == null || column.isBlank()) continue;
-            for (FieldSchema field : model.getInputFields()) {
-                if (field.getName().equalsIgnoreCase(column)) {
-                    params.put(key, field.getName());
-                    break;
-                }
-            }
-        }
-        return params;
-    }
-
     public static String generateTrainConfig(ModelConf model, ModelTrainConf trainConf) {
-        return buildTrainConfig(model, trainConf, operationParams(model, trainConf.getParams()));
-    }
-
-    /** Builds training JSON from merged, validated operation parameters. */
-    static String buildTrainConfig(ModelConf model, ModelTrainConf trainConf, Map<String, String> params) {
+        Map<String, String> params = trainConf.getParams();
         JsonObject config = new JsonObject();
         config.addProperty("framework", "huggingface.transformers");
         config.addProperty("model_name", model.getModelName());
@@ -83,12 +52,7 @@ public final class PipelineConfigUtils {
         return ModelConfigUtils.toPrettyJson(config);
     }
 
-    public static String generateServiceConfig(ModelConf model, Map<String, String> serviceParams) {
-        return buildServiceConfig(model, operationParams(model, serviceParams));
-    }
-
-    /** Builds serving JSON from merged, validated operation parameters. */
-    static String buildServiceConfig(ModelConf model, Map<String, String> params) {
+    public static String generateServiceConfig(ModelConf model, Map<String, String> params) {
         String alias = params.getOrDefault("served_model_name", model.getModelName());
         if (alias == null || alias.isBlank()) {
             throw new IllegalArgumentException("served_model_name must not be blank");

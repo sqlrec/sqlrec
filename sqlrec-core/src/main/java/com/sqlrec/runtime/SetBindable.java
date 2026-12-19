@@ -1,7 +1,5 @@
 package com.sqlrec.runtime;
 
-import com.sqlrec.common.runtime.ExecuteContext;
-import org.apache.calcite.jdbc.CalciteSchema;
 import org.apache.calcite.linq4j.Enumerable;
 import org.apache.calcite.rel.type.RelDataTypeField;
 
@@ -18,7 +16,7 @@ public class SetBindable extends BindableInterface {
     }
 
     @Override
-    public Enumerable<Object[]> bind(CalciteSchema schema, ExecuteContext context) {
+    public Enumerable<Object[]> bind(ExecuteContextImpl context) {
         context.setVariable(key, value);
         return null;
     }

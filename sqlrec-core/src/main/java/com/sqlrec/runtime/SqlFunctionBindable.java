@@ -1,11 +1,9 @@
 package com.sqlrec.runtime;
 
 import com.sqlrec.common.config.SqlRecConfigs;
-import com.sqlrec.common.runtime.ExecuteContext;
 import com.sqlrec.utils.ExecutorServiceUtils;
 import com.sqlrec.utils.NodeUtils;
 import com.sqlrec.utils.TopologicalSortUtils;
-import org.apache.calcite.jdbc.CalciteSchema;
 import org.apache.calcite.linq4j.Enumerable;
 import org.apache.calcite.rel.type.RelDataTypeField;
 import org.apache.commons.lang3.StringUtils;
@@ -51,17 +49,17 @@ public class SqlFunctionBindable extends BindableInterface {
     }
 
     @Override
-    public Enumerable<Object[]> bind(CalciteSchema schema, ExecuteContext context) {
-        ExecuteContextImpl functionContext = ((ExecuteContextImpl) context).enterFunction(getName());
+    public Enumerable<Object[]> bind(ExecuteContextImpl context) {
+        ExecuteContextImpl functionContext = context.enterFunction(getName());
         try {
             if (SqlRecConfigs.PARALLELISM_EXEC.getValue()) {
-                execInParallel(schema, functionContext);
+                execInParallel(functionContext);
             } else {
                 for (BindableInterface bindable : bindableList) {
                     if (functionContext.hasReturnedFromFunction()) {
                         break;
                     }
-                    bindable.bind(schema, functionContext);
+                    bindable.bind(functionContext);
                 }
             }
         } catch (Throwable e) {
@@ -76,13 +74,13 @@ public class SqlFunctionBindable extends BindableInterface {
         throw new IllegalStateException("SQL function completed without executing a RETURN statement");
     }
 
-    private void execInParallel(CalciteSchema schema, ExecuteContextImpl context) {
+    private void execInParallel(ExecuteContextImpl context) {
         Map<Integer, CompletableFuture<Enumerable<Object[]>>> bindFutures = new HashMap<>();
         for (int bindableIndex : dependencyPlan.executionOrder()) {
             BindableInterface bindable = bindableList.get(bindableIndex);
             var dependencies = dependencyPlan.dependencies().get(bindableIndex).stream().map(bindFutures::get).toList();
             var bindFuture = ExecutorServiceUtils.submitAfter(
-                    dependencies, () -> bindUnlessReturned(bindable, schema, context));
+                    dependencies, () -> bindUnlessReturned(bindable, context));
             bindFuture.whenComplete((result, ex) -> {
                 if (ex != null) {
                     context.cancel();
@@ -96,13 +94,12 @@ public class SqlFunctionBindable extends BindableInterface {
 
     private Enumerable<Object[]> bindUnlessReturned(
             BindableInterface bindable,
-            CalciteSchema schema,
             ExecuteContextImpl context
     ) {
         if (context.hasReturnedFromFunction()) {
             return null;
         }
-        return bindable.bind(schema, context);
+        return bindable.bind(context);
     }
 
     @Override
@@ -121,7 +118,7 @@ public class SqlFunctionBindable extends BindableInterface {
     }
 
     @Override
-    public boolean isTimeoutAble(CalciteSchema schema, ExecuteContext context) {
+    public boolean isTimeoutAble(ExecuteContextImpl context) {
         return false;
     }
 

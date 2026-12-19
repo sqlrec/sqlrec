@@ -1,6 +1,5 @@
 package com.sqlrec.runtime;
 
-import com.sqlrec.common.runtime.ExecuteContext;
 import com.sqlrec.common.schema.CacheTable;
 import com.sqlrec.common.utils.DataTypeUtils;
 import com.sqlrec.utils.NodeUtils;
@@ -33,16 +32,15 @@ public class CacheTableBindable extends ForwardingBindable {
     }
 
     @Override
-    public Enumerable<Object[]> bind(CalciteSchema schema, ExecuteContext context) {
-        Enumerable<Object[]> enumerable = bindable.bind(schema, context);
+    public Enumerable<Object[]> bind(ExecuteContextImpl context) {
+        Enumerable<Object[]> enumerable = bindable.bind(context);
         // Finish lazy results inside the execution budget, before publishing any table.
         List<Object[]> rows = enumerable == null ? Collections.emptyList() : enumerable.toList();
-        return publishRows(schema, context, tableName, bindable.getReturnDataFields(), getSql(), rows);
+        return publishRows(context, tableName, bindable.getReturnDataFields(), getSql(), rows);
     }
 
     static Enumerable<Object[]> publishRows(
-            CalciteSchema schema,
-            ExecuteContext context,
+            ExecuteContextImpl context,
             String tableName,
             List<RelDataTypeField> fields,
             String sql,
@@ -50,20 +48,21 @@ public class CacheTableBindable extends ForwardingBindable {
     ) {
         CacheTable cacheTable = new CacheTable(tableName, Linq4j.asEnumerable(rows), fields);
         cacheTable.setCreateSql(sql);
-        publish(schema, context, cacheTable);
+        publish(context, cacheTable);
         return Linq4j.singletonEnumerable(new Object[]{tableName, (long) rows.size()});
     }
 
-    void ensureTable(CalciteSchema schema, ExecuteContext context) {
-        publish(schema, context, new CacheTable(tableName, Linq4j.emptyEnumerable(), getCacheTableDataFields()), true);
+    void ensureTable(ExecuteContextImpl context) {
+        publish(context, new CacheTable(tableName, Linq4j.emptyEnumerable(), getCacheTableDataFields()), true);
     }
 
-    static void publish(CalciteSchema schema, ExecuteContext context, CacheTable table) {
-        publish(schema, context, table, false);
+    static void publish(ExecuteContextImpl context, CacheTable table) {
+        publish(context, table, false);
     }
 
     // All runtime cache writes, including recovery and missing ELSE tables, enter here.
-    private static void publish(CalciteSchema schema, ExecuteContext context, CacheTable table, boolean ifAbsent) {
+    private static void publish(ExecuteContextImpl context, CacheTable table, boolean ifAbsent) {
+        CalciteSchema schema = context.getSchema();
         synchronized (schema) {
             if (context.isCancelled()) {
                 throw new RuntimeException("cache table " + table.getTableName() + " execution cancelled");

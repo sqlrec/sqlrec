@@ -8,6 +8,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.*;
 
+import static com.sqlrec.model.ModelTestSupport.preparedServiceYaml;
 import static com.sqlrec.common.config.SqlRecConfigs.SQLREC_VERSION;
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -65,10 +66,10 @@ class RocketLaunchingModelTest {
             assertNotNull(controller.checkModel(model), invalid.toString());
         }
         ModelConf model = model(false, false);
-        model.getInputFields().get(2).setType("STRING");
+        model.getInputFields().set(2, new FieldSchema(model.getInputFields().get(2).getName(), "STRING"));
         assertNotNull(controller.checkModel(model));
         model = model(false, false);
-        model.getInputFields().get(0).setName("PROBS_LIGHT");
+        model.getInputFields().set(0, new FieldSchema("PROBS_LIGHT", model.getInputFields().get(0).getType()));
         assertNotNull(controller.checkModel(model));
     }
 
@@ -86,7 +87,7 @@ class RocketLaunchingModelTest {
             export.setParams(overrides); service.setParams(overrides);
             assertDoesNotThrow(() -> controller.genModelTrainK8sYaml(model, train(overrides)));
             assertDoesNotThrow(() -> controller.genModelExportK8sYaml(model, export));
-            assertDoesNotThrow(() -> controller.getServiceK8sYaml(model, service));
+            assertDoesNotThrow(() -> preparedServiceYaml(controller, model, service));
         }
         Map<String, String> runtime = Map.of("batch_size", "16", "dense_lr", "0.02", "booster_hidden_units", "16, 8",
                 "enable_train_metrics", "false", "train_metric_decay_rate", "0.8",
@@ -99,7 +100,7 @@ class RocketLaunchingModelTest {
         export.setParams(Map.of("batch_size", "16"));
         assertTrue(controller.genModelExportK8sYaml(model, export).contains("rocket_launching {"));
         service.setParams(Map.of("replicas", "2"));
-        assertTrue(controller.getServiceK8sYaml(model, service).contains("replicas: 2"));
+        assertTrue(preparedServiceYaml(controller, model, service).contains("replicas: 2"));
         assertEquals(List.of("v1_export"), controller.getExportCheckpoints(export));
         assertEquals(List.of("probs_light"), controller.getOutputFields(model).stream().map(FieldSchema::getName).toList());
         assertTrue(ServiceLoader.load(ModelController.class).stream().anyMatch(provider -> provider.type().equals(RocketLaunchingModel.class)));
@@ -565,6 +566,6 @@ spec:
         service.setModelCheckpointDir("/fixture/rocket/v1_export");
         service.setParams(custom ? Map.of("image", "custom/tzrec", "version", "v2", "replicas", "3",
                 "pod_cpu_cores", "4", "pod_memory", "16Gi", "pod_cpu_limit", "8", "pod_memory_limit", "32Gi") : Map.of());
-        return controller.getServiceK8sYaml(model(false, true), service);
+        return preparedServiceYaml(controller, model(false, true), service);
     }
 }

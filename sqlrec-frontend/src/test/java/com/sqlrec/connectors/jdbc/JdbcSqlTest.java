@@ -629,7 +629,7 @@ class JdbcSqlTest {
 
     private static List<Object[]> execute(CalciteSchema schema, String sql) throws Exception {
         var bindable = NormalSqlCompiler.getNormalSqlBindable(sql, schema, Consts.DEFAULT_SCHEMA_NAME);
-        return bindable.bind(schema, new ExecuteContextImpl(schema)).toList();
+        return bindable.bind(new ExecuteContextImpl(schema)).toList();
     }
 
     @AfterEach

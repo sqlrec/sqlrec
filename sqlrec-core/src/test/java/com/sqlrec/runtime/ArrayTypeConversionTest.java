@@ -23,7 +23,7 @@ class ArrayTypeConversionTest {
         ExecuteContextImpl context = new ExecuteContextImpl(schema);
         JavaFunctionBindable function = new JavaFunctionBindable("arrays", new ArrayFunction(),
                 List.of(), fields(), schema);
-        CacheTable table = new CacheTable("arrays", function.bind(schema, context), fields());
+        CacheTable table = new CacheTable("arrays", function.bind(context), fields());
         schema.add("arrays", table);
         checkSql(schema, context);
     }
@@ -47,7 +47,7 @@ class ArrayTypeConversionTest {
         BindableInterface query = NormalSqlCompiler.getNormalSqlBindable(
                 "select id, ints[1], longs[1], scores[1], reals[1], nested[1][1] "
                         + "from arrays order by scores[1] desc nulls last", schema, "default");
-        List<Object[]> rows = query.bind(schema, context).toList();
+        List<Object[]> rows = query.bind(context).toList();
         assertEquals(3, rows.size());
         assertArrayEquals(new Object[]{2L, 2, 2L, 0.875d, 0.875f, 0.875d}, rows.get(0));
         assertArrayEquals(new Object[]{1L, 1, 1L, 0.25d, 0.25f, 0.25d}, rows.get(1));

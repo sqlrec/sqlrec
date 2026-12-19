@@ -5,7 +5,6 @@ import com.sqlrec.common.model.ModelController;
 import com.sqlrec.common.model.ModelExportConf;
 import com.sqlrec.common.model.ModelTrainConf;
 import com.sqlrec.common.model.ServiceConf;
-import com.sqlrec.model.common.ModelConfigUtils;
 
 import java.util.List;
 import java.util.Map;
@@ -70,10 +69,16 @@ public abstract class TzrecModelBase implements ModelController {
     }
 
     @Override
+    public Map<String, String> resolveParams(ModelConf model, Map<String, String> overrides) {
+        Map<String, String> params = ModelController.super.resolveParams(model, overrides);
+        TzrecK8sYamlUtils.prepareRuntime(params);
+        return params;
+    }
+
+    @Override
     public String genModelTrainK8sYaml(ModelConf model, ModelTrainConf trainConf) {
         model = prepareModel(model);
-        trainConf.setParams(ModelConfigUtils.mergeParams(model.getParams(), trainConf.getParams()));
-        TzrecK8sYamlUtils.prepareRuntime(trainConf.getParams());
+        trainConf.setParams(resolveParams(model, trainConf.getParams()));
         TrainingOptions.validate(model, trainConf.getParams());
         TrainingOptions.validateModelDir(trainConf.getParams(), trainConf.getModelDir());
         String pipelineConfig = generateTrainConfig(model, trainConf);
@@ -84,8 +89,7 @@ public abstract class TzrecModelBase implements ModelController {
     @Override
     public String genModelExportK8sYaml(ModelConf model, ModelExportConf exportConf) {
         model = prepareModel(model);
-        Map<String, String> params = ModelConfigUtils.mergeParams(model.getParams(), exportConf.getParams());
-        TzrecK8sYamlUtils.prepareRuntime(params);
+        Map<String, String> params = resolveParams(model, exportConf.getParams());
         params.put("nnodes", "1");
         params.put("nproc_per_node", "1");
         exportConf.setParams(params);
@@ -97,17 +101,14 @@ public abstract class TzrecModelBase implements ModelController {
 
     @Override
     public String getServiceUrl(ModelConf model, ServiceConf serviceConf) {
-        Map<String, String> params = ModelConfigUtils.mergeParams(model.getParams(), serviceConf.getParams());
-        return TzrecK8sYamlUtils.getServiceUrl(serviceConf.getId(), params);
+        return TzrecK8sYamlUtils.getServiceUrl(serviceConf.getId(), serviceConf.getParams());
     }
 
     @Override
     public String getServiceK8sYaml(ModelConf model, ServiceConf serviceConf) {
-        Map<String, String> params = ModelConfigUtils.mergeParams(model.getParams(), serviceConf.getParams());
-        TzrecK8sYamlUtils.prepareRuntime(params);
+        Map<String, String> params = serviceConf.getParams();
         if (Config.REPLICAS.getValue(params) < 1) throw new IllegalArgumentException("replicas must be positive");
-        serviceConf.setParams(params);
-        return TzrecK8sYamlUtils.getServiceK8sYaml(serviceConf, params);
+        return TzrecK8sYamlUtils.getServiceK8sYaml(serviceConf);
     }
 
     private ModelConf prepareModel(ModelConf source) {
@@ -116,7 +117,7 @@ public abstract class TzrecModelBase implements ModelController {
         model.setInputFields(source.getInputFields());
         model.setPath(source.getPath());
         model.setDdl(source.getDdl());
-        model.setParams(ModelConfigUtils.mergeParams(source.getParams(), Map.of("model", getModelName())));
+        model.setParams(ModelController.super.resolveParams(source, Map.of("model", getModelName())));
         String error = checkModel(model);
         if (error != null) throw new IllegalArgumentException(error);
         return model;

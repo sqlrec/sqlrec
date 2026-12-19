@@ -1,7 +1,6 @@
 package com.sqlrec.udf.table;
 
 import com.sqlrec.common.config.Consts;
-import com.sqlrec.common.runtime.ExecuteContext;
 import com.sqlrec.common.schema.SqlRecTable;
 import com.sqlrec.runtime.ExecuteContextImpl;
 import com.sqlrec.schema.CalciteSchemaFactory;
@@ -36,7 +35,7 @@ public class WindowDiversifyE2ETest {
         CalciteSchema schema = CalciteSchema.createRootSchema(false);
         schema.add(Consts.DEFAULT_SCHEMA_NAME, new AbstractSchema());
         CalciteSchemaFactory.setGlobalSchema(schema);
-        ExecuteContext context = new ExecuteContextImpl(schema);
+        ExecuteContextImpl context = new ExecuteContextImpl(schema);
         new SqlTestCase("""
                 CACHE TABLE ranked AS
                 SELECT id, category
@@ -51,7 +50,7 @@ public class WindowDiversifyE2ETest {
     @Test
     public void testTableFunction() throws Exception {
         CalciteSchema schema = CalciteSchema.createRootSchema(false);
-        ExecuteContext executeContext = new ExecuteContextImpl(schema);
+        ExecuteContextImpl executeContext = new ExecuteContextImpl(schema);
         schema.add(Consts.DEFAULT_SCHEMA_NAME, new AbstractSchema() {
             @Override
             protected Map<String, Table> getTableMap() {

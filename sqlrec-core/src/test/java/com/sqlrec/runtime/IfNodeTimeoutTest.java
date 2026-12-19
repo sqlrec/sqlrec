@@ -52,13 +52,13 @@ class IfNodeTimeoutTest {
     private void assertSelectedBranch(Object value, boolean timein, boolean primaryFails, int expected) {
         CalciteSchema schema = ConcurrentCalciteSchema.createRootSchema();
         Source primary = new Source() {
-            @Override public Enumerable<Object[]> bind(CalciteSchema s, ExecuteContext c) {
+            @Override public Enumerable<Object[]> bind(ExecuteContextImpl c) {
                 if (primaryFails) throw new IllegalStateException("primary failed");
                 return rows(1);
             }
         };
         ExecuteContextImpl parent = context(schema, 1000);
-        Enumerable<Object[]> result = conditional(condition(value), primary, constant(2), timein).bind(schema, parent);
+        Enumerable<Object[]> result = conditional(condition(value), primary, constant(2), timein).bind(parent);
         assertArrayEquals(new Object[]{"output", 1L}, result.single());
         assertEquals(expected, storedValue(schema));
         assertFalse(parent.isCancelled());
@@ -72,12 +72,12 @@ class IfNodeTimeoutTest {
             if (existing) schema.add("output", previous);
             AtomicBoolean primaryRan = new AtomicBoolean();
             Source primary = new Source() {
-                @Override public Enumerable<Object[]> bind(CalciteSchema s, ExecuteContext c) {
+                @Override public Enumerable<Object[]> bind(ExecuteContextImpl c) {
                     primaryRan.set(true);
                     return rows(1);
                 }
             };
-            conditional(condition(false), primary, null, false).bind(schema, context(schema, 1000));
+            conditional(condition(false), primary, null, false).bind(context(schema, 1000));
             CacheTable result = (CacheTable) schema.getTable("output", false).getTable();
             assertFalse(primaryRan.get());
             if (existing) assertSame(previous, result);
@@ -94,7 +94,7 @@ class IfNodeTimeoutTest {
             AtomicReference<ExecuteContext> child = new AtomicReference<>();
             AtomicBoolean elseRan = new AtomicBoolean();
             Source primary = new Source() {
-                @Override public Enumerable<Object[]> bind(CalciteSchema s, ExecuteContext c) {
+                @Override public Enumerable<Object[]> bind(ExecuteContextImpl c) {
                     worker.set(Thread.currentThread());
                     child.set(c);
                     started.countDown();
@@ -103,7 +103,7 @@ class IfNodeTimeoutTest {
                 }
             };
             Source fallback = new Source() {
-                @Override public Enumerable<Object[]> bind(CalciteSchema s, ExecuteContext c) {
+                @Override public Enumerable<Object[]> bind(ExecuteContextImpl c) {
                     elseRan.set(true);
                     return rows(2);
                 }
@@ -111,7 +111,7 @@ class IfNodeTimeoutTest {
             ExecuteContextImpl parent = context(schema, 200);
             try {
                 RuntimeException failure = assertThrows(RuntimeException.class,
-                        () -> conditional(condition(timein ? 5000L : true), primary, fallback, timein).bind(schema, parent));
+                        () -> conditional(condition(timein ? 5000L : true), primary, fallback, timein).bind(parent));
                 assertTrue(failure.getMessage().contains("timeout"));
                 assertTrue(started.await(2, TimeUnit.SECONDS));
                 assertTrue(child.get().isCancelled());
@@ -136,14 +136,14 @@ class IfNodeTimeoutTest {
         CountDownLatch release = new CountDownLatch(1);
         AtomicReference<Thread> worker = new AtomicReference<>();
         Source primary = new Source() {
-            @Override public Enumerable<Object[]> bind(CalciteSchema s, ExecuteContext c) {
+            @Override public Enumerable<Object[]> bind(ExecuteContextImpl c) {
                 worker.set(Thread.currentThread());
                 await(release);
                 return rows(1);
             }
         };
         try {
-            conditional(condition(100L), primary, constant(2), true).bind(schema, context(schema, 2000));
+            conditional(condition(100L), primary, constant(2), true).bind(context(schema, 2000));
             assertEquals(2, storedValue(schema));
             release.countDown();
             worker.get().join(2000);
@@ -165,7 +165,7 @@ class IfNodeTimeoutTest {
             return invocation.callRealMethod();
         }).when(schema).add(eq("output"), any(Table.class));
 
-        conditional(condition(5000L), constant(1), constant(2), true).bind(schema, context(schema, 1000));
+        conditional(condition(5000L), constant(1), constant(2), true).bind(context(schema, 1000));
         assertEquals(2, storedValue(schema));
     }
 
@@ -182,7 +182,7 @@ class IfNodeTimeoutTest {
             return rows(0);
         }, null, null, null, null, null);
         Source fallback = new Source() {
-            @Override public Enumerable<Object[]> bind(CalciteSchema s, ExecuteContext c) {
+            @Override public Enumerable<Object[]> bind(ExecuteContextImpl c) {
                 elseWorker.set(Thread.currentThread());
                 elseStarted.countDown();
                 await(releaseElse);
@@ -191,7 +191,7 @@ class IfNodeTimeoutTest {
         };
         ExecuteContextImpl parent = context(schema, 1000);
         CompletableFuture<?> call = ExecutorServiceUtils.submit(
-                () -> conditional(condition, constant(1), fallback, true).bind(schema, parent));
+                () -> conditional(condition, constant(1), fallback, true).bind(parent));
         try {
             assertTrue(conditionStarted.await(2, TimeUnit.SECONDS));
             // Spend most of the node budget in the condition, then keep ELSE blocked.
@@ -222,7 +222,7 @@ class IfNodeTimeoutTest {
 
     private static Source constant(int value) {
         return new Source() {
-            @Override public Enumerable<Object[]> bind(CalciteSchema s, ExecuteContext c) { return rows(value); }
+            @Override public Enumerable<Object[]> bind(ExecuteContextImpl c) { return rows(value); }
         };
     }
 

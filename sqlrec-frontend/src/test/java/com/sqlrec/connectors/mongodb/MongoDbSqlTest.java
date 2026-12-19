@@ -466,7 +466,7 @@ class MongoDbSqlTest {
 
     private static List<Integer> readIds(CalciteSchema schema, BindableInterface bindable) {
         List<Integer> ids = new ArrayList<>();
-        Enumerable<Object[]> result = bindable.bind(schema, new ExecuteContextImpl(schema));
+        Enumerable<Object[]> result = bindable.bind(new ExecuteContextImpl(schema));
         for (Object[] row : result) {
             ids.add(((Number) row[0]).intValue());
         }

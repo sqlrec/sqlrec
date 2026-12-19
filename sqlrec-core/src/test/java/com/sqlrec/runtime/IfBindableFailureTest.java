@@ -47,7 +47,7 @@ class IfBindableFailureTest {
             ExecuteContextImpl parent = new ExecuteContextImpl(schema).childWithIsolatedReturn();
             try {
                 assertFalse(Thread.currentThread().isInterrupted());
-                Enumerable<Object[]> result = bindable.bind(schema, parent);
+                Enumerable<Object[]> result = bindable.bind(parent);
 
                 assertEquals(2, result.single()[0]);
                 assertSame(result, parent.getFunctionReturnResult());
@@ -81,7 +81,7 @@ class IfBindableFailureTest {
                 String name = "direct_timein_" + timeout;
                 bindable.setName(name);
 
-                Enumerable<Object[]> result = bindable.bind(schema, parent);
+                Enumerable<Object[]> result = bindable.bind(parent);
 
                 assertEquals(2, result.single()[0]);
                 assertSame(result, parent.getFunctionReturnResult());
@@ -111,7 +111,7 @@ class IfBindableFailureTest {
             ExecuteContextImpl parent = new ExecuteContextImpl(schema).childWithIsolatedReturn();
 
             assertSame(failure, assertThrows(RuntimeException.class,
-                    () -> bindable.bind(schema, parent)));
+                    () -> bindable.bind(parent)));
             assertFalse(parent.hasReturnedFromFunction());
         }
     }
@@ -137,7 +137,7 @@ class IfBindableFailureTest {
             bindable.setName(name);
             ExecuteContextImpl parent = new ExecuteContextImpl(schema).childWithIsolatedReturn();
 
-            Enumerable<Object[]> result = bindable.bind(schema, parent);
+            Enumerable<Object[]> result = bindable.bind(parent);
 
             assertEquals(2, result.single()[0]);
             assertSame(result, parent.getFunctionReturnResult());
@@ -166,7 +166,7 @@ class IfBindableFailureTest {
             });
 
             RuntimeException failure = assertThrows(RuntimeException.class,
-                    () -> bindable.bind(schema, parent));
+                    () -> bindable.bind(parent));
 
             assertTrue(failure.getMessage().contains("cancelled"));
             assertFalse(parent.hasReturnedFromFunction());
@@ -198,7 +198,7 @@ class IfBindableFailureTest {
                 bindable.setName(name);
                 ExecuteContextImpl parent = new ExecuteContextImpl(schema).childWithIsolatedReturn();
 
-                Enumerable<Object[]> result = bindable.bind(schema, parent);
+                Enumerable<Object[]> result = bindable.bind(parent);
 
                 assertEquals(2, result.single()[0]);
                 assertSame(result, parent.getFunctionReturnResult());
@@ -226,7 +226,7 @@ class IfBindableFailureTest {
     private static BindableInterface action(Function<ExecuteContext, Enumerable<Object[]>> action) {
         return new BindableInterface() {
             @Override
-            public Enumerable<Object[]> bind(CalciteSchema schema, ExecuteContext context) {
+            public Enumerable<Object[]> bind(ExecuteContextImpl context) {
                 return action.apply(context);
             }
 

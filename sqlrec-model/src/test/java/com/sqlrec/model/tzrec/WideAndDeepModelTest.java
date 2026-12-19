@@ -12,6 +12,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
+import static com.sqlrec.model.ModelTestSupport.preparedServiceYaml;
 import static com.sqlrec.common.config.SqlRecConfigs.SQLREC_VERSION;
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -668,7 +669,7 @@ spec:
         serviceConf.setParams(params);
 
         WideAndDeepModel modelController = new WideAndDeepModel();
-        String k8sYaml = modelController.getServiceK8sYaml(model, serviceConf);
+        String k8sYaml = preparedServiceYaml(modelController, model, serviceConf);
         
         String expectedYaml = """
 ---
@@ -750,7 +751,7 @@ spec:
         serviceConf.setModelCheckpointDir("/model/checkpoint/default");
 
         WideAndDeepModel modelController = new WideAndDeepModel();
-        String k8sYaml = modelController.getServiceK8sYaml(model, serviceConf);
+        String k8sYaml = preparedServiceYaml(modelController, model, serviceConf);
         
         String expectedYaml = """
 ---

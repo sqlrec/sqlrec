@@ -15,22 +15,6 @@ public class FieldSchemaTest {
     }
 
     @Test
-    public void testSetName() {
-        FieldSchema field = new FieldSchema("old", "VARCHAR");
-        field.setName("new");
-
-        assertEquals("new", field.getName());
-    }
-
-    @Test
-    public void testSetType() {
-        FieldSchema field = new FieldSchema("col", "INTEGER");
-        field.setType("BIGINT");
-
-        assertEquals("BIGINT", field.getType());
-    }
-
-    @Test
     public void testNullValues() {
         FieldSchema field = new FieldSchema(null, null);
 

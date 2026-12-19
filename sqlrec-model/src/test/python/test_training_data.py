@@ -16,6 +16,8 @@ import pyarrow.parquet as pq
 from common import filesystem
 from common.training_data import load_float_training_data, validate_float_features
 
+from gbdt_test_params import training_params
+
 
 class TrainingInputsCaptured(Exception):
     pass
@@ -51,7 +53,7 @@ class ParquetTrainingDataTest(unittest.TestCase):
                     with patch.dict(sys.modules, {framework: library}), patch("logging.basicConfig"):
                         module = runpy.run_path(str(path))
                     with self.assertRaises(TrainingInputsCaptured):
-                        module["train"](config)
+                        module["train"]({**config, "params": training_params(framework)})
                     features = capture.call_args.args[0]
                     self.assertEqual(features.values.tolist(), [[10.0, 0.25], [20.0, 0.5]])
                     self.assertEqual(capture.call_args.kwargs["label"].tolist(), [0, 1])
@@ -86,7 +88,7 @@ class FloatFeatureValidationTest(unittest.TestCase):
                 with (patch.object(filesystem, "read_parquet_table"),
                       patch.object(filesystem, "to_pandas", return_value=features)):
                     with self.assertRaises(ValueError) as raised:
-                        module["train"](config)
+                        module["train"]({**config, "params": training_params(framework)})
                 self.assertEqual(str(raised.exception),
                                  f"{name} only supports float/double features, but columns ['flag', 'id'] "
                                  "have non-float dtypes: flag=bool, id=int64. "

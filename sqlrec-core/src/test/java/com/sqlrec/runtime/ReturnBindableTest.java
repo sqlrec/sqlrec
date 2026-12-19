@@ -1,6 +1,5 @@
 package com.sqlrec.runtime;
 
-import com.sqlrec.common.runtime.ExecuteContext;
 import com.sqlrec.common.schema.CacheTable;
 import com.sqlrec.common.utils.DataTypeUtils;
 import org.apache.calcite.jdbc.CalciteSchema;
@@ -39,7 +38,7 @@ class ReturnBindableTest {
         ExecuteContextImpl function = new ExecuteContextImpl(schema).childWithIsolatedReturn();
         ReturnBindable bindable = new ReturnBindable("result_table", FIELDS);
 
-        Enumerable<Object[]> result = bindable.bind(schema, function);
+        Enumerable<Object[]> result = bindable.bind(function);
 
         assertEquals(List.of(1, 2), result.select(row -> (Integer) row[0]).toList());
         assertSame(result, function.getFunctionReturnResult());
@@ -48,7 +47,7 @@ class ReturnBindableTest {
         assertSame(FIELDS, bindable.getReturnDataFields());
         assertTrue(bindable.containsReturn());
         assertTrue(bindable.isParallelizable());
-        assertFalse(bindable.isTimeoutAble(schema, function));
+        assertFalse(bindable.isTimeoutAble(function));
     }
 
     @Test
@@ -57,7 +56,7 @@ class ReturnBindableTest {
         ExecuteContextImpl function = new ExecuteContextImpl(schema).childWithIsolatedReturn();
         ReturnBindable bindable = new ReturnBindable();
 
-        assertNull(bindable.bind(schema, function));
+        assertNull(bindable.bind(function));
         assertTrue(function.hasReturnedFromFunction());
         assertNull(function.getFunctionReturnResult());
         assertNull(bindable.getReturnDataFields());
@@ -73,14 +72,14 @@ class ReturnBindableTest {
         CalciteSchema schema = CalciteSchema.createRootSchema(false);
         ExecuteContextImpl function = new ExecuteContextImpl(schema).childWithIsolatedReturn();
 
-        Enumerable<Object[]> actual = bindable.bind(schema, function);
+        Enumerable<Object[]> actual = bindable.bind(function);
 
         assertSame(expected, actual);
         assertSame(expected, function.getFunctionReturnResult());
         assertEquals(1, calls.get());
         assertSame(FIELDS, bindable.getReturnDataFields());
         assertFalse(bindable.isParallelizable());
-        assertTrue(bindable.isTimeoutAble(schema, function));
+        assertTrue(bindable.isTimeoutAble(function));
         assertEquals(Set.of("source"), bindable.getReadTables());
         assertEquals(Set.of("written"), bindable.getWriteTables());
         assertEquals(delegate.directCallees(), bindable.directCallees());
@@ -91,25 +90,13 @@ class ReturnBindableTest {
     }
 
     @Test
-    void bindRejectsNonEngineContext() {
-        ReturnBindable bindable = new ReturnBindable();
-
-        RuntimeException error = assertThrows(
-                RuntimeException.class,
-                () -> bindable.bind(CalciteSchema.createRootSchema(false), mock(ExecuteContext.class))
-        );
-
-        assertEquals("return statement context must be ExecuteContextImpl", error.getMessage());
-    }
-
-    @Test
     void bindRejectsEngineContextWithoutFunctionFrame() {
         CalciteSchema schema = CalciteSchema.createRootSchema(false);
         ReturnBindable bindable = new ReturnBindable();
 
         RuntimeException error = assertThrows(
                 RuntimeException.class,
-                () -> bindable.bind(schema, new ExecuteContextImpl(schema))
+                () -> bindable.bind(new ExecuteContextImpl(schema))
         );
 
         assertTrue(error.getMessage().contains("inside a SQL function"));
@@ -126,7 +113,7 @@ class ReturnBindableTest {
         }
 
         @Override
-        public Enumerable<Object[]> bind(CalciteSchema schema, ExecuteContext context) {
+        public Enumerable<Object[]> bind(ExecuteContextImpl context) {
             calls.incrementAndGet();
             return result;
         }
@@ -142,7 +129,7 @@ class ReturnBindableTest {
         }
 
         @Override
-        public boolean isTimeoutAble(CalciteSchema schema, ExecuteContext context) {
+        public boolean isTimeoutAble(ExecuteContextImpl context) {
             return true;
         }
 

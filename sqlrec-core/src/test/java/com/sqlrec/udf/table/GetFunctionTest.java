@@ -1,6 +1,5 @@
 package com.sqlrec.udf.table;
 
-import com.sqlrec.common.runtime.ExecuteContext;
 import com.sqlrec.common.runtime.SqlRecDataContext;
 import com.sqlrec.runtime.ExecuteContextImpl;
 import com.sqlrec.runtime.SqlRecDataContextImpl;
@@ -14,14 +13,14 @@ import java.util.Collections;
 import static org.junit.jupiter.api.Assertions.*;
 
 public class GetFunctionTest {
-    private ExecuteContext executeContext;
+    private ExecuteContextImpl executeContext;
     private SqlRecDataContext dataContext;
 
     @BeforeEach
     public void setUp() {
         CalciteSchema schema = CalciteSchema.createRootSchema(false);
         executeContext = new ExecuteContextImpl(schema);
-        dataContext = new SqlRecDataContextImpl(Collections.emptyMap(), schema, executeContext);
+        dataContext = new SqlRecDataContextImpl(Collections.emptyMap(), executeContext);
     }
 
     @Test

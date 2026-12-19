@@ -247,7 +247,7 @@ public class TagToVecFunctionTest {
             }
         });
         return NormalSqlCompiler.getNormalSqlBindable(sql, schema, "default")
-                .bind(schema, new ExecuteContextImpl(schema)).toList();
+                .bind(new ExecuteContextImpl(schema)).toList();
     }
 
 }

@@ -1,7 +1,6 @@
 package com.sqlrec.runtime;
 
 import com.sqlrec.common.config.SqlRecConfigs;
-import com.sqlrec.common.runtime.ExecuteContext;
 import com.sqlrec.common.schema.CacheTable;
 import com.sqlrec.compiler.CompileManager;
 import com.sqlrec.compiler.SqlFunctionCache;
@@ -133,7 +132,7 @@ class CallSqlFunctionBindableTest {
         ExecuteContextImpl context = new ExecuteContextImpl(schema);
 
         synchronized (schema) {
-            assertEquals(9, CompletableFuture.supplyAsync(() -> call.bind(schema, context).single()[0])
+            assertEquals(9, CompletableFuture.supplyAsync(() -> call.bind(context).single()[0])
                     .get(5, TimeUnit.SECONDS));
         }
         assertSame(previous, schema.getTable("output_table", false).getTable());
@@ -150,7 +149,7 @@ class CallSqlFunctionBindableTest {
         CountDownLatch callStarted = new CountDownLatch(1);
         BindableInterface producer = new BindableInterface() {
             @Override
-            public Enumerable<Object[]> bind(CalciteSchema schema, ExecuteContext context) {
+            public Enumerable<Object[]> bind(ExecuteContextImpl context) {
                 producerStarted.countDown();
                 try {
                     if (!releaseProducer.await(5, TimeUnit.SECONDS)) {
@@ -170,9 +169,9 @@ class CallSqlFunctionBindableTest {
         };
         CallSqlFunctionBindable call = new CallSqlFunctionBindable(List.of("input1"), child) {
             @Override
-            public Enumerable<Object[]> bind(CalciteSchema schema, ExecuteContext context) {
+            public Enumerable<Object[]> bind(ExecuteContextImpl context) {
                 callStarted.countDown();
-                return super.bind(schema, context);
+                return super.bind(context);
             }
         };
         // Use a CACHE call rather than RETURN as the consumer: RETURN itself is a barrier.
@@ -217,7 +216,7 @@ class CallSqlFunctionBindableTest {
             schema.add("source", new CacheTable("source", Linq4j.singletonEnumerable(new Object[]{value}),
                     function.getReturnDataFields()));
 
-            assertEquals(value, call.bind(schema, new ExecuteContextImpl(schema)).single()[0]);
+            assertEquals(value, call.bind(new ExecuteContextImpl(schema)).single()[0]);
             assertEquals(name, cached.getName());
             assertEquals(dependencies, cached.getBindableDependency());
         }
@@ -235,21 +234,21 @@ class CallSqlFunctionBindableTest {
 
         schema.add("source", new CacheTable("source", Linq4j.singletonEnumerable(new Object[]{9}),
                 child.getReturnDataFields()));
-        assertEquals(9, call.bind(schema, new ExecuteContextImpl(schema)).single()[0]);
+        assertEquals(9, call.bind(new ExecuteContextImpl(schema)).single()[0]);
 
         schema.add("source", new CacheTable("source", null,
                 com.sqlrec.common.utils.DataTypeUtils.getStringTypeField("different_column")));
-        assertThrows(RuntimeException.class, () -> call.bind(schema, new ExecuteContextImpl(schema)));
+        assertThrows(RuntimeException.class, () -> call.bind(new ExecuteContextImpl(schema)));
 
         schema.removeTable("source");
         RuntimeException missing = assertThrows(RuntimeException.class,
-                () -> call.bind(schema, new ExecuteContextImpl(schema)));
+                () -> call.bind(new ExecuteContextImpl(schema)));
         assertEquals("function input table not found: source", missing.getMessage());
     }
 
     private Object execute(SqlFunctionBindable function) {
         CalciteSchema schema = ConcurrentCalciteSchema.createRootSchema();
-        return function.bind(schema, new ExecuteContextImpl(schema))
+        return function.bind(new ExecuteContextImpl(schema))
                 .toList().get(0)[0];
     }
 }

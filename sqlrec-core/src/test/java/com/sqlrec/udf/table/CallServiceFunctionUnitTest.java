@@ -106,7 +106,7 @@ public class CallServiceFunctionUnitTest {
                 new CallServiceFunction(mockHttpClient), List.of(
                         SqlLiteral.createCharString("rank-service", SqlParserPos.ZERO),
                         new SqlIdentifier("items", SqlParserPos.ZERO)), outputFields, schema);
-        List<Object[]> rankedRows = call.bind(schema, context).toList();
+        List<Object[]> rankedRows = call.bind(context).toList();
         schema.add("ranked_item", new CacheTable("ranked_item", Linq4j.asEnumerable(rankedRows), outputFields));
 
         CalciteSchemaFactory.setGlobalSchema(schema);

@@ -151,7 +151,7 @@ class SqlTestCaseTest {
     private void execute(SqlTestCase testCase, Enumerable<Object[]> rows) throws Exception {
         CalciteSchema schema = CalciteSchema.createRootSchema(false);
         BindableInterface plan = mock(BindableInterface.class);
-        when(plan.bind(same(schema), any())).thenReturn(rows);
+        when(plan.bind(argThat(context -> context.getSchema() == schema))).thenReturn(rows);
         try (var construction = mockConstruction(CompileManager.class, (compiler, context) ->
                 when(compiler.compileSql(any(), same(schema), eq(Consts.DEFAULT_SCHEMA_NAME), eq(testCase.sql)))
                         .thenReturn(plan))) {

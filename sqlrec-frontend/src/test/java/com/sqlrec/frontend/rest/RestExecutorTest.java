@@ -106,7 +106,7 @@ class RestExecutorTest {
         CacheTable result = typedResult();
         try (FunctionFixture fixture = new FunctionFixture()) {
             when(fixture.proxy.getReturnDataFields()).thenReturn(result.getDataFields());
-            when(fixture.proxy.bind(any(), any())).thenReturn(result.scan(null));
+            when(fixture.proxy.bind(any())).thenReturn(result.scan(null));
 
             String json = postFunctionApi("{}", HttpResponseStatus.OK);
             JsonObject expected = JsonParser.parseString(TYPED_JSON_ROW).getAsJsonObject();
@@ -165,7 +165,7 @@ class RestExecutorTest {
             var attributes = DataTypeUtils.getRelDataTypeField("attributes", 2, "ANY");
             var nested = Collections.singletonMap("missing", null);
             when(fixture.proxy.getReturnDataFields()).thenReturn(List.of(fields.get(0), fields.get(1), attributes));
-            when(fixture.proxy.bind(any(), any())).thenReturn(Linq4j.asEnumerable(
+            when(fixture.proxy.bind(any())).thenReturn(Linq4j.asEnumerable(
                     List.of(new Object[]{null, 1L, nested}, new Object[]{null, 2L, nested})));
 
             String json = postFunctionApi("{}", HttpResponseStatus.OK);
@@ -228,8 +228,8 @@ class RestExecutorTest {
         boolean previous = SqlRecConfigs.EXECUTE_RESULT_INCLUDE_PARAMS.getDefaultValue();
         SqlRecConfigs.EXECUTE_RESULT_INCLUDE_PARAMS.setDefaultValue(false);
         try (FunctionFixture fixture = new FunctionFixture()) {
-            when(fixture.proxy.bind(any(), any())).thenAnswer(call -> {
-                ExecuteContext context = call.getArgument(1);
+            when(fixture.proxy.bind(any())).thenAnswer(call -> {
+                ExecuteContext context = call.getArgument(0);
                 assertEquals("value", context.getVariable("key"));
                 assertEquals("true", context.getVariable("EXECUTE_RESULT_INCLUDE_PARAMS"));
                 return Linq4j.asEnumerable(Collections.singletonList(new Object[]{"done"}));
@@ -337,8 +337,8 @@ class RestExecutorTest {
                 context.get().setVariable("value", "after");
                 return row;
             });
-            when(fixture.proxy.bind(same(fixture.schema), any())).thenAnswer(call -> {
-                ExecuteContext execution = call.getArgument(1);
+            when(fixture.proxy.bind(argThat(execution -> execution.getSchema() == fixture.schema))).thenAnswer(call -> {
+                ExecuteContext execution = call.getArgument(0);
                 context.set(execution);
                 assertEquals("before", execution.getVariable("value"));
                 assertEquals("test", execution.getVariable("source"));
@@ -376,8 +376,8 @@ class RestExecutorTest {
         try (FunctionFixture fixture = new FunctionFixture()) {
             AtomicReference<ExecuteContext> context = new AtomicReference<>();
             IllegalStateException failure = new IllegalStateException(" ");
-            when(fixture.proxy.bind(any(), any())).thenAnswer(call -> {
-                context.set(call.getArgument(1));
+            when(fixture.proxy.bind(any())).thenAnswer(call -> {
+                context.set(call.getArgument(0));
                 throw failure;
             });
             RuntimeException error = assertThrows(RuntimeException.class,

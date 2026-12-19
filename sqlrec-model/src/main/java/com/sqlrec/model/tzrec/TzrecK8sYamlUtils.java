@@ -203,12 +203,8 @@ public class TzrecK8sYamlUtils extends K8sYamlBuilder {
     }
 
     public static String getServiceK8sYaml(ServiceConf serviceConf) {
-        return getServiceK8sYaml(serviceConf, serviceConf.getParams());
-    }
-
-    public static String getServiceK8sYaml(ServiceConf serviceConf, Map<String, String> params) {
         String deploymentYaml = createDeploymentYaml(
-                serviceConf.getId(), serviceConf.getModelCheckpointDir(), params
+                serviceConf.getId(), serviceConf.getModelCheckpointDir(), serviceConf.getParams()
         );
         return createServingResourcesYaml(serviceConf.getId(), deploymentYaml);
     }

@@ -1,7 +1,5 @@
 package com.sqlrec.runtime;
 
-import com.sqlrec.common.runtime.ExecuteContext;
-import org.apache.calcite.jdbc.CalciteSchema;
 import org.apache.calcite.linq4j.Enumerable;
 import org.apache.calcite.rel.type.RelDataTypeField;
 
@@ -16,7 +14,7 @@ public abstract class BindableInterface {
     public BindableInterface() {
     }
 
-    public abstract Enumerable<Object[]> bind(CalciteSchema schema, ExecuteContext context);
+    public abstract Enumerable<Object[]> bind(ExecuteContextImpl context);
 
     public abstract List<RelDataTypeField> getReturnDataFields();
 
@@ -26,7 +24,7 @@ public abstract class BindableInterface {
 
     public abstract Set<String> getWriteTables();
 
-    public boolean isTimeoutAble(CalciteSchema schema, ExecuteContext context) {
+    public boolean isTimeoutAble(ExecuteContextImpl context) {
         return true;
     }
 

@@ -10,6 +10,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
+import static com.sqlrec.model.ModelTestSupport.preparedServiceYaml;
 import static com.sqlrec.common.config.SqlRecConfigs.SQLREC_VERSION;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
@@ -348,7 +349,7 @@ spec:
         service.setId("embedding-service");
         service.setModelCheckpointDir("hdfs://namenode/models/embedding_model/v1");
         service.setParams(params);
-        return controller.getServiceK8sYaml(model(), service);
+        return preparedServiceYaml(controller, model(), service);
     }
 
     private ModelConf model() {

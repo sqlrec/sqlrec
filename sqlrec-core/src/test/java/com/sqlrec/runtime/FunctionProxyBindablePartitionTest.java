@@ -3,7 +3,6 @@ package com.sqlrec.runtime;
 import com.sqlrec.common.utils.SilenceLoggers;
 import com.sqlrec.utils.TypeSupportTest;
 import com.sqlrec.common.config.Consts;
-import com.sqlrec.common.runtime.ExecuteContext;
 import com.sqlrec.common.schema.CacheTable;
 import com.sqlrec.compiler.CompileManager;
 import com.sqlrec.schema.CalciteSchemaFactory;
@@ -33,7 +32,7 @@ public class FunctionProxyBindablePartitionTest {
     @SilenceLoggers(PartitionExecutor.class)
     public void testPartitionBy() throws Exception {
         CalciteSchema schema = CalciteSchema.createRootSchema(false);
-        ExecuteContext executeContext = new ExecuteContextImpl(schema);
+        ExecuteContextImpl executeContext = new ExecuteContextImpl(schema);
         schema.add(Consts.DEFAULT_SCHEMA_NAME, new AbstractSchema() {
             @Override
             protected Map<String, Table> getTableMap() {

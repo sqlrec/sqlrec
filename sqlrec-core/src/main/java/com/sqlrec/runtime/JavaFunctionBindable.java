@@ -50,7 +50,7 @@ public class JavaFunctionBindable extends BindableInterface {
                         + " requires an explicit return schema via LIKE table or LIKE FUNCTION when "
                         + "ENABLE_JAVA_FUNCTION_SCHEMA_INFERENCE is false");
             }
-            Object outputTable = callEvalMethod(schema, new ExecuteContextImpl(schema));
+            Object outputTable = callEvalMethod(new ExecuteContextImpl(schema));
             if (outputTable == null) {
                 throw new RuntimeException("table function return null");
             }
@@ -102,7 +102,8 @@ public class JavaFunctionBindable extends BindableInterface {
         return array;
     }
 
-    private Object callEvalMethod(CalciteSchema schema, ExecuteContext context) {
+    private Object callEvalMethod(ExecuteContextImpl context) {
+        CalciteSchema schema = context.getSchema();
         Object[] arguments = new Object[parameters.length];
         int inputParamIndex = 0;
 
@@ -136,8 +137,8 @@ public class JavaFunctionBindable extends BindableInterface {
     }
 
     @Override
-    public Enumerable<Object[]> bind(CalciteSchema schema, ExecuteContext context) {
-        Object outputTable = callEvalMethod(schema, context);
+    public Enumerable<Object[]> bind(ExecuteContextImpl context) {
+        Object outputTable = callEvalMethod(context);
         if (outputTable == null) {
             return null;
         }

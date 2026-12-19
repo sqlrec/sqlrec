@@ -153,9 +153,7 @@ public class PipelineConfigUtils {
         config.append("    num_workers: " + numWorkers + "\n");
         if (ModelType.DSSM.matches(model)
                 && "pool".equals(Config.NEGATIVE_SAMPLING.getValue(params))) {
-            Map<String, String> modelParams = model.getParams();
-            List<String> users = FieldTypeUtils.parseCsvList(Config.USER_FEATURES.getValueOrNull(modelParams));
-            List<String> items = FeatureOptions.poolItemFeatures(modelParams, users, FeatureOptions.features(model));
+            List<String> items = FeatureOptions.dssmTowers(model).item();
             config.append("    pool_negative_sampler {\n");
             String inputPath = trainPaths == null ? "" : parquetInputPaths(String.join(",", trainPaths));
             config.append("        input_path: ").append(quoted(inputPath)).append("\n");
@@ -298,28 +296,9 @@ public class PipelineConfigUtils {
         StringBuilder config = new StringBuilder();
         config.append("model_config {\n");
 
-        Map<String, String> params = model.getParams();
-        String userFeatures = params != null ? params.get(Config.USER_FEATURES.getKey()) : null;
-        String itemFeatures = params != null ? params.get(Config.ITEM_FEATURES.getKey()) : null;
-
-        List<String> userFeatureList = FieldTypeUtils.parseCsvList(userFeatures);
-        List<String> itemFeatureList = FieldTypeUtils.parseCsvList(itemFeatures);
-
-        List<String> allFeatures = getFeatureNames(model);
-
-        if (userFeatureList.isEmpty() && !itemFeatureList.isEmpty()) {
-            userFeatureList = inferRemainingFeatures(allFeatures, itemFeatureList);
-        } else if (itemFeatureList.isEmpty() && !userFeatureList.isEmpty()) {
-            itemFeatureList = inferRemainingFeatures(allFeatures, userFeatureList);
-        }
-
-        if (!userFeatureList.isEmpty()) {
-            addFeatureGroup(config, "user", userFeatureList, "DEEP");
-        }
-
-        if (!itemFeatureList.isEmpty()) {
-            addFeatureGroup(config, "item", itemFeatureList, "DEEP");
-        }
+        FeatureOptions.DssmTowers towers = FeatureOptions.dssmTowers(model);
+        addFeatureGroup(config, "user", towers.user(), "DEEP");
+        addFeatureGroup(config, "item", towers.item(), "DEEP");
 
         String userHiddenUnits = Config.USER_HIDDEN_UNITS.getValue(model.getParams());
         String itemHiddenUnits = Config.ITEM_HIDDEN_UNITS.getValue(model.getParams());
@@ -370,15 +349,5 @@ public class PipelineConfigUtils {
         config.append("            top_k: ").append(topK).append("\n");
         config.append("        }\n");
         config.append("    }\n");
-    }
-
-    private static List<String> inferRemainingFeatures(List<String> allFeatures, List<String> specifiedFeatures) {
-        List<String> remaining = new java.util.ArrayList<>();
-        for (String feature : allFeatures) {
-            if (!specifiedFeatures.contains(feature)) {
-                remaining.add(feature);
-            }
-        }
-        return remaining;
     }
 }

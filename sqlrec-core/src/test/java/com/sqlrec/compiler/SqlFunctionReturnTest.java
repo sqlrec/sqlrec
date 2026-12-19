@@ -58,7 +58,7 @@ class SqlFunctionReturnTest {
     void executesEmptyReturn() throws Exception {
         SqlFunctionBindable function = compile("return_empty", "RETURN");
 
-        Enumerable<Object[]> result = function.bind(schema, new ExecuteContextImpl(schema));
+        Enumerable<Object[]> result = function.bind(new ExecuteContextImpl(schema));
 
         assertNull(result);
         assertNull(function.getReturnDataFields());
@@ -71,7 +71,7 @@ class SqlFunctionReturnTest {
                 "RETURN SELECT 1 AS id, 'ok' AS name"
         );
 
-        List<Object[]> rows = function.bind(schema, new ExecuteContextImpl(schema)).toList();
+        List<Object[]> rows = function.bind(new ExecuteContextImpl(schema)).toList();
 
         assertEquals(1, rows.size());
         assertEquals(1, rows.get(0)[0]);
@@ -89,7 +89,7 @@ class SqlFunctionReturnTest {
                 "RETURN result_table"
         );
 
-        List<Integer> values = function.bind(schema, new ExecuteContextImpl(schema))
+        List<Integer> values = function.bind(new ExecuteContextImpl(schema))
                 .select(row -> (Integer) row[0])
                 .toList();
 
@@ -104,7 +104,7 @@ class SqlFunctionReturnTest {
                 "RETURN CALL return_child()"
         );
 
-        assertEquals(7, parent.bind(schema, new ExecuteContextImpl(schema)).toList().get(0)[0]);
+        assertEquals(7, parent.bind(new ExecuteContextImpl(schema)).toList().get(0)[0]);
         assertEquals(List.of(child), parent.directCallees());
         assertEquals("return_child", parent.dependencyPaths().get("return_child"));
     }
@@ -118,7 +118,7 @@ class SqlFunctionReturnTest {
                 "RETURN SELECT 2 AS id"
         );
 
-        assertEquals(2, parent.bind(schema, new ExecuteContextImpl(schema)).toList().get(0)[0]);
+        assertEquals(2, parent.bind(new ExecuteContextImpl(schema)).toList().get(0)[0]);
     }
 
     @Test
@@ -152,7 +152,7 @@ class SqlFunctionReturnTest {
         var rows = RowTransformUtils.convertDataToEnumerable(input, fields);
         schema.add("candidates", new CacheTable("candidates", rows, fields));
 
-        List<Object[]> result = function.bind(schema, new ExecuteContextImpl(schema)).toList();
+        List<Object[]> result = function.bind(new ExecuteContextImpl(schema)).toList();
 
         assertEquals(3, result.size());
         assertArrayEquals(new Object[]{false, 7}, result.get(0));
@@ -194,7 +194,7 @@ class SqlFunctionReturnTest {
             );
 
             var context = new ExecuteContextImpl(schema);
-            assertEquals(1, function.bind(schema, context).toList().get(0)[0]);
+            assertEquals(1, function.bind(context).toList().get(0)[0]);
             assertEquals("before", context.getVariable("return_stage"));
             assertNull(schema.getTable("should_not_exist", false));
         }
@@ -216,7 +216,7 @@ class SqlFunctionReturnTest {
         );
         var context = new ExecuteContextImpl(schema);
 
-        assertArrayEquals(new Object[]{1, 2}, function.bind(schema, context).single());
+        assertArrayEquals(new Object[]{1, 2}, function.bind(context).single());
         assertEquals("after", context.getVariable("stage_value"));
     }
 
@@ -234,7 +234,7 @@ class SqlFunctionReturnTest {
         );
         var context = new ExecuteContextImpl(schema);
 
-        var failure = assertThrows(RuntimeException.class, () -> function.bind(schema, context));
+        var failure = assertThrows(RuntimeException.class, () -> function.bind(context));
         assertTrue(ExceptionUtils.getRootCauseMessage(failure).contains("assert failed"));
         assertEquals("before", context.getVariable("stage_value"));
         assertNull(schema.getTable("skipped_stage", false));
@@ -248,7 +248,7 @@ class SqlFunctionReturnTest {
                 "RETURN SELECT 2 AS id"
         );
 
-        assertEquals(2, function.bind(schema, new ExecuteContextImpl(schema)).toList().get(0)[0]);
+        assertEquals(2, function.bind(new ExecuteContextImpl(schema)).toList().get(0)[0]);
     }
 
     @Test
@@ -267,8 +267,8 @@ class SqlFunctionReturnTest {
                     "RETURN"
             );
 
-            assertEquals(1, trueFunction.bind(schema, new ExecuteContextImpl(schema)).toList().get(0)[0]);
-            assertEquals(2, falseFunction.bind(schema, new ExecuteContextImpl(schema)).toList().get(0)[0]);
+            assertEquals(1, trueFunction.bind(new ExecuteContextImpl(schema)).toList().get(0)[0]);
+            assertEquals(2, falseFunction.bind(new ExecuteContextImpl(schema)).toList().get(0)[0]);
             assertEquals("id", trueFunction.getReturnDataFields().get(0).getName().toLowerCase());
         }
     }
@@ -283,7 +283,7 @@ class SqlFunctionReturnTest {
                     "RETURN"
             );
 
-            assertEquals(timeout > 0 ? 1 : 2, function.bind(schema, new ExecuteContextImpl(schema)).toList().get(0)[0]);
+            assertEquals(timeout > 0 ? 1 : 2, function.bind(new ExecuteContextImpl(schema)).toList().get(0)[0]);
         }
     }
 
@@ -486,7 +486,7 @@ class SqlFunctionReturnTest {
         );
 
         assertFalse(function.getReturnDataFields().isEmpty());
-        assertEquals(2, function.bind(schema, new ExecuteContextImpl(schema)).toList().get(0)[0]);
+        assertEquals(2, function.bind(new ExecuteContextImpl(schema)).toList().get(0)[0]);
     }
 
     private SqlFunctionBindable compile(String name, String... body) throws Exception {

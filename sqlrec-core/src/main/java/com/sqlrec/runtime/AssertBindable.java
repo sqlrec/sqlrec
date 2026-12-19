@@ -1,7 +1,5 @@
 package com.sqlrec.runtime;
 
-import com.sqlrec.common.runtime.ExecuteContext;
-import org.apache.calcite.jdbc.CalciteSchema;
 import org.apache.calcite.linq4j.Enumerable;
 import org.apache.calcite.rel.type.RelDataTypeField;
 import org.apache.calcite.sql.type.SqlTypeName;
@@ -36,8 +34,8 @@ public class AssertBindable extends BindableInterface {
     }
 
     @Override
-    public Enumerable<Object[]> bind(CalciteSchema schema, ExecuteContext context) {
-        List<Object[]> rows = selectBindable.bind(schema, context).toList();
+    public Enumerable<Object[]> bind(ExecuteContextImpl context) {
+        List<Object[]> rows = selectBindable.bind(context).toList();
 
         if (rows.isEmpty()) {
             throw new RuntimeException("assert failed: select returned no rows");

@@ -1,6 +1,5 @@
 package com.sqlrec.runtime;
 
-import com.sqlrec.common.runtime.ExecuteContext;
 import com.sqlrec.common.utils.DataTypeUtils;
 import org.apache.calcite.jdbc.CalciteSchema;
 import org.apache.calcite.linq4j.Enumerable;
@@ -66,7 +65,7 @@ public class BindableForwardingTest {
         assertFalse(tableReturn.isUnionSql());
         assertTrue(tableReturn.containsReturn());
         assertTrue(tableReturn.isParallelizable());
-        assertFalse(tableReturn.isTimeoutAble(null, new ExecuteContextImpl(CalciteSchema.createRootSchema(false))));
+        assertFalse(tableReturn.isTimeoutAble(new ExecuteContextImpl(CalciteSchema.createRootSchema(false))));
         assertEquals(Set.of("input"), tableReturn.getReadTables());
     }
 
@@ -80,7 +79,7 @@ public class BindableForwardingTest {
         }
 
         @Override
-        public Enumerable<Object[]> bind(CalciteSchema schema, ExecuteContext context) {
+        public Enumerable<Object[]> bind(ExecuteContextImpl context) {
             return Linq4j.emptyEnumerable();
         }
 

@@ -187,7 +187,7 @@ public class CalciteSchemaTest {
         SqlNode flinkSqlNode = SqlRecSqlParser.parse(sql);
         BindableInterface bindable = new CompileManager().compileSql(flinkSqlNode, schema, Consts.DEFAULT_SCHEMA_NAME, sql);
 
-        Enumerable<Object[]> enumerable = bindable.bind(schema, new ExecuteContextImpl(schema));
+        Enumerable<Object[]> enumerable = bindable.bind(new ExecuteContextImpl(schema));
         assertNotNull(enumerable);
         List<Object[]> results = enumerable.toList();
         assertEquals(1, results.size());

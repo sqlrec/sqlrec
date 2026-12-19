@@ -85,7 +85,7 @@ public class SqlFunctionCompileIntegrationTest {
                 flinkSqlNode, schema, Consts.DEFAULT_SCHEMA_NAME, "call fun1()"
         );
 
-        Exception failure = assertThrows(Exception.class, () -> bindable.bind(schema, executeContext));
+        Exception failure = assertThrows(Exception.class, () -> bindable.bind(executeContext));
         assertTrue(ExceptionUtils.getRootCauseMessage(failure)
                         .contains("Circular dependency detected: fun1 in stack: fun1"),
                 () -> ExceptionUtils.getStackTrace(failure));

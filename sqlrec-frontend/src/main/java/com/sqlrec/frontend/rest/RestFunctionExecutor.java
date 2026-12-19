@@ -2,7 +2,6 @@ package com.sqlrec.frontend.rest;
 
 import com.sqlrec.common.rest.ExecuteData;
 import com.sqlrec.common.rest.RequestData;
-import com.sqlrec.common.runtime.ExecuteContext;
 import com.sqlrec.common.schema.CacheTable;
 import com.sqlrec.common.utils.RowTransformUtils;
 import com.sqlrec.common.utils.ResourceNames;
@@ -45,8 +44,8 @@ public class RestFunctionExecutor {
         CalciteSchema schema = CalciteSchemaFactory.createCalciteSchema();
         addTableToSchema(schema, function, request.getData());
 
-        ExecuteContext context = createExecuteContext(request, schema);
-        return executeFunction(apiName, function, schema, context);
+        ExecuteContextImpl context = createExecuteContext(request, schema);
+        return executeFunction(apiName, function, context);
     }
 
     private static SqlFunctionBindable findFunction(String apiName) throws Exception {
@@ -59,8 +58,8 @@ public class RestFunctionExecutor {
         return function;
     }
 
-    private static ExecuteContext createExecuteContext(RequestData request, CalciteSchema schema) {
-        ExecuteContext context = new ExecuteContextImpl(schema);
+    private static ExecuteContextImpl createExecuteContext(RequestData request, CalciteSchema schema) {
+        ExecuteContextImpl context = new ExecuteContextImpl(schema);
         if (request.getParams() != null) {
             request.getParams().forEach(context::setVariable);
         }
@@ -68,13 +67,13 @@ public class RestFunctionExecutor {
     }
 
     private static ExecuteData executeFunction(
-            String apiName, SqlFunctionBindable function, CalciteSchema schema, ExecuteContext context) {
+            String apiName, SqlFunctionBindable function, ExecuteContextImpl context) {
         ExecuteData result = new ExecuteData();
         long start = System.nanoTime();
         String outcome = "success";
         try {
             BindableInterface bindable = ProxyAllBindable.wrap(function);
-            Enumerable<Object[]> rows = bindable.bind(schema, context);
+            Enumerable<Object[]> rows = bindable.bind(context);
             if (SqlRecConfigs.EXECUTE_RESULT_INCLUDE_PARAMS.getValue()) {
                 result.setParams(context.getVariables());
             }

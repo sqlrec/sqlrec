@@ -19,7 +19,6 @@ import com.sqlrec.sql.parser.SqlDropSqlFunction;
 import com.sqlrec.sql.parser.SqlDropApi;
 import com.sqlrec.sql.parser.SqlFlush;
 import com.sqlrec.sql.parser.SqlRecSqlParser;
-import org.apache.calcite.jdbc.CalciteSchema;
 import org.apache.calcite.linq4j.Enumerable;
 import org.apache.calcite.sql.SqlNode;
 import org.apache.flink.sql.parser.ddl.SqlCreateTable;
@@ -55,8 +54,7 @@ public class SqlExecutor {
     private static final String DDL_DISABLED_MESSAGE = "DDL is disabled in SQL file metadata mode; "
             + "set SQL_SCHEMA_DDL_ENABLED=true before startup to allow in-memory changes";
 
-    private final CalciteSchema schema;
-    private final ExecuteContext context;
+    private final ExecuteContextImpl context;
     private final boolean fileMode;
     private final boolean ddlEnabled;
     private String defaultSchema;
@@ -66,8 +64,7 @@ public class SqlExecutor {
     public SqlExecutor() {
         fileMode = SqlRecConfigs.isFileSystemMetadata();
         ddlEnabled = !fileMode || SqlRecConfigs.SQL_SCHEMA_DDL_ENABLED.getValue();
-        schema = CalciteSchemaFactory.createCalciteSchema();
-        context = new ExecuteContextImpl(schema);
+        context = new ExecuteContextImpl(CalciteSchemaFactory.createCalciteSchema());
         defaultSchema = Consts.DEFAULT_SCHEMA_NAME;
     }
 
@@ -153,12 +150,12 @@ public class SqlExecutor {
             return message("all caches flushed");
         }
 
-        result = new ResourceQueryExecutor(MetadataAccessFactory.getInstance(), schema)
+        result = new ResourceQueryExecutor(MetadataAccessFactory.getInstance(), context.getSchema())
                 .execute(node, defaultSchema);
         if (result != null) {
             return result;
         }
-        var localPlan = new CompileManager().tryCompileLocal(node, schema, defaultSchema, sql);
+        var localPlan = new CompileManager().tryCompileLocal(node, context.getSchema(), defaultSchema, sql);
         if (localPlan.isPresent()) {
             return executeLocal(localPlan.get());
         }
@@ -190,10 +187,10 @@ public class SqlExecutor {
     private void applyMetadataDdlChanges(SqlNode node, MetadataAccess metadata) {
         if (node instanceof SqlCreateDatabase create) {
             String database = MetadataQueryUtils.databaseName(create.fullDatabaseName(), defaultSchema);
-            CalciteSchemaFactory.addDatabase(schema, metadata, database);
+            CalciteSchemaFactory.addDatabase(context.getSchema(), metadata, database);
         } else if (node instanceof SqlDropDatabase drop) {
             String database = MetadataQueryUtils.databaseName(drop.fullDatabaseName(), defaultSchema);
-            CalciteSchemaFactory.removeDatabase(schema, database);
+            CalciteSchemaFactory.removeDatabase(context.getSchema(), database);
         } else if (node instanceof SqlDropTable drop) {
             var path = MetadataQueryUtils.objectPath(drop.fullTableName(), defaultSchema);
             CalciteSchemaFactory.evictTable(path.getDatabaseName(), path.getObjectName());
@@ -241,7 +238,7 @@ public class SqlExecutor {
     }
 
     private SqlProcessResult executeLocal(BindableInterface bindable) {
-        Enumerable<Object[]> rows = bindable.bind(schema, context);
+        Enumerable<Object[]> rows = bindable.bind(context);
         return rows == null
                 ? message("sql run success without output")
                 : SqlProcessResult.of(rows, bindable.getReturnDataFields());
