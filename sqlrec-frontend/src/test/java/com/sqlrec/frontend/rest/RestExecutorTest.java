@@ -17,6 +17,8 @@ import com.sqlrec.common.utils.MetricsUtils;
 import com.sqlrec.common.utils.RowTransformUtils;
 import com.sqlrec.compiler.CompileManager;
 import com.sqlrec.compiler.SqlApiCache;
+import com.sqlrec.db.MetadataAccess;
+import com.sqlrec.db.MetadataAccessFactory;
 import com.sqlrec.entity.SqlApi;
 import com.sqlrec.executor.SqlExecutor;
 import com.sqlrec.runtime.BindableInterface;
@@ -422,13 +424,16 @@ class RestExecutorTest {
     void missingFunctionFailsBeforeSchemaCreation() throws Exception {
         try (var apis = mockStatic(SqlApiCache.class);
              var schemas = mockStatic(CalciteSchemaFactory.class);
-             var compilers = mockConstruction(CompileManager.class)) {
+             var factory = mockStatic(MetadataAccessFactory.class)) {
+            var metadata = mock(MetadataAccess.class);
+            factory.when(MetadataAccessFactory::getInstance).thenReturn(metadata);
             SqlApi api = mock(SqlApi.class);
-            when(api.getFunctionName()).thenReturn("missing");
+            when(api.getFunctionName()).thenReturn("missing_api_function");
             apis.when(() -> SqlApiCache.get("example")).thenReturn(api);
-            assertEquals("function 'missing' configured for API 'example' was not found",
+            assertEquals("function 'missing_api_function' configured for API 'example' was not found",
                     assertThrows(IllegalStateException.class,
                             () -> RestFunctionExecutor.execute("EXAMPLE", "{}")).getMessage());
+            verify(metadata).getSqlFunction("missing_api_function");
             schemas.verifyNoInteractions();
         }
     }
@@ -478,7 +483,7 @@ class RestExecutorTest {
             when(function.getInputTables()).thenReturn(List.of());
             when(proxy.getReturnDataFields()).thenReturn(DataTypeUtils.getStringTypeField("value"));
             compilers = mockConstruction(CompileManager.class, (compiler, context) ->
-                    when(compiler.getSqlFunction("function")).thenReturn(function));
+                    when(compiler.findSqlFunction("function")).thenReturn(function));
         }
 
         @Override

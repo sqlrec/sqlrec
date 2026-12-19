@@ -29,7 +29,6 @@ import java.util.Map;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
-import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
  * Verify that compiled sql function cache is refreshed immediately after the
@@ -109,8 +108,8 @@ class SqlFunctionCacheInvalidationTest {
 
         executor.executeSqlAsync("drop sql function fun_drop");
 
-        Exception e = assertThrows(Exception.class, () -> executor.executeSqlAsync("call fun_drop()"));
-        assertTrue(e.getMessage().contains("function not fund"));
+        var failure = assertThrows(IllegalArgumentException.class, () -> executor.executeSqlAsync("call fun_drop()"));
+        assertEquals("SQL function not found: fun_drop", failure.getMessage());
     }
 
     @Test

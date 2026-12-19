@@ -47,12 +47,16 @@ public class SqlProcessResult implements AutoCloseable {
         return new SqlProcessResult(enumerable, resultFields);
     }
 
-    public Enumerable<Object[]> getEnumerable() {
+    /** Borrows the rows without transferring ownership. */
+    public synchronized Enumerable<Object[]> getEnumerable() {
         return enumerable;
     }
 
-    public void setEnumerable(Enumerable<Object[]> enumerable) {
-        this.enumerable = enumerable;
+    /** Transfers the rows to the caller. Returns null if absent, already taken or closed. */
+    public synchronized Enumerable<Object[]> takeRows() {
+        var rows = enumerable;
+        enumerable = null;
+        return rows;
     }
 
     public List<RelDataTypeField> getFields() {
@@ -68,7 +72,7 @@ public class SqlProcessResult implements AutoCloseable {
     }
 
     @Override
-    public void close() {
-        // Only asynchronous results own observations that need releasing.
+    public synchronized void close() {
+        enumerable = null;
     }
 }

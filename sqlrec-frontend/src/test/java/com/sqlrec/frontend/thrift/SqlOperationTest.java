@@ -21,6 +21,28 @@ import static org.mockito.Mockito.*;
 
 class SqlOperationTest {
     @Test
+    void takingRowsTransfersThemOnlyOnceAndKeepsTheSchema() {
+        var result = SqlProcessResult.msg("one", "name");
+        var rows = result.getEnumerable();
+        assertSame(rows, result.takeRows());
+        assertNull(result.takeRows());
+        result.close();
+        assertEquals("one", rows.single()[0]);
+        assertEquals("name", result.getFields().getFirst().getName());
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void closeBeforeFetchReleasesRowsWithoutOpeningACursor() {
+        Enumerable<Object[]> rows = mock(Enumerable.class);
+        var result = SqlProcessResult.of(rows, DataTypeUtils.getStringTypeField("name"));
+        var operation = new SqlOperation(result, "query");
+        operation.close();
+        assertNull(result.getEnumerable());
+        verifyNoInteractions(rows);
+    }
+
+    @Test
     void concurrentOrdinaryFetchesConsumeTheResultOnlyOnce() throws Exception {
         SqlOperation operation = new SqlOperation(SqlProcessResult.msg("result", "msg"), "query");
         List<SqlOperation.ResultPage> pages = fetchConcurrently(operation);
@@ -99,11 +121,14 @@ class SqlOperationTest {
         when(cursor.moveNext()).thenReturn(true);
         when(cursor.current()).thenReturn(new Object[]{"one"}, new Object[]{"two"}, new Object[]{"three"});
 
-        SqlOperation operation = new SqlOperation(SqlProcessResult.of(rows, DataTypeUtils.getStringTypeField("name")), "query");
+        var result = SqlProcessResult.of(rows, DataTypeUtils.getStringTypeField("name"));
+        SqlOperation operation = new SqlOperation(result, "query");
         try (operation) {
             assertThrows(UnsupportedOperationException.class, () -> operation.fetch(TFetchOrientation.FETCH_FIRST, 1));
             verify(rows, never()).enumerator();
+            assertSame(rows, result.getEnumerable());
             SqlOperation.ResultPage first = operation.fetch(TFetchOrientation.FETCH_NEXT, 1);
+            assertNull(result.getEnumerable());
             assertEquals(List.of("one"), first.rows().getColumns().get(0).getStringVal().getValues());
             assertTrue(first.hasMoreRows());
             verify(cursor, times(2)).moveNext();

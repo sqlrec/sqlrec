@@ -45,31 +45,27 @@ public class IfBindable extends BindableInterface {
             boolean timein,
             List<RelDataTypeField> existingCacheFields
     ) {
-        if (thenClause instanceof IfBindable || elseClause instanceof IfBindable) {
-            throw new RuntimeException("if statement cannot be nested in then or else clause");
-        }
         this.condition = condition;
         this.thenClause = thenClause;
         this.elseClause = elseClause;
         this.timein = timein;
 
-        if (timein && elseClause == null) {
-            throw new RuntimeException("must contain else clause when in timein mode");
-        }
-        boolean thenReturns = thenClause.containsReturn();
-        boolean thenIsCache = thenClause instanceof CacheTableBindable;
-        checkBranches(thenReturns, thenIsCache);
+        checkBranches();
         returnDataFields = mergeReturnFields();
-        if (timein && !thenIsCache && !thenReturns) {
-            throw new RuntimeException("timein mode only supports cache statement in then clause");
-        }
-        cacheTableDataFields = thenIsCache ? mergeCacheFields(existingCacheFields) : null;
+        cacheTableDataFields = thenClause instanceof CacheTableBindable ? mergeCacheFields(existingCacheFields) : null;
     }
 
-    private void checkBranches(boolean thenReturns, boolean thenIsCache) {
+    private void checkBranches() {
+        if (thenClause instanceof IfBindable || elseClause instanceof IfBindable) {
+            throw new RuntimeException("if statement cannot be nested in then or else clause");
+        }
         if (elseClause == null) {
+            if (timein) {
+                throw new RuntimeException("must contain else clause when in timein mode");
+            }
             return;
         }
+        boolean thenReturns = thenClause.containsReturn();
         if (thenReturns != elseClause.containsReturn()) {
             throw new RuntimeException(
                     "IF with RETURN must either omit ELSE or return from both THEN and ELSE branches"
@@ -78,10 +74,14 @@ public class IfBindable extends BindableInterface {
         if (thenReturns) {
             return;
         }
+        boolean thenIsCache = thenClause instanceof CacheTableBindable;
         boolean elseIsCache = elseClause instanceof CacheTableBindable;
         if (thenIsCache != elseIsCache) {
             throw new RuntimeException(
                     "thenClause and elseClause must be both cache statements or both non-cache statements");
+        }
+        if (timein && !thenIsCache) {
+            throw new RuntimeException("TIMEIN requires CACHE or RETURN in both branches");
         }
         if (thenIsCache && !thenClause.getCacheTableName().equals(elseClause.getCacheTableName())) {
             throw new RuntimeException("thenClause and elseClause must have the same table name");
@@ -113,11 +113,8 @@ public class IfBindable extends BindableInterface {
 
     @Override
     public Enumerable<Object[]> bind(ExecuteContextImpl context) {
-        if (timein) {
-            return bindWithTimein(context);
-        } else {
-            return bindWithCondition(context);
-        }
+        Object value = getSingleConditionValue(context);
+        return timein ? bindWithTimein(context, value) : bindWithCondition(context, value);
     }
 
     private Object getSingleConditionValue(ExecuteContextImpl context) {
@@ -134,20 +131,14 @@ public class IfBindable extends BindableInterface {
         return row[0];
     }
 
-    private Enumerable<Object[]> bindWithCondition(ExecuteContextImpl context) {
-        Object value = getSingleConditionValue(context);
-
-        boolean conditionValue = false;
-        if (value != null) {
-            if (!(value instanceof Boolean)) {
-                throw new RuntimeException("condition must return a boolean value");
-            }
-            conditionValue = (Boolean) value;
+    private Enumerable<Object[]> bindWithCondition(ExecuteContextImpl context, Object value) {
+        if (value != null && !(value instanceof Boolean)) {
+            throw new IllegalArgumentException("condition must return a boolean value");
         }
+        boolean matched = Boolean.TRUE.equals(value);
+        BindableInterface selectedClause = matched ? thenClause : elseClause;
 
-        BindableInterface selectedClause = conditionValue ? thenClause : elseClause;
-
-        Tags tags = MetricsUtils.createTags(context.getVariables(), "name", getName(), "branch", conditionValue ? "then" : "else");
+        Tags tags = MetricsUtils.createTags(context.getVariables(), "name", getName(), "branch", matched ? "then" : "else");
         MetricsUtils.getCompositeMeterRegistry()
                 .counter(Consts.METRICS_IF_CACHE_BRANCH, tags)
                 .increment();
@@ -163,20 +154,15 @@ public class IfBindable extends BindableInterface {
         return Linq4j.emptyEnumerable();
     }
 
-    private Enumerable<Object[]> bindWithTimein(ExecuteContextImpl context) {
-        if (elseClause == null) {
-            throw new RuntimeException("elseClause must exist when timein is set");
-        }
-
-        Object value = getSingleConditionValue(context);
-        if (!(value instanceof Number)) {
+    private Enumerable<Object[]> bindWithTimein(ExecuteContextImpl context, Object value) {
+        if (!(value instanceof Number number)) {
             throw new RuntimeException("condition must return a numeric value for timein mode");
         }
 
         if (context.isCancelled()) {
             throw new RuntimeException("if node " + getName() + " cancelled");
         }
-        long timeout = ((Number) value).longValue();
+        long timeout = number.longValue();
         if (timeout <= 0) {
             recordTimeinOutcome(context, "direct");
             return elseClause.bind(context);
@@ -254,10 +240,6 @@ public class IfBindable extends BindableInterface {
         return collectBranchNames(BindableInterface::getWriteTables);
     }
 
-    public CalciteBindable getCondition() {
-        return condition;
-    }
-
     public BindableInterface getThenClause() {
         return thenClause;
     }
@@ -266,17 +248,12 @@ public class IfBindable extends BindableInterface {
         return elseClause;
     }
 
-    public boolean isTimein() {
-        return timein;
-    }
-
+    @Override
     public String getCacheTableName() {
-        if (thenClause instanceof CacheTableBindable) {
-            return thenClause.getCacheTableName();
-        }
-        return super.getCacheTableName();
+        return thenClause.getCacheTableName();
     }
 
+    @Override
     public List<RelDataTypeField> getCacheTableDataFields() {
         return cacheTableDataFields;
     }

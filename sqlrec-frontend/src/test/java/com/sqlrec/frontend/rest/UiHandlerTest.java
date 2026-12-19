@@ -1,6 +1,7 @@
 package com.sqlrec.frontend.rest;
 
 import com.sqlrec.db.MetadataAccess;
+import com.sqlrec.db.MetadataAccessFactory;
 import io.netty.handler.codec.http.FullHttpResponse;
 import io.netty.handler.codec.http.HttpResponseStatus;
 import org.junit.jupiter.api.Test;
@@ -18,12 +19,29 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.mockStatic;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 class UiHandlerTest {
     private static final Pattern SCRIPT_PATH = Pattern.compile("/ui/static/[^\"]+\\.js");
+
+    @Test
+    void missingFunctionDagReturnsNotFound() throws Exception {
+        var metadata = mock(MetadataAccess.class);
+        var handler = new UiHandler(metadata, getClass().getClassLoader());
+        try (var factory = mockStatic(MetadataAccessFactory.class)) {
+            factory.when(MetadataAccessFactory::getInstance).thenReturn(metadata);
+            var response = handler.handleRequest("/ui/api/functions-dag/missing_dag_function");
+            try {
+                assertEquals(HttpResponseStatus.NOT_FOUND, response.status());
+                verify(metadata).getSqlFunction("missing_dag_function");
+            } finally {
+                response.release();
+            }
+        }
+    }
 
     @Test
     void cachedAssetsAreLoadedOnceAndResponsesHaveIndependentContent() throws Exception {

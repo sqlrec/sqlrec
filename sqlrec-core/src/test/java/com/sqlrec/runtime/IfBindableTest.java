@@ -535,7 +535,7 @@ public class IfBindableTest {
                 "IF TIMEIN (SELECT 1000) THEN (SELECT * FROM myTable) ELSE (SELECT * FROM myTable)"
         );
         sqlTestCase.expectedException = new RuntimeException(
-                "timein mode only supports cache statement in then clause");
+                "TIMEIN requires CACHE or RETURN in both branches");
         sqlTestCase.test(schema);
     }
 

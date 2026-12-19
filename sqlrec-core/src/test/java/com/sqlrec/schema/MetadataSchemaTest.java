@@ -121,18 +121,18 @@ class MetadataSchemaTest {
             factories.when(() -> TableFactoryUtils.getTableFromHmsTable(reordered)).thenReturn(newTable);
 
             var compiler = new CompileManager();
-            var cached = compiler.getSqlFunction(functionName);
+            var cached = compiler.requireSqlFunction(functionName);
             schema.invalidateMetadata();
             schema.getTable("items");
             awaitCacheRefresh();
-            assertSame(cached, compiler.getSqlFunction(functionName));
+            assertSame(cached, compiler.requireSqlFunction(functionName));
 
             when(metadata.getTables(database)).thenReturn(List.of(reordered));
             schema.invalidateMetadata();
             assertSame(newTable, schema.getTable("items"));
             awaitCacheRefresh();
 
-            var recompiled = compiler.getSqlFunction(functionName);
+            var recompiled = compiler.requireSqlFunction(functionName);
             assertNotSame(cached, recompiled);
             assertArrayEquals(new Object[]{5}, recompiled.bind(new ExecuteContextImpl(root)).single());
 
@@ -140,7 +140,7 @@ class MetadataSchemaTest {
             schema.invalidateMetadata();
             assertNull(schema.getTable("items"));
             awaitCacheRefresh();
-            assertThrows(Exception.class, () -> compiler.getSqlFunction(functionName));
+            assertThrows(Exception.class, () -> compiler.requireSqlFunction(functionName));
             verify(metadata, times(3)).getSqlFunction(functionName);
         } finally {
             SqlFunctionCache.invalidateAll();

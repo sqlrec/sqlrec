@@ -209,7 +209,7 @@ class CallSqlFunctionBindableTest {
         assertEquals(name, function.getName());
 
         for (int value : List.of(7, 9)) {
-            SqlFunctionBindable cached = new CompileManager().getSqlFunction(name);
+            SqlFunctionBindable cached = new CompileManager().requireSqlFunction(name);
             assertSame(function, cached);
             var call = new CallSqlFunctionBindable(List.of("source"), cached);
             CalciteSchema schema = ConcurrentCalciteSchema.createRootSchema();

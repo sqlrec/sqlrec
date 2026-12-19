@@ -47,7 +47,6 @@ import static org.junit.jupiter.api.Assertions.assertNotSame;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertSame;
-import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class SqlFunctionCacheTest {
     private MetadataAccess savedMetadataAccess;
@@ -82,6 +81,30 @@ class SqlFunctionCacheTest {
     }
 
     @Test
+    void lookupDistinguishesMissingDefinitionsFromBrokenDependencies() throws Exception {
+        var manager = new CompileManager(newRefreshCache(new ManualTicker(), Runnable::run));
+        assertNull(manager.findSqlFunction("child_fn"));
+        putFunction("parent_fn", List.of("create sql function parent_fn", "return call child_fn()"));
+
+        var failure = assertThrows(IllegalArgumentException.class, () -> manager.findSqlFunction("parent_fn"));
+        assertEquals("SQL function not found: child_fn", failure.getMessage());
+
+        putFunction("child_fn", 1);
+        assertSame(manager.findSqlFunction("PARENT_FN"), manager.requireSqlFunction("parent_fn"));
+    }
+
+    @Test
+    void missingLikeTemplateFailsEvenWhenTheCalleeExists() {
+        var manager = new CompileManager(newRefreshCache(new ManualTicker(), Runnable::run));
+        putFunction("child_fn", 1);
+        putFunction("parent_fn", List.of("create sql function parent_fn",
+                "return call child_fn() like function 'missing_template'"));
+
+        var failure = assertThrows(IllegalArgumentException.class, () -> manager.findSqlFunction("parent_fn"));
+        assertEquals("SQL function not found: missing_template", failure.getMessage());
+    }
+
+    @Test
     void refreshReturnsCurrentValueThenReplacesItAndRecordsMetrics() throws Exception {
         putFunction("refresh_me", 1);
         ManualTicker ticker = new ManualTicker();
@@ -91,16 +114,16 @@ class SqlFunctionCacheTest {
         SimpleMeterRegistry metrics = new SimpleMeterRegistry();
         MetricsUtils.getCompositeMeterRegistry().add(metrics);
         try {
-            SqlFunctionBindable original = manager.getSqlFunction("refresh_me");
+            SqlFunctionBindable original = manager.requireSqlFunction("refresh_me");
             executor.runAll();
             putFunction("refresh_me", 2);
             ticker.advance(Duration.ofMillis(1100));
 
-            assertSame(original, manager.getSqlFunction("REFRESH_ME"));
+            assertSame(original, manager.requireSqlFunction("REFRESH_ME"));
             assertEquals(1, executor.size());
 
             executor.runAll();
-            SqlFunctionBindable refreshed = manager.getSqlFunction("refresh_me");
+            SqlFunctionBindable refreshed = manager.requireSqlFunction("refresh_me");
             assertNotSame(original, refreshed);
             assertEquals(2, executeScalar(refreshed));
 
@@ -126,16 +149,16 @@ class SqlFunctionCacheTest {
         Cache<String, SqlFunctionBindable> cache = newRefreshCache(ticker, executor);
         CompileManager manager = new CompileManager(cache);
 
-        SqlFunctionBindable originalParent = manager.getSqlFunction("parent");
+        SqlFunctionBindable originalParent = manager.requireSqlFunction("parent");
         executor.runAll();
         assertEquals(1, executeScalar(originalParent));
         putFunction("child", 2);
         ticker.advance(Duration.ofMillis(1100));
 
-        assertSame(originalParent, manager.getSqlFunction("parent"));
+        assertSame(originalParent, manager.requireSqlFunction("parent"));
         executor.runAll();
 
-        SqlFunctionBindable refreshedParent = manager.getSqlFunction("parent");
+        SqlFunctionBindable refreshedParent = manager.requireSqlFunction("parent");
         assertNotSame(originalParent, refreshedParent);
         assertEquals(2, executeScalar(refreshedParent));
     }
@@ -148,17 +171,18 @@ class SqlFunctionCacheTest {
         Cache<String, SqlFunctionBindable> cache = newRefreshCache(ticker, executor);
         CompileManager manager = new CompileManager(cache);
 
-        SqlFunctionBindable original = manager.getSqlFunction("deleted");
+        SqlFunctionBindable original = manager.requireSqlFunction("deleted");
         executor.runAll();
         metadataAccess.deleteSqlFunction("deleted");
         ticker.advance(Duration.ofMillis(1100));
 
-        assertSame(original, manager.getSqlFunction("deleted"));
+        assertSame(original, manager.requireSqlFunction("deleted"));
         executor.runAll();
 
         assertNull(cache.getIfPresent("deleted"));
-        Exception failure = assertThrows(Exception.class, () -> manager.getSqlFunction("deleted"));
-        assertTrue(failure.getMessage().contains("function not fund"));
+        assertNull(manager.findSqlFunction("DELETED"));
+        var failure = assertThrows(IllegalArgumentException.class, () -> manager.requireSqlFunction("DELETED"));
+        assertEquals("SQL function not found: deleted", failure.getMessage());
     }
 
     @Test
@@ -172,21 +196,21 @@ class SqlFunctionCacheTest {
         SimpleMeterRegistry metrics = new SimpleMeterRegistry();
         MetricsUtils.getCompositeMeterRegistry().add(metrics);
         try {
-            SqlFunctionBindable original = manager.getSqlFunction("invalid");
+            SqlFunctionBindable original = manager.requireSqlFunction("invalid");
             executor.runAll();
             putFunction("invalid", List.of("not valid SQL"));
             ticker.advance(Duration.ofMillis(1100));
 
-            assertSame(original, manager.getSqlFunction("invalid"));
+            assertSame(original, manager.requireSqlFunction("invalid"));
             executor.runAll();
             assertSame(original, cache.getIfPresent("invalid"));
 
             ticker.advance(Duration.ofMillis(500));
-            assertSame(original, manager.getSqlFunction("invalid"));
+            assertSame(original, manager.requireSqlFunction("invalid"));
             assertEquals(0, executor.size());
 
             ticker.advance(Duration.ofMillis(600));
-            assertSame(original, manager.getSqlFunction("invalid"));
+            assertSame(original, manager.requireSqlFunction("invalid"));
             assertEquals(1, executor.size());
 
             Timer duration = metrics.find(Consts.METRICS_FUNCTION_UPDATE_DURATION)

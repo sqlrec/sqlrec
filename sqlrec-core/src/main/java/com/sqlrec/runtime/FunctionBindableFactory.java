@@ -53,11 +53,7 @@ final class FunctionBindableFactory {
         }
 
         String functionName = SchemaUtils.getValueOfStringLiteral(likeFunction);
-        SqlFunctionBindable bindable = compileManager.getSqlFunction(functionName);
-        if (bindable == null) {
-            throw new RuntimeException("like function not found: " + functionName);
-        }
-        return bindable.getReturnDataFields();
+        return compileManager.requireSqlFunction(functionName).getReturnDataFields();
     }
 
     static BindableInterface createByName(
@@ -74,10 +70,7 @@ final class FunctionBindableFactory {
                     functionName, javaFunction, inputs, returnFields, schema);
         }
 
-        SqlFunctionBindable sqlFunction = compileManager.getSqlFunction(functionName);
-        if (sqlFunction == null) {
-            throw new Exception("function not find: " + functionName);
-        }
+        SqlFunctionBindable sqlFunction = compileManager.requireSqlFunction(functionName);
         if (returnFields != null) {
             checkSqlReturnFields(functionName, returnFields, sqlFunction.getReturnDataFields());
         }

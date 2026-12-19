@@ -39,7 +39,9 @@ class ModelCompletionFutureTest {
             assertFalse(result.isCompleted());
             completion.complete(null);
             assertTrue(result.isCompleted());
-            assertNotNull(executor.executeSql("TRAIN"));
+            var table = executor.executeSql("TRAIN");
+            assertEquals("submitted", table.scan(null).single()[0]);
+            assertNull(result.getEnumerable());
             models.verify(() -> ModelManager.watchCheckpointCompletion(checkpoints), times(1));
             models.verifyNoMoreInteractions();
         } finally {
@@ -62,6 +64,7 @@ class ModelCompletionFutureTest {
             models.when(() -> ModelManager.watchCheckpointCompletion(checkpoints)).thenReturn(next);
             ModelSqlProcessResult pending = ModelSqlProcessResult.msg("submitted", "msg", checkpoints);
             pending.close();
+            assertNull(pending.takeRows());
             assertTrue(next.isCancelled());
         }
     }

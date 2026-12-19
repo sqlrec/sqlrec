@@ -50,7 +50,7 @@ public class RestFunctionExecutor {
 
     private static SqlFunctionBindable findFunction(String apiName) throws Exception {
         SqlApi api = SqlApiCache.get(apiName);
-        SqlFunctionBindable function = new CompileManager().getSqlFunction(api.getFunctionName());
+        SqlFunctionBindable function = new CompileManager().findSqlFunction(api.getFunctionName());
         if (function == null) {
             throw new IllegalStateException("function '" + api.getFunctionName()
                     + "' configured for API '" + apiName + "' was not found");

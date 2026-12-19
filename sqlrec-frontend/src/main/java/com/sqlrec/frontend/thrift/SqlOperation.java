@@ -79,10 +79,11 @@ public class SqlOperation implements AutoCloseable {
     private void readSqlRows(long maxRows) {
         try {
             if (!sqlCursorOpened) {
-                Enumerable<Object[]> rows = coreResult.getFields() == null
-                        ? RowTransformUtils.getMsgEnumerable("no output") : coreResult.getEnumerable();
+                var rows = coreResult.takeRows();
+                if (coreResult.getFields() == null) {
+                    rows = RowTransformUtils.getMsgEnumerable("no output");
+                }
                 sqlCursorOpened = true;
-                coreResult.setEnumerable(null);
                 sqlCursor = rows == null ? null : rows.enumerator();
             }
             // Look ahead one row for hasMoreRows. Keep the page until conversion succeeds.
@@ -183,7 +184,6 @@ public class SqlOperation implements AutoCloseable {
         closed = true;
         pendingSqlRows.clear();
         resultRows = null;
-        coreResult.setEnumerable(null);
         try {
             closeSqlCursor();
         } finally {

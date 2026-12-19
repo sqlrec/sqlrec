@@ -174,7 +174,16 @@ public class CompileManager {
         return new AssertBindable(selectBindable);
     }
 
-    public SqlFunctionBindable getSqlFunction(String functionName) throws Exception {
+    public SqlFunctionBindable requireSqlFunction(String functionName) throws Exception {
+        var function = findSqlFunction(functionName);
+        if (function == null) {
+            throw new IllegalArgumentException("SQL function not found: " + ResourceNames.normalize(functionName));
+        }
+        return function;
+    }
+
+    /** Only a missing definition returns null. Lookup and compilation failures propagate. */
+    public SqlFunctionBindable findSqlFunction(String functionName) throws Exception {
         String name = ResourceNames.normalize(functionName);
         SqlFunctionBindable cached = functionCache.getIfPresent(name);
         if (cached == null) {
@@ -191,7 +200,7 @@ public class CompileManager {
         MetadataAccess db = MetadataAccessFactory.getInstance();
         SqlFunction sqlFunction = db.getSqlFunction(functionName);
         if (sqlFunction == null) {
-            throw new Exception("function not fund : " + functionName);
+            return null;
         }
         List<String> sqlList = JsonUtils.parseStringList(sqlFunction.getSqlList());
         return compileAndCacheSqlFunction(functionName, sqlList);

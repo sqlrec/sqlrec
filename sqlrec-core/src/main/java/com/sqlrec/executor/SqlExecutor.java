@@ -234,7 +234,7 @@ public class SqlExecutor {
         if (!result.isCompleted()) {
             waitForCompletion(result, sql);
         }
-        return new CacheTable("result", result.getEnumerable(), result.getFields());
+        return new CacheTable("result", result.takeRows(), result.getFields());
     }
 
     private SqlProcessResult executeLocal(BindableInterface bindable) {

@@ -48,6 +48,7 @@ public class ModelSqlProcessResult extends SqlProcessResult {
 
     @Override
     public void close() {
+        super.close();
         completion.cancel(false);
     }
 }

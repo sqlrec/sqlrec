@@ -1,27 +1,26 @@
 package com.sqlrec.runtime;
 
+import com.google.common.collect.Lists;
 import com.sqlrec.common.config.SqlRecConfigs;
 import com.sqlrec.common.runtime.ExecuteContext;
-import com.sqlrec.utils.ExecutorServiceUtils;
 import com.sqlrec.common.schema.CacheTable;
 import com.sqlrec.schema.CalciteSchemaFactory;
 import com.sqlrec.sql.parser.SqlGetVariable;
-import com.sqlrec.utils.NodeUtils;
-import com.sqlrec.utils.SchemaUtils;
+import com.sqlrec.utils.ExecutorServiceUtils;
 import org.apache.calcite.jdbc.CalciteSchema;
 import org.apache.calcite.linq4j.Enumerable;
 import org.apache.calcite.linq4j.Linq4j;
-import org.apache.calcite.rel.type.RelDataTypeField;
 import org.apache.calcite.sql.SqlLiteral;
 import org.apache.calcite.sql.SqlNode;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.util.ArrayList;
-import java.util.Collections;
+import java.util.HashMap;
 import java.util.List;
-import java.util.concurrent.CompletableFuture;
+import java.util.Map;
 import java.util.concurrent.CancellationException;
+import java.util.concurrent.CompletableFuture;
 
 /** Executes one bindable once per partition and merges the successful results. */
 final class PartitionExecutor {
@@ -40,30 +39,42 @@ final class PartitionExecutor {
             BindableInterface bindable
     ) {
         CalciteSchema schema = context.getSchema();
-        CacheTable table = SchemaUtils.getCacheTable(tableName, schema);
-        List<RelDataTypeField> fields = table.getDataFields();
+        var input = schema.getTable(tableName, false);
+        if (input == null || !(input.getTable() instanceof CacheTable table)) {
+            throw new IllegalArgumentException("PARTITION BY requires a cache table: " + tableName);
+        }
         List<Object[]> rows = table.scan(null).into(new ArrayList<>());
-
+        int size = resolveSize(context);
+        // Non-positive SIZE runs once, even for an empty table.
+        var partitions = size > 0 ? Lists.partition(rows, size) : List.of(rows);
+        Map<String, CacheTable> shared = partitions.isEmpty() ? Map.of() : sharedTables(schema, input.name);
         ExecuteContextImpl partitionContext = context.child();
-        List<CompletableFuture<List<Object[]>>> futures = new ArrayList<>();
-        for (List<Object[]> partition : split(rows, resolveSize(context))) {
+        List<CompletableFuture<List<Object[]>>> futures = new ArrayList<>(partitions.size());
+        for (var partition : partitions) {
             futures.add(ExecutorServiceUtils.submit(() -> {
-                CalciteSchema partitionSchema = createSchema(schema, partition, fields);
-                ExecuteContextImpl child = partitionContext.child(partitionSchema);
-                try {
-                    if (child.isCancelled()) {
-                        throw new CancellationException("partition execution cancelled before start");
-                    }
-                    Enumerable<Object[]> result = bindable.bind(child);
-                    // Lazy failures also belong to this partition and cancel only its scope.
-                    return result == null ? List.of() : result.toList();
-                } catch (Throwable failure) {
-                    child.cancel();
-                    throw failure;
-                }
+                CalciteSchema partitionSchema = CalciteSchemaFactory.createCalciteSchema();
+                shared.forEach(partitionSchema::add);
+                // The local parameter name can differ from the table name seen by Java functions.
+                partitionSchema.add(input.name, new CacheTable(
+                        table.getTableName(), Linq4j.asEnumerable(partition), table.getDataFields()));
+                return executePartition(partitionContext.child(partitionSchema), bindable);
             }));
         }
         return merge(context, partitionContext, futures);
+    }
+
+    private static List<Object[]> executePartition(ExecuteContextImpl child, BindableInterface bindable) {
+        try {
+            if (child.isCancelled()) {
+                throw new CancellationException("partition execution cancelled before start");
+            }
+            var result = bindable.bind(child);
+            // Lazy failures also belong to this partition and cancel only its scope.
+            return result == null ? List.of() : result.toList();
+        } catch (Throwable failure) {
+            child.cancel();
+            throw failure;
+        }
     }
 
     private Enumerable<Object[]> merge(
@@ -113,26 +124,18 @@ final class PartitionExecutor {
         return Linq4j.asEnumerable(merged);
     }
 
-    private CalciteSchema createSchema(
-            CalciteSchema source,
-            List<Object[]> rows,
-            List<RelDataTypeField> fields
-    ) {
-        CalciteSchema result = CalciteSchemaFactory.createCalciteSchema();
-        for (String sourceTableName : source.getTableNames()) {
-            CalciteSchema.TableEntry entry = source.getTable(sourceTableName, false);
-            if (!(entry.getTable() instanceof CacheTable)) {
+    private static Map<String, CacheTable> sharedTables(CalciteSchema schema, String partitionName) {
+        Map<String, CacheTable> shared = new HashMap<>();
+        for (String name : schema.getTableNames()) {
+            if (name.equals(partitionName)) {
                 continue;
             }
-            if (NodeUtils.normalizeTableName(sourceTableName)
-                    .equals(NodeUtils.normalizeTableName(tableName))) {
-                result.add(sourceTableName,
-                        new CacheTable(sourceTableName, Linq4j.asEnumerable(rows), fields));
-            } else {
-                result.add(sourceTableName, entry.getTable());
+            var entry = schema.getTable(name, true);
+            if (entry != null && entry.getTable() instanceof CacheTable table) {
+                shared.put(name, table);
             }
         }
-        return result;
+        return shared;
     }
 
     private int resolveSize(ExecuteContext context) {
@@ -153,16 +156,5 @@ final class PartitionExecutor {
                     "Invalid partition size from variable '" + variableName + "': '" + value + "'",
                     exception);
         }
-    }
-
-    private static List<List<Object[]>> split(List<Object[]> rows, int size) {
-        if (size <= 0) {
-            return Collections.singletonList(rows);
-        }
-        List<List<Object[]>> partitions = new ArrayList<>();
-        for (int i = 0; i < rows.size(); i += size) {
-            partitions.add(rows.subList(i, Math.min(i + size, rows.size())));
-        }
-        return partitions;
     }
 }

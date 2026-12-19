@@ -58,7 +58,7 @@ public class SqlFunctionCompileIntegrationTest {
                     "create sql function " + first, "call " + second + "()", "return")));
             db.insertSqlFunction(SqlFunction.create(second, List.of(
                     "create sql function " + second, "call " + first + "()", "return")));
-            Exception failure = assertThrows(Exception.class, () -> new CompileManager().getSqlFunction(first));
+            Exception failure = assertThrows(Exception.class, () -> new CompileManager().requireSqlFunction(first));
             assertTrue(failure.getMessage().contains("circular dependency: " + first + " trace: " + first + "->" + second),
                     failure::toString);
         } finally {

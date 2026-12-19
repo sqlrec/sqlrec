@@ -45,7 +45,7 @@ final class UiApiService {
     }
 
     Map<String, Object> getFunctionDag(String functionName) throws Exception {
-        SqlFunctionBindable sqlFunctionBindable = new CompileManager().getSqlFunction(functionName);
+        SqlFunctionBindable sqlFunctionBindable = new CompileManager().findSqlFunction(functionName);
         if (sqlFunctionBindable == null) {
             return null;
         }

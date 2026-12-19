@@ -40,8 +40,8 @@ class ResourceNameCaseInsensitiveTest {
                 "cache table r as select 1 as a",
                 "return r"));
 
-        SqlFunctionBindable lower = compileManager.getSqlFunction("mixed_case_fun");
-        SqlFunctionBindable mixed = compileManager.getSqlFunction("MiXeD_cAsE_fUn");
+        SqlFunctionBindable lower = compileManager.requireSqlFunction("mixed_case_fun");
+        SqlFunctionBindable mixed = compileManager.requireSqlFunction("MiXeD_cAsE_fUn");
 
         assertSame(lower, mixed);
         assertEquals("mixed_case_fun", mixed.getName());

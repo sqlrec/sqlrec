@@ -97,6 +97,47 @@ class PartitionExecutorTest {
     }
 
     @Test
+    void partitionKeepsTheInputNameAndOtherBindingsOfTheSameTable() {
+        var original = new CacheTable("caller_table", Linq4j.asEnumerable(new Object[][]{{0}, {1}}), FIELDS);
+        schema.add("input", original);
+        schema.add("other", original);
+        var byAlias = new PartitionExecutor("INPUT", SqlLiteral.createExactNumeric("1", SqlParserPos.ZERO));
+        var source = new Source() {
+            @Override public Enumerable<Object[]> bind(ExecuteContextImpl context) {
+                var local = context.getSchema();
+                var part = (CacheTable) local.getTable("input", true).getTable();
+                assertEquals("caller_table", part.getTableName());
+                assertEquals(1, part.scan(null).count());
+                assertSame(original, local.getTable("other", true).getTable());
+                local.removeTable("other");
+                return part.scan(null);
+            }
+        };
+
+        var rows = byAlias.execute(context(false), source).toList();
+        assertEquals(List.of(0, 1), rows.stream().map(row -> row[0]).toList());
+        assertSame(original, schema.getTable("other", true).getTable());
+    }
+
+    @Test
+    void emptyInputRunsOnlyForNonPositiveSize() {
+        schema.add("input", new CacheTable("input", Linq4j.emptyEnumerable(), FIELDS));
+        var source = new Source() {
+            @Override public Enumerable<Object[]> bind(ExecuteContextImpl context) {
+                return Linq4j.singletonEnumerable(new Object[]{"called"});
+            }
+        };
+        assertTrue(executor.execute(context(false), source).toList().isEmpty());
+        var whole = new PartitionExecutor("input", SqlLiteral.createExactNumeric("0", SqlParserPos.ZERO));
+        assertEquals("called", whole.execute(context(false), source).single()[0]);
+
+        var cancelled = context(false);
+        cancelled.cancel();
+        var failure = assertThrows(RuntimeException.class, () -> executor.execute(cancelled, source));
+        assertInstanceOf(java.util.concurrent.CancellationException.class, failure.getCause());
+    }
+
+    @Test
     void partitionsRetainTheirInputSnapshotWhenTheOriginalListChanges() throws Exception {
         List<Object[]> inputRows = new ArrayList<>(List.of(new Object[]{0}, new Object[]{1}));
         schema.add("input", new CacheTable("input", Linq4j.asEnumerable(inputRows), FIELDS));
