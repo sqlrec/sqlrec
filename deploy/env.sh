@@ -1,4 +1,4 @@
-export SQLREC_VERSION="${SQLREC_VERSION:-0.1.23}"
+export SQLREC_VERSION="${SQLREC_VERSION:-0.2.0}"
 
 # Bootstrap
 # Resolve the sourced file without changing directories in zsh. An interactive
