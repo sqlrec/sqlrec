@@ -131,6 +131,16 @@ class PreparedTest(unittest.TestCase):
             if model == 'rocket_launching':
                 self.assertEqual(output_columns(model, tasks), {'click': 'probs_light'})
 
+    def test_catboost_parameters_use_documented_options(self):
+        for dataset in config.DATASETS:
+            with self.subTest(dataset=dataset):
+                definition = config.dataset_definition(dataset)
+                features, tasks = config.view_fields(definition, 'catboost')
+                params = config.model_parameters('catboost', features, tasks, None, None, environment(), dataset)
+                self.assertEqual(params['cb_iterations'], 100)
+                self.assertEqual(params['cb_depth'], 6)
+                self.assertTrue({'num_iterations', 'max_depth', 'l2_regularization'}.isdisjoint(params))
+
     def test_history_rates_are_opt_in_and_dssm_keeps_original_features(self):
         for dataset in config.DATASETS:
             definition = config.dataset_definition(dataset)

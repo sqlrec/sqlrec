@@ -28,7 +28,7 @@ MODEL_PARAMS = {
     'deepfm': dict(hidden_units='64,32'),
     'rocket_launching': dict(booster_hidden_units='64,32', light_hidden_units='32,16'),
     'mmoe': dict(num_expert=4, expert_hidden_units='64,32', task_hidden_units='16'),
-    'catboost': dict(objective='binary', num_iterations=100, max_depth=6, learning_rate=.05),
+    'catboost': dict(objective='binary', cb_iterations=100, cb_depth=6, learning_rate=.05),
     'lightgbm': dict(objective='binary', num_iterations=100, num_leaves=31, learning_rate=.05),
     'xgboost': dict(objective='binary', num_iterations=100, max_depth=6, learning_rate=.05),
 }
