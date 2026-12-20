@@ -55,8 +55,8 @@ final class PartitionExecutor {
                 CalciteSchema partitionSchema = CalciteSchemaFactory.createCalciteSchema();
                 shared.forEach(partitionSchema::add);
                 // The local parameter name can differ from the table name seen by Java functions.
-                partitionSchema.add(input.name, new CacheTable(
-                        table.getTableName(), Linq4j.asEnumerable(partition), table.getDataFields()));
+                partitionSchema.add(input.name, CacheTable.fromRows(
+                        table.getTableName(), partition, table.getDataFields()));
                 return executePartition(partitionContext.child(partitionSchema), bindable);
             }));
         }

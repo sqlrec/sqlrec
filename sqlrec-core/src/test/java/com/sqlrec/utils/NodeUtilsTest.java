@@ -5,6 +5,8 @@ import com.sqlrec.sql.parser.SqlRecSqlParser;
 import org.apache.calcite.jdbc.CalciteSchema;
 import org.apache.calcite.plan.RelOptSchema;
 import org.apache.calcite.plan.RelOptTable;
+import org.apache.calcite.rel.RelNode;
+import org.apache.calcite.rel.core.Union;
 import org.apache.calcite.schema.FilterableTable;
 import org.apache.calcite.schema.impl.AbstractSchema;
 import org.apache.calcite.sql.SqlNode;
@@ -17,6 +19,34 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
 public class NodeUtilsTest {
+
+    @Test
+    void hasUnionRootFollowsSingleInputNodes() {
+        Union union = mock(Union.class);
+        RelNode project = mock(RelNode.class);
+        RelNode sort = mock(RelNode.class);
+        when(project.getInputs()).thenReturn(List.of(union));
+        when(sort.getInputs()).thenReturn(List.of(project));
+
+        assertTrue(NodeUtils.hasUnionRoot(union));
+        assertTrue(NodeUtils.hasUnionRoot(sort));
+    }
+
+    @Test
+    void hasUnionRootIgnoresUnionInJoinBranch() {
+        RelNode join = mock(RelNode.class);
+        Union union = mock(Union.class);
+        RelNode scan = mock(RelNode.class);
+        when(join.getInputs()).thenReturn(List.of(union, scan));
+
+        assertFalse(NodeUtils.hasUnionRoot(join));
+    }
+
+    @Test
+    void hasUnionRootReturnsFalseForNullOrLeaf() {
+        assertFalse(NodeUtils.hasUnionRoot(null));
+        assertFalse(NodeUtils.hasUnionRoot(mock(RelNode.class)));
+    }
 
     @Test
     public void testGetTableFromSqlNodeWithNull() {

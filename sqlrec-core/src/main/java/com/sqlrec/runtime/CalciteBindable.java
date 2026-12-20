@@ -5,7 +5,6 @@ import com.sqlrec.utils.NodeUtils;
 import org.apache.calcite.linq4j.Enumerable;
 import org.apache.calcite.linq4j.Linq4j;
 import org.apache.calcite.rel.RelNode;
-import org.apache.calcite.rel.core.Union;
 import org.apache.calcite.rel.type.RelDataTypeField;
 import org.apache.calcite.runtime.Bindable;
 
@@ -36,7 +35,7 @@ public class CalciteBindable extends BindableInterface {
         this.parameters = parameters;
         this.bindable = bindable;
         this.outputFields = outputFields;
-        this.union = hasUnionRoot(bestExp);
+        this.union = NodeUtils.hasUnionRoot(bestExp);
         this.tables = NodeUtils.tableAccess(bestExp);
         this.logicalPlan = logicalPlan;
         this.physicalPlan = physicalPlan;
@@ -72,21 +71,6 @@ public class CalciteBindable extends BindableInterface {
     @Override
     public boolean isUnionSql() {
         return union;
-    }
-
-    // A sort or projection can wrap a UNION. Never descend into one side of a join.
-    private static boolean hasUnionRoot(RelNode current) {
-        while (current != null) {
-            if (current instanceof Union) {
-                return true;
-            }
-            List<RelNode> inputs = current.getInputs();
-            if (inputs.size() != 1) {
-                return false;
-            }
-            current = inputs.getFirst();
-        }
-        return false;
     }
 
     public String getLogicalPlan() {

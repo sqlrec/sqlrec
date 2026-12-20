@@ -8,14 +8,11 @@ import io.fabric8.kubernetes.api.model.EnvVarBuilder;
 import io.fabric8.kubernetes.api.model.Quantity;
 import io.fabric8.kubernetes.api.model.apps.Deployment;
 import io.fabric8.kubernetes.api.model.Service;
-import io.fabric8.kubernetes.api.model.ServiceBuilder;
 import io.fabric8.kubernetes.api.model.batch.v1.Job;
-import io.fabric8.kubernetes.api.model.batch.v1.JobBuilder;
 import io.fabric8.kubernetes.client.utils.Serialization;
 import org.apache.commons.lang3.StringUtils;
 
 import java.util.ArrayList;
-import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -65,24 +62,8 @@ public class TzrecK8sYamlUtils extends K8sYamlBuilder {
     }
 
     public static String createHeadlessServiceYaml(String jobName, String serviceName, int masterPort) {
-        Map<String, String> selector = new HashMap<>();
-        selector.put("job-name", jobName);
-
-        Service service = new ServiceBuilder()
-                .withNewMetadata()
-                    .withName(serviceName)
-                .endMetadata()
-                .withNewSpec()
-                    .withClusterIP("None")
-                    .withSelector(selector)
-                    .addNewPort()
-                        .withName("torch-distributed")
-                        .withPort(masterPort)
-                        .withNewTargetPort(masterPort)
-                    .endPort()
-                .endSpec()
-                .build();
-
+        Service service = createService(serviceName, masterPort, "torch-distributed", "job-name", jobName);
+        service.getSpec().setClusterIP("None");
         return Serialization.asYaml(service);
     }
 
@@ -98,48 +79,20 @@ public class TzrecK8sYamlUtils extends K8sYamlBuilder {
         String image = Config.IMAGE.getValue(params) + ":" + Config.VERSION.getValue(params);
 
         List<EnvVar> envVars = new ArrayList<>();
-        envVars.add(new EnvVarBuilder().withName("JOB_NAME").withValue(jobName).build());
-        envVars.add(new EnvVarBuilder().withName("SERVICE_NAME").withValue(serviceName).build());
-        envVars.add(new EnvVarBuilder().withName("MASTER_PORT").withValue(String.valueOf(masterPort)).build());
-        envVars.add(new EnvVarBuilder().withName("NNODES").withValue(String.valueOf(nnodes)).build());
-        envVars.add(new EnvVarBuilder().withName("NPROC_PER_NODE").withValue(String.valueOf(nprocPerNode)).build());
+        envVars.add(envVar("JOB_NAME", jobName));
+        envVars.add(envVar("SERVICE_NAME", serviceName));
+        envVars.add(envVar("MASTER_PORT", String.valueOf(masterPort)));
+        envVars.add(envVar("NNODES", String.valueOf(nnodes)));
+        envVars.add(envVar("NPROC_PER_NODE", String.valueOf(nprocPerNode)));
         envVars.addAll(buildRuntimeEnvVars(params));
 
-        Job job = new JobBuilder()
-                .withNewMetadata()
-                    .withName(jobName)
-                .endMetadata()
-                .withNewSpec()
-                    .withCompletions(nnodes)
-                    .withParallelism(nnodes)
-                    .withCompletionMode("Indexed")
-                    .withBackoffLimit(nnodes > 1 ? 0 : 1)
-                    .withNewTemplate()
-                        .withNewSpec()
-                            .withSubdomain(serviceName)
-                            .addNewContainer()
-                                .withName("tzrec-job")
-                                .withImage(image)
-                                .withCommand("bash", Config.SHELL_DIR + "/" + Config.START_SHELL_NAME)
-                                .withResources(buildResourceRequirements(params))
-                                .withEnv(envVars)
-                                .addNewVolumeMount()
-                                    .withName("config-volume")
-                                    .withMountPath(Config.SHELL_DIR)
-                                .endVolumeMount()
-                            .endContainer()
-                            .addNewVolume()
-                                .withName("config-volume")
-                                .withNewConfigMap()
-                                    .withName(configMapName)
-                                .endConfigMap()
-                            .endVolume()
-                            .withRestartPolicy("Never")
-                        .endSpec()
-                    .endTemplate()
-                .endSpec()
-                .build();
-
+        Job job = createJob(jobName, configMapName, "tzrec-job", image, envVars, params);
+        var spec = job.getSpec();
+        spec.setCompletions(nnodes);
+        spec.setParallelism(nnodes);
+        spec.setCompletionMode("Indexed");
+        spec.setBackoffLimit(nnodes > 1 ? 0 : 1);
+        spec.getTemplate().getSpec().setSubdomain(serviceName);
         return Serialization.asYaml(job);
     }
 
@@ -166,19 +119,23 @@ public class TzrecK8sYamlUtils extends K8sYamlBuilder {
         return Serialization.asYaml(deployment);
     }
 
+    private static EnvVar envVar(String name, String value) {
+        return new EnvVarBuilder().withName(name).withValue(value).build();
+    }
+
     /**
      * TZRec runtime env vars shared by both the training Job and the serving Deployment.
      */
     private static List<EnvVar> buildRuntimeEnvVars(Map<String, String> params) {
         List<EnvVar> variables = new ArrayList<>(List.of(
-                new EnvVarBuilder().withName("USE_FSSPEC").withValue(Config.USE_FSSPEC.getValue(params)).build(),
-                new EnvVarBuilder().withName("USE_SPAWN_MULTI_PROCESS").withValue(Config.USE_SPAWN_MULTI_PROCESS.getValue(params)).build(),
-                new EnvVarBuilder().withName("USE_FARM_HASH_TO_BUCKETIZE").withValue(Config.USE_FARM_HASH_TO_BUCKETIZE.getValue(params)).build()
+                envVar("USE_FSSPEC", Config.USE_FSSPEC.getValue(params)),
+                envVar("USE_SPAWN_MULTI_PROCESS", Config.USE_SPAWN_MULTI_PROCESS.getValue(params)),
+                envVar("USE_FARM_HASH_TO_BUCKETIZE", Config.USE_FARM_HASH_TO_BUCKETIZE.getValue(params))
         ));
         Integer seed = Config.RANDOM_SEED.getValueOrNull(params);
         if (seed != null) {
-            variables.add(new EnvVarBuilder().withName("TORCH_MANUAL_SEED").withValue(seed.toString()).build());
-            variables.add(new EnvVarBuilder().withName("NUMPY_MANUAL_SEED").withValue(seed.toString()).build());
+            variables.add(envVar("TORCH_MANUAL_SEED", seed.toString()));
+            variables.add(envVar("NUMPY_MANUAL_SEED", seed.toString()));
         }
         return variables;
     }

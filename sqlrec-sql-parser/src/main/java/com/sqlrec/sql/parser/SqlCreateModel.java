@@ -60,10 +60,7 @@ public class SqlCreateModel extends SqlCreate implements SqlRecStatement {
             SqlUnparseUtils.unparseIndentedList(writer, fieldList, leftPrec, rightPrec);
             writer.setNeedWhitespace(true);
         }
-        if (propertyList != null && propertyList.size() > 0) {
-            writer.keyword("WITH");
-            SqlUnparseUtils.unparseIndentedList(writer, propertyList, leftPrec, rightPrec);
-        }
+        SqlUnparseUtils.unparseWithProperties(writer, propertyList, leftPrec, rightPrec);
     }
 
     @Override

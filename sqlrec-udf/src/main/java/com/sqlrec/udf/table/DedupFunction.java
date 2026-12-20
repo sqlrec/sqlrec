@@ -3,7 +3,6 @@ package com.sqlrec.udf.table;
 import com.sqlrec.common.schema.CacheTable;
 import com.sqlrec.common.utils.DataTypeUtils;
 import org.apache.calcite.linq4j.Enumerable;
-import org.apache.calcite.linq4j.Linq4j;
 
 import java.util.ArrayList;
 import java.util.HashSet;
@@ -62,7 +61,7 @@ public class DedupFunction {
                 }
             }
         }
-        return new CacheTable("dedup_output", Linq4j.asEnumerable(result), input.getDataFields());
+        return CacheTable.fromRows("dedup_output", result, input.getDataFields());
     }
 
     private static void requireInput(CacheTable input) {

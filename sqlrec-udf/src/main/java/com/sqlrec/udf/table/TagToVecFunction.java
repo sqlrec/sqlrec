@@ -4,7 +4,6 @@ import com.sqlrec.common.schema.CacheTable;
 import com.sqlrec.common.schema.FieldSchema;
 import com.sqlrec.common.utils.RowTransformUtils;
 import com.sqlrec.common.utils.DataTypeUtils;
-import org.apache.calcite.linq4j.Linq4j;
 import org.apache.calcite.rel.type.RelDataTypeField;
 
 import java.util.*;
@@ -34,7 +33,7 @@ public class TagToVecFunction {
 
         List<Object[]> rows = RowTransformUtils.materializeRows(input);
         if (rows.isEmpty()) {
-            return new CacheTable("output", Linq4j.asEnumerable(Collections.emptyList()), newDataFields);
+            return CacheTable.fromRows("output", Collections.emptyList(), newDataFields);
         }
 
         // collect all unique tags, preserving insertion order
@@ -61,7 +60,7 @@ public class TagToVecFunction {
             newData.add(RowTransformUtils.appendValue(row, Arrays.asList(vec)));
         }
 
-        return new CacheTable("output", Linq4j.asEnumerable(newData), newDataFields);
+        return CacheTable.fromRows("output", newData, newDataFields);
     }
 
     private List<String> extractTags(Object tagValue) {

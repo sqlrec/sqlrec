@@ -3,7 +3,6 @@ package com.sqlrec.udf.table;
 import com.sqlrec.common.runtime.ReadonlyContext;
 import com.sqlrec.common.schema.CacheTable;
 import com.sqlrec.common.utils.DataTypeUtils;
-import org.apache.calcite.linq4j.Linq4j;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -22,7 +21,7 @@ public class GetVariablesFunction {
             data.add(new Object[]{entry.getKey(), entry.getValue()});
         }
 
-        return new CacheTable("variables", Linq4j.asEnumerable(data),
+        return CacheTable.fromRows("variables", data,
                 DataTypeUtils.getStringTypeFieldList(List.of("key", "value")));
     }
 }

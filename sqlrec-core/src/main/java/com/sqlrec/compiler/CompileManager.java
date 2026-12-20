@@ -102,11 +102,11 @@ public class CompileManager {
     }
 
     private ReturnBindable compileTableReturn(String tableName, CalciteSchema schema) throws Exception {
-        CalciteSchema.TableEntry tableEntry = schema.getTable(tableName, false);
-        if (tableEntry == null) {
+        var table = SchemaUtils.getTableObj(schema, tableName);
+        if (table == null) {
             throw new Exception("return table not found: " + tableName);
         }
-        if (!(tableEntry.getTable() instanceof CacheTable cacheTable)) {
+        if (!(table instanceof CacheTable cacheTable)) {
             throw new Exception("return table is not cache table");
         }
         return new ReturnBindable(tableName, cacheTable.getDataFields());

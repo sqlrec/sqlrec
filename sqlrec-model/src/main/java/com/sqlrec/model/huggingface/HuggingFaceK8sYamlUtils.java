@@ -1,11 +1,10 @@
 package com.sqlrec.model.huggingface;
 
+import com.sqlrec.common.config.ConfigOption;
 import com.sqlrec.common.model.ModelConf;
 import com.sqlrec.common.model.ServiceConf;
 import com.sqlrec.model.common.K8sYamlBuilder;
 import com.sqlrec.model.common.ModelConfigBase;
-import io.fabric8.kubernetes.api.model.ConfigMap;
-import io.fabric8.kubernetes.api.model.ConfigMapBuilder;
 import io.fabric8.kubernetes.api.model.Container;
 import io.fabric8.kubernetes.api.model.EnvVar;
 import io.fabric8.kubernetes.api.model.EnvVarBuilder;
@@ -14,7 +13,6 @@ import io.fabric8.kubernetes.api.model.IntOrString;
 import io.fabric8.kubernetes.api.model.ProbeBuilder;
 import io.fabric8.kubernetes.api.model.Quantity;
 import io.fabric8.kubernetes.api.model.ResourceRequirementsBuilder;
-import io.fabric8.kubernetes.api.model.SecretKeySelectorBuilder;
 import io.fabric8.kubernetes.api.model.VolumeBuilder;
 import io.fabric8.kubernetes.api.model.VolumeMountBuilder;
 import io.fabric8.kubernetes.api.model.apps.Deployment;
@@ -24,15 +22,13 @@ import org.apache.commons.lang3.StringUtils;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
-import java.util.ArrayList;
 import java.util.HexFormat;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
 /** Kubernetes resources for snapshot download jobs and Transformers services. */
 public class HuggingFaceK8sYamlUtils extends K8sYamlBuilder {
-    private static final String CONFIG_VOLUME = "config-volume";
-
     private HuggingFaceK8sYamlUtils() {
     }
 
@@ -44,20 +40,7 @@ public class HuggingFaceK8sYamlUtils extends K8sYamlBuilder {
     }
 
     static String createTrainJobYaml(String jobName, String configMapName, Map<String, String> params) {
-        List<EnvVar> env = new ArrayList<>();
-        String secretName = Config.HF_TOKEN_SECRET.getValueOrNull(params);
-        if (StringUtils.isNotBlank(secretName)) {
-            env.add(new EnvVarBuilder()
-                    .withName("HF_TOKEN")
-                    .withNewValueFrom()
-                        .withSecretKeyRef(new SecretKeySelectorBuilder()
-                                .withName(secretName)
-                                .withKey(Config.HF_TOKEN_SECRET_KEY.getValue(params))
-                                .withOptional(false)
-                                .build())
-                    .endValueFrom()
-                    .build());
-        }
+        List<EnvVar> env = secretEnv("HF_TOKEN", Config.HF_TOKEN_SECRET, Config.HF_TOKEN_SECRET_KEY, params);
         String image = Config.IMAGE.getValue(params) + ":" + Config.VERSION.getValue(params);
         return createSingleNodeJobYaml(
                 jobName,
@@ -77,14 +60,13 @@ public class HuggingFaceK8sYamlUtils extends K8sYamlBuilder {
         Map<String, String> params = serviceConf.getParams();
         String serviceConfig = PipelineConfigUtils.generateServiceConfig(model, params);
         String shell = ShellUtils.genServeShell(serviceConf.getModelCheckpointDir());
-        ConfigMap configMap = new ConfigMapBuilder()
-                .withNewMetadata().withName(name + "-cm").endMetadata()
-                .addToData("service.config", serviceConfig)
-                .addToData(ModelConfigBase.START_SHELL_NAME, shell)
-                .build();
-        String configMapYaml = Serialization.asYaml(configMap);
+        String configMapName = name + "-cm";
+        Map<String, String> files = new LinkedHashMap<>();
+        files.put("service.config", serviceConfig);
+        files.put(ModelConfigBase.START_SHELL_NAME, shell);
+        String configMapYaml = createConfigMapYaml(configMapName, files);
         String deploymentYaml = createServiceDeploymentYaml(
-                name, name + "-cm", params, configChecksum(serviceConfig, shell));
+                name, configMapName, params, configChecksum(serviceConfig, shell));
         return mergeK8sYamls(configMapYaml, createServingResourcesYaml(name, deploymentYaml));
     }
 
@@ -100,15 +82,8 @@ public class HuggingFaceK8sYamlUtils extends K8sYamlBuilder {
     static String createServiceDeploymentYaml(String name, String configMapName,
                                              Map<String, String> params, String configChecksum) {
         String image = Config.IMAGE.getValue(params) + ":" + Config.VERSION.getValue(params);
-        List<EnvVar> env = new ArrayList<>();
-        String secretName = Config.OPENAI_API_KEY_SECRET.getValueOrNull(params);
-        if (StringUtils.isNotBlank(secretName)) {
-            env.add(new EnvVarBuilder().withName("SQLREC_OPENAI_API_KEY")
-                    .withNewValueFrom().withNewSecretKeyRef()
-                        .withName(secretName).withKey(Config.OPENAI_API_KEY_SECRET_KEY.getValue(params))
-                        .withOptional(false)
-                    .endSecretKeyRef().endValueFrom().build());
-        }
+        List<EnvVar> env = secretEnv("SQLREC_OPENAI_API_KEY",
+                Config.OPENAI_API_KEY_SECRET, Config.OPENAI_API_KEY_SECRET_KEY, params);
         Deployment deployment = createDeployment(name, "transformers-service", image,
                 List.of("bash", Config.SHELL_DIR + "/" + Config.START_SHELL_NAME), env, params);
         var template = deployment.getSpec().getTemplate();
@@ -134,6 +109,24 @@ public class HuggingFaceK8sYamlUtils extends K8sYamlBuilder {
                 .build());
         addGpuResources(container, params);
         return Serialization.asYaml(deployment);
+    }
+
+    private static List<EnvVar> secretEnv(String variable, ConfigOption<String> secret,
+            ConfigOption<String> key, Map<String, String> params) {
+        String secretName = secret.getValueOrNull(params);
+        if (StringUtils.isBlank(secretName)) {
+            return List.of();
+        }
+        return List.of(new EnvVarBuilder()
+                .withName(variable)
+                .withNewValueFrom()
+                    .withNewSecretKeyRef()
+                        .withName(secretName)
+                        .withKey(key.getValue(params))
+                        .withOptional(false)
+                    .endSecretKeyRef()
+                .endValueFrom()
+                .build());
     }
 
     private static void addGpuResources(Container container, Map<String, String> params) {

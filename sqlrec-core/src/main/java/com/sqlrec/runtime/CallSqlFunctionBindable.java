@@ -5,6 +5,7 @@ import com.sqlrec.common.utils.DataTypeUtils;
 import com.sqlrec.runtime.SqlFunctionBindable.InputTable;
 import com.sqlrec.schema.CalciteSchemaFactory;
 import com.sqlrec.utils.NodeUtils;
+import com.sqlrec.utils.SchemaUtils;
 import org.apache.calcite.jdbc.CalciteSchema;
 import org.apache.calcite.linq4j.Enumerable;
 import org.apache.calcite.rel.type.RelDataTypeField;
@@ -50,23 +51,16 @@ public class CallSqlFunctionBindable extends BindableInterface {
         List<CacheTable> resolvedInputs = new ArrayList<>(tablePlaceholders.size());
         for (int i = 0; i < tablePlaceholders.size(); i++) {
             String inputTable = inputTables.get(i);
-            CalciteSchema.TableEntry inputTableEntry = schema.getTable(inputTable, false);
-            if (inputTableEntry == null) {
+            Table table = SchemaUtils.getTableObj(schema, inputTable);
+            if (table == null) {
                 throw new RuntimeException("function input table not found: " + inputTable);
             }
-            Table inputTableObj = inputTableEntry.getTable();
-
-            // only support cache table can be input table now
-            if (inputTableObj instanceof CacheTable) {
-                CacheTable cacheTable = (CacheTable) inputTableObj;
-                List<RelDataTypeField> desiredFields = tablePlaceholders.get(i).fields();
-                List<RelDataTypeField> givenFields = cacheTable.getDataFields();
-                DataTypeUtils.checkTableSchemaCompatible(desiredFields, givenFields);
-                resolvedInputs.add(cacheTable);
-            } else {
+            if (!(table instanceof CacheTable cacheTable)) {
                 throw new RuntimeException("only support cache table as function input table now, " +
-                        "but got: " + inputTableObj.getClass().getName() + " for table: " + inputTable);
+                        "but got: " + table.getClass().getName() + " for table: " + inputTable);
             }
+            DataTypeUtils.checkTableSchemaCompatible(tablePlaceholders.get(i).fields(), cacheTable.getDataFields());
+            resolvedInputs.add(cacheTable);
         }
         return resolvedInputs;
     }

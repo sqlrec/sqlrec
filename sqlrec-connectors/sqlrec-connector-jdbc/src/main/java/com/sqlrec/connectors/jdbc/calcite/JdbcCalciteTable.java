@@ -13,7 +13,6 @@ import org.apache.calcite.rel.type.RelDataTypeFactory;
 import org.apache.calcite.rex.RexNode;
 import org.checkerframework.checker.nullness.qual.Nullable;
 
-import java.util.ArrayList;
 import java.util.Collection;
 import java.util.List;
 import java.util.Map;
@@ -26,10 +25,7 @@ public class JdbcCalciteTable extends SqlRecKvTable {
     public JdbcCalciteTable(JdbcConfig jdbcConfig) {
         this.jdbcConfig = jdbcConfig;
         this.jdbcHandler = new JdbcHandler(jdbcConfig);
-        if (jdbcConfig.maxCacheSize != null && jdbcConfig.maxCacheSize > 0
-                && jdbcConfig.cacheTtl != null && jdbcConfig.cacheTtl > 0) {
-            initCache(jdbcConfig.maxCacheSize, jdbcConfig.cacheTtl);
-        }
+        initCacheIfConfigured(jdbcConfig.maxCacheSize, jdbcConfig.cacheTtl);
     }
 
     @Override
@@ -100,11 +96,7 @@ public class JdbcCalciteTable extends SqlRecKvTable {
 
         @Override
         protected boolean removeAllImpl(Collection<?> c) {
-            List<Object[]> rows = new ArrayList<>(c.size());
-            for (Object o : c) {
-                rows.add((Object[]) o);
-            }
-            return jdbcHandler.deleteBatch(rows);
+            return jdbcHandler.deleteBatch(copyRows(c));
         }
     }
 }

@@ -2,11 +2,11 @@ package com.sqlrec.runtime;
 
 import com.sqlrec.common.config.Consts;
 import com.sqlrec.common.runtime.ExecuteContext;
-import com.sqlrec.utils.ExecutorServiceUtils;
 import com.sqlrec.compiler.CompileManager;
 import com.sqlrec.schema.JavaFunctionUtils;
 import com.sqlrec.sql.parser.SqlCallSqlFunction;
 import com.sqlrec.sql.parser.SqlGetVariable;
+import com.sqlrec.utils.ExecutorServiceUtils;
 import com.sqlrec.utils.NodeUtils;
 import org.apache.calcite.jdbc.CalciteSchema;
 import org.apache.calcite.linq4j.Enumerable;
@@ -14,7 +14,10 @@ import org.apache.calcite.rel.type.RelDataTypeField;
 import org.apache.calcite.sql.SqlIdentifier;
 import org.apache.calcite.sql.SqlLiteral;
 import org.apache.calcite.sql.SqlNode;
-import java.util.*;
+
+import java.util.List;
+import java.util.Objects;
+import java.util.Set;
 
 public class FunctionProxyBindable extends ForwardingBindable {
     private final SqlCallSqlFunction call;
@@ -47,7 +50,7 @@ public class FunctionProxyBindable extends ForwardingBindable {
             throw new RuntimeException("PARTITION BY must be a simple identifier");
         }
         String table = identifier.getSimple();
-        if (!inputTableNames(call.getInputTableList()).contains(NodeUtils.normalizeTableName(table))) {
+        if (!normalizedInputTableNames(call).contains(NodeUtils.normalizeTableName(table))) {
             throw new RuntimeException("PARTITION BY table '" + table + "' must be one of the function input tables");
         }
         SqlNode size = call.getPartitionSize();
@@ -139,16 +142,11 @@ public class FunctionProxyBindable extends ForwardingBindable {
 
     @Override
     public Set<String> getReadTables() {
-        return delegate == null ? inputTableNames(call.getInputTableList()) : delegate.getReadTables();
+        return delegate == null ? normalizedInputTableNames(call) : delegate.getReadTables();
     }
 
-    private static Set<String> inputTableNames(List<SqlNode> inputList) {
-        Set<String> names = new HashSet<>();
-        for (SqlNode input : inputList) {
-            if (input instanceof SqlIdentifier identifier) {
-                names.add(NodeUtils.normalizeTableName(identifier.getSimple()));
-            }
-        }
-        return names;
+    private static Set<String> normalizedInputTableNames(SqlCallSqlFunction call) {
+        Set<String> names = NodeUtils.inputTableNames(call.getInputTableList());
+        return NodeUtils.normalizeTableNames(names);
     }
 }

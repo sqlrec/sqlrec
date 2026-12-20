@@ -14,7 +14,6 @@ import org.apache.calcite.rel.type.RelDataTypeFactory;
 import org.apache.calcite.rex.RexNode;
 import org.checkerframework.checker.nullness.qual.Nullable;
 
-import java.util.ArrayList;
 import java.util.Collection;
 import java.util.List;
 import java.util.Map;
@@ -27,10 +26,7 @@ public class MongoCalciteTable extends SqlRecKvTable {
     public MongoCalciteTable(MongoConfig mongoConfig) {
         this.mongoConfig = mongoConfig;
         this.mongoHandler = new MongoHandler(mongoConfig);
-        if (mongoConfig.maxCacheSize != null && mongoConfig.maxCacheSize > 0
-                && mongoConfig.cacheTtl != null && mongoConfig.cacheTtl > 0) {
-            initCache(mongoConfig.maxCacheSize, mongoConfig.cacheTtl);
-        }
+        initCacheIfConfigured(mongoConfig.maxCacheSize, mongoConfig.cacheTtl);
     }
 
     @Override
@@ -107,11 +103,7 @@ public class MongoCalciteTable extends SqlRecKvTable {
 
         @Override
         protected boolean removeAllImpl(Collection<?> c) {
-            List<Object[]> rows = new ArrayList<>(c.size());
-            for (Object o : c) {
-                rows.add((Object[]) o);
-            }
-            return mongoHandler.deleteBatch(rows);
+            return mongoHandler.deleteBatch(copyRows(c));
         }
     }
 }

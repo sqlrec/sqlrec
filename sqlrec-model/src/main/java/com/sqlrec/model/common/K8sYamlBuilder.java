@@ -34,7 +34,7 @@ import java.util.TreeMap;
  * {@code com.sqlrec.k8s.K8sYamlUtils} (sqlrec-core) only reads/mutates existing YAML.
  */
 public class K8sYamlBuilder {
-    private static final String CONFIG_VOLUME = "config-volume";
+    protected static final String CONFIG_VOLUME = "config-volume";
 
     protected K8sYamlBuilder() {
     }
@@ -69,7 +69,18 @@ public class K8sYamlBuilder {
             List<EnvVar> envVars,
             Map<String, String> params
     ) {
-        Job job = new JobBuilder()
+        return Serialization.asYaml(createJob(jobName, configMapName, containerName, image, envVars, params));
+    }
+
+    protected static Job createJob(
+            String jobName,
+            String configMapName,
+            String containerName,
+            String image,
+            List<EnvVar> envVars,
+            Map<String, String> params
+    ) {
+        return new JobBuilder()
                 .withNewMetadata()
                     .withName(jobName)
                 .endMetadata()
@@ -102,29 +113,30 @@ public class K8sYamlBuilder {
                     .endTemplate()
                 .endSpec()
                 .build();
-
-        return Serialization.asYaml(job);
     }
 
     public static String createServiceYaml(String serviceName, int port, String selectKey, String selectValue) {
+        return Serialization.asYaml(createService(serviceName, port, "server", selectKey, selectValue));
+    }
+
+    protected static Service createService(
+            String serviceName, int port, String portName, String selectKey, String selectValue) {
         Map<String, String> selector = new HashMap<>();
         selector.put(selectKey, selectValue);
 
-        Service service = new ServiceBuilder()
+        return new ServiceBuilder()
                 .withNewMetadata()
                     .withName(serviceName)
                 .endMetadata()
                 .withNewSpec()
                     .withSelector(selector)
                     .addNewPort()
-                        .withName("server")
+                        .withName(portName)
                         .withPort(port)
                         .withNewTargetPort(port)
                     .endPort()
                 .endSpec()
                 .build();
-
-        return Serialization.asYaml(service);
     }
 
     /**

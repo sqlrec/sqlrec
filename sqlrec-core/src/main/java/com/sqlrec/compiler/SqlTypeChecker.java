@@ -22,11 +22,8 @@ public class SqlTypeChecker {
     private static final Logger log = LoggerFactory.getLogger(SqlTypeChecker.class);
 
     static boolean canCompileLocally(SqlNode node, CalciteSchema schema, String defaultSchema) {
-        // CTEs may be delegated to a remote engine, but must never enter SQLRec's
-        // local Calcite execution path. Check the complete query tree because a
-        // WITH can be nested below an otherwise locally supported statement such
-        // as INSERT or CACHE.
-        return !containsCte(node) && supportsLocalExecution(node, schema, defaultSchema);
+        // A nested WITH also requires remote execution.
+        return !NodeUtils.containsCte(node) && supportsLocalExecution(node, schema, defaultSchema);
     }
 
     private static boolean supportsLocalExecution(SqlNode node, CalciteSchema schema, String defaultSchema) {
@@ -44,33 +41,6 @@ public class SqlTypeChecker {
             case null -> false;
             default -> isCrudSql(node) && isSqlTableRunnable(node, schema, defaultSchema);
         };
-    }
-
-    private static boolean containsCte(SqlNode sqlNode) {
-        if (sqlNode == null) {
-            return false;
-        }
-        if (sqlNode instanceof SqlWith || sqlNode.getKind() == SqlKind.WITH) {
-            return true;
-        }
-
-        if (sqlNode instanceof SqlNodeList) {
-            for (SqlNode child : (SqlNodeList) sqlNode) {
-                if (containsCte(child)) {
-                    return true;
-                }
-            }
-            return false;
-        }
-
-        if (sqlNode instanceof SqlCall) {
-            for (SqlNode operand : ((SqlCall) sqlNode).getOperandList()) {
-                if (containsCte(operand)) {
-                    return true;
-                }
-            }
-        }
-        return false;
     }
 
     private static boolean isCrudSql(SqlNode flinkSqlNode) {

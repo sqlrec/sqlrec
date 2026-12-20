@@ -6,7 +6,6 @@ import com.sqlrec.common.runtime.ReadonlyContext;
 import com.sqlrec.common.schema.CacheTable;
 import com.sqlrec.common.utils.JsonRows;
 import com.sqlrec.common.utils.RowTransformUtils;
-import org.apache.calcite.linq4j.Linq4j;
 import org.apache.calcite.rel.type.RelDataTypeField;
 import org.apache.calcite.rel.type.RelDataTypeSystem;
 import org.apache.calcite.sql.type.SqlTypeFactoryImpl;
@@ -75,7 +74,7 @@ public class CallSqlRecApiFunction {
             outRows.add(JsonRows.decode(rowMap, outputSchema));
         }
 
-        return new CacheTable("output", Linq4j.asEnumerable(outRows), dataFields);
+        return CacheTable.fromRows("output", outRows, dataFields);
     }
 
     @FunctionalInterface

@@ -2,7 +2,6 @@ package com.sqlrec.udf.table;
 
 import com.sqlrec.common.schema.CacheTable;
 import org.apache.calcite.linq4j.Enumerable;
-import org.apache.calcite.linq4j.Linq4j;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -45,6 +44,6 @@ public class TruncateTableFunction {
             }
         }
 
-        return new CacheTable("output", Linq4j.asEnumerable(newData), input.getDataFields());
+        return CacheTable.fromRows("output", newData, input.getDataFields());
     }
 }

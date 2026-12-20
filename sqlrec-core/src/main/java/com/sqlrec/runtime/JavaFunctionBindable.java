@@ -9,6 +9,7 @@ import com.sqlrec.common.utils.RowTransformUtils;
 import com.sqlrec.sql.parser.SqlGetVariable;
 import com.sqlrec.utils.JavaFunctionMethodMatcher;
 import com.sqlrec.utils.JavaFunctionMethodMatcher.ParameterKind;
+import com.sqlrec.utils.NodeUtils;
 import com.sqlrec.utils.SchemaUtils;
 import org.apache.calcite.jdbc.CalciteSchema;
 import org.apache.calcite.linq4j.Enumerable;
@@ -20,7 +21,6 @@ import org.apache.calcite.sql.SqlNode;
 
 import java.lang.reflect.Method;
 import java.lang.reflect.Parameter;
-import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
 
@@ -167,13 +167,7 @@ public class JavaFunctionBindable extends BindableInterface {
 
     @Override
     public Set<String> getReadTables() {
-        Set<String> readTables = new HashSet<>();
-        for (SqlNode input : inputTableList) {
-            if (input instanceof SqlIdentifier) {
-                readTables.add(((SqlIdentifier) input).getSimple());
-            }
-        }
-        return readTables;
+        return NodeUtils.inputTableNames(inputTableList);
     }
 
     @Override

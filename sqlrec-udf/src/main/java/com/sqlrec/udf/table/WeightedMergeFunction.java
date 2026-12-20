@@ -31,7 +31,7 @@ public class WeightedMergeFunction implements UnionLikeTableFunction {
                         : null,
                 scanTables(tables)
         );
-        return new CacheTable("weighted_merge_output", Linq4j.asEnumerable(merged), fields);
+        return CacheTable.fromRows("weighted_merge_output", merged, fields);
     }
 
     private static void checkArguments(String weights, Integer limit, CacheTable[] tables) {

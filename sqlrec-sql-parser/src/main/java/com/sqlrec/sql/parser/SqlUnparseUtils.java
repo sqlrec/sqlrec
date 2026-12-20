@@ -43,6 +43,13 @@ public final class SqlUnparseUtils {
         return writer.toSqlString().getSql();
     }
 
+    static void unparseWithProperties(SqlWriter writer, SqlNodeList properties, int leftPrec, int rightPrec) {
+        if (properties != null && !properties.isEmpty()) {
+            writer.keyword("WITH");
+            unparseIndentedList(writer, properties, leftPrec, rightPrec);
+        }
+    }
+
     /**
      * Unparse a {@link SqlNodeList} as an indented, comma-separated, parenthesised block:
      * {@code (\n  item0,\n  item1,\n  ...\n)}.

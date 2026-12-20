@@ -118,8 +118,8 @@ public class TopologicalSortUtils {
             if (lastBarrier >= 0) {
                 dependencies.add(lastBarrier);
             }
-            Set<String> readTables = normalizeTableNames(bindable.getReadTables());
-            Set<String> writeTables = normalizeTableNames(bindable.getWriteTables());
+            Set<String> readTables = NodeUtils.normalizeTableNames(bindable.getReadTables());
+            Set<String> writeTables = NodeUtils.normalizeTableNames(bindable.getWriteTables());
             for (String readTable : readTables) {
                 dependencies.addAll(writeTableToBindableIndex.getOrDefault(readTable, Collections.emptySet()));
             }
@@ -138,14 +138,6 @@ public class TopologicalSortUtils {
         }
 
         return bindableDependency;
-    }
-
-    private static Set<String> normalizeTableNames(Set<String> tableNames) {
-        Set<String> normalized = new HashSet<>();
-        for (String name : tableNames) {
-            normalized.add(NodeUtils.normalizeTableName(name));
-        }
-        return normalized;
     }
 
     /**

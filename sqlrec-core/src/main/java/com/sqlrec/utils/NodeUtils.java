@@ -12,6 +12,7 @@ import org.apache.calcite.rel.RelNode;
 import org.apache.calcite.rel.RelVisitor;
 import org.apache.calcite.rel.core.TableModify;
 import org.apache.calcite.rel.core.TableScan;
+import org.apache.calcite.rel.core.Union;
 import org.apache.calcite.rel.logical.LogicalJoin;
 import org.apache.calcite.rex.RexCall;
 import org.apache.calcite.rex.RexInputRef;
@@ -123,6 +124,38 @@ public class NodeUtils {
         return false;
     }
 
+    public static boolean containsCte(@Nullable SqlNode node) {
+        if (node == null) {
+            return false;
+        }
+        if (node instanceof SqlWith || node.getKind() == SqlKind.WITH) {
+            return true;
+        }
+
+        List<SqlNode> children = switch (node) {
+            case SqlNodeList list -> list.getList();
+            case SqlCall call -> call.getOperandList();
+            default -> List.of();
+        };
+        for (SqlNode child : children) {
+            if (containsCte(child)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** Returns table arguments of a CALL, preserving the spelling of each identifier. */
+    public static Set<String> inputTableNames(List<SqlNode> inputs) {
+        Set<String> names = new HashSet<>();
+        for (SqlNode input : inputs) {
+            if (input instanceof SqlIdentifier identifier) {
+                names.add(identifier.getSimple());
+            }
+        }
+        return names;
+    }
+
     public static List<String> getTableFromSqlNode(SqlNode flinkSqlNode) {
         List<String> tableNames = new ArrayList<>();
         if (flinkSqlNode == null) {
@@ -168,6 +201,21 @@ public class NodeUtils {
         }
     }
 
+    /** Checks for a root UNION through single-input nodes such as sorts and projections. */
+    public static boolean hasUnionRoot(@Nullable RelNode current) {
+        while (current != null) {
+            if (current instanceof Union) {
+                return true;
+            }
+            List<RelNode> inputs = current.getInputs();
+            if (inputs.size() != 1) {
+                return false;
+            }
+            current = inputs.getFirst();
+        }
+        return false;
+    }
+
     public record TableAccess(Set<String> reads, Set<String> writes) {}
 
     /** Use resolved tables so SQL aliases never become dependencies. */
@@ -193,6 +241,14 @@ public class NodeUtils {
 
     public static String normalizeTableName(String tableName) {
         return tableName == null ? null : tableName.toLowerCase(Locale.ROOT);
+    }
+
+    public static Set<String> normalizeTableNames(Set<String> tableNames) {
+        Set<String> normalized = new HashSet<>();
+        for (String name : tableNames) {
+            normalized.add(normalizeTableName(name));
+        }
+        return normalized;
     }
 
     private static String normalizeTableName(List<String> qualifiedName) {

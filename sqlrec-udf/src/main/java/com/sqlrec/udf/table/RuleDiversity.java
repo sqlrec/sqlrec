@@ -4,7 +4,6 @@ import com.sqlrec.common.schema.CacheTable;
 import com.sqlrec.common.utils.DataTypeUtils;
 import com.sqlrec.common.utils.RowTransformUtils;
 import org.apache.calcite.linq4j.Enumerable;
-import org.apache.calcite.linq4j.Linq4j;
 import org.apache.calcite.rel.type.RelDataTypeField;
 import org.apache.calcite.sql.type.SqlTypeName;
 
@@ -96,10 +95,7 @@ public final class RuleDiversity {
     }
 
     private static CacheTable resultTable(CacheTable source, List<Object[]> rows) {
-        return new CacheTable(
-                source.getTableName() + "_rule_diversify_greedy",
-                Linq4j.asEnumerable(rows),
-                source.getDataFields());
+        return CacheTable.fromRows(source.getTableName() + "_rule_diversify_greedy", rows, source.getDataFields());
     }
 
     private static List<Rule> parseRules(CacheTable ruleTable, List<RelDataTypeField> targetFields) {

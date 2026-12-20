@@ -3,17 +3,21 @@ package com.sqlrec.common.utils;
 import com.github.benmanes.caffeine.cache.Cache;
 import com.sqlrec.common.config.Consts;
 import com.sqlrec.common.config.SqlRecConfigs;
+import io.micrometer.core.instrument.DistributionSummary;
 import io.micrometer.core.instrument.Meter;
 import io.micrometer.core.instrument.MeterRegistry;
 import io.micrometer.core.instrument.Tags;
+import io.micrometer.core.instrument.Timer;
 import io.micrometer.core.instrument.binder.cache.CaffeineCacheMetrics;
 import io.micrometer.core.instrument.config.MeterFilter;
 import io.micrometer.core.instrument.distribution.DistributionStatisticConfig;
 import io.micrometer.core.instrument.composite.CompositeMeterRegistry;
+import io.micrometer.core.instrument.search.Search;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.Collections;
 import java.util.HashSet;
 import java.util.LinkedHashSet;
@@ -22,6 +26,9 @@ import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.Function;
+import java.util.function.ToDoubleFunction;
+import java.util.function.ToLongFunction;
 
 /** Process-wide metrics policy; request variables supply values, never the tag schema. */
 public final class MetricsUtils {
@@ -44,6 +51,30 @@ public final class MetricsUtils {
         Tags tags = Tags.of("table", table, "outcome", outcome);
         composite.timer(durationMetric, tags).record(durationNanos, TimeUnit.NANOSECONDS);
         composite.summary(countMetric, tags).record(count);
+    }
+
+    public static double getNodeAvgExecTimeMs(String nodeName) {
+        return getNodeAverage(nodeName, Consts.METRICS_NODE_EXEC_DURATION, Search::timers,
+                Timer::count, timer -> timer.totalTime(TimeUnit.MILLISECONDS));
+    }
+
+    public static double getNodeAvgDataCount(String nodeName) {
+        return getNodeAverage(nodeName, Consts.METRICS_NODE_ROWS, Search::summaries,
+                DistributionSummary::count, DistributionSummary::totalAmount);
+    }
+
+    private static <T> double getNodeAverage(String nodeName, String metricName,
+            Function<Search, Collection<T>> findMeters, ToLongFunction<T> countOf, ToDoubleFunction<T> totalOf) {
+        try {
+            Tags tags = Tags.of("name", nodeName, "outcome", "success");
+            Collection<T> meters = findMeters.apply(composite.find(metricName).tags(tags));
+            long count = meters.stream().mapToLong(countOf).sum();
+            double total = meters.stream().mapToDouble(totalOf).sum();
+            return count > 0 ? total / count : -1;
+        } catch (Exception e) {
+            log.debug("Failed to get {} average for node: {}", metricName, nodeName);
+            return -1;
+        }
     }
 
     /** Bind the current table cache, replacing meters for any previous instance. */

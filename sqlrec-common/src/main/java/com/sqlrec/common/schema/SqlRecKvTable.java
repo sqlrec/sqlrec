@@ -133,6 +133,12 @@ public abstract class SqlRecKvTable extends SqlRecTable implements ModifiableTab
 
     public abstract Map<Object, List<Object[]>> getByPrimaryKeyImpl(Set<Object> keySet);
 
+    protected void initCacheIfConfigured(Integer maxSize, Integer ttlSeconds) {
+        if (maxSize != null && ttlSeconds != null) {
+            initCache(maxSize, ttlSeconds);
+        }
+    }
+
     public void initCache(int maxSize, long expireAfterWrite) {
         if (maxSize <= 0 || expireAfterWrite <= 0) {
             return;

@@ -6,6 +6,7 @@ import io.micrometer.core.instrument.Tags;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Iterator;
 import java.util.List;
@@ -74,6 +75,15 @@ public abstract class SqlRecCollection implements Collection<Object[]> {
             modified |= addImpl(objects);
         }
         return modified;
+    }
+
+    /** Converts Collection.removeAll arguments to a batch before any rows are deleted. */
+    protected static List<Object[]> copyRows(Collection<?> values) {
+        List<Object[]> rows = new ArrayList<>(values.size());
+        for (Object value : values) {
+            rows.add((Object[]) value);
+        }
+        return rows;
     }
 
     protected boolean removeAllImpl(Collection<?> c) {

@@ -12,7 +12,6 @@ import com.sqlrec.udf.inference.PredictionClient;
 import com.sqlrec.udf.inference.PredictionRequestEncoder;
 import com.sqlrec.udf.inference.PredictionResult;
 import okhttp3.OkHttpClient;
-import org.apache.calcite.linq4j.Linq4j;
 import org.apache.calcite.rel.type.RelDataTypeField;
 import org.apache.commons.lang3.StringUtils;
 
@@ -53,12 +52,12 @@ public class CallServiceFunction {
         List<RelDataTypeField> fields = DataTypeUtils.addTypeFields(input.getDataFields(), service.outputFields);
         List<Object[]> rows = RowTransformUtils.materializeRows(input);
         if (rows.isEmpty()) {
-            return resultTable(rows, fields);
+            return CacheTable.fromRows("output", rows, fields);
         }
 
         ServiceConf config = service.config;
         Map<String, Object> predictions = predictionClient.predict(config.getUrl(), encode.apply(rows), config.getParams());
-        return resultTable(mergePredictions(rows, predictions, service.outputFields), fields);
+        return CacheTable.fromRows("output", mergePredictions(rows, predictions, service.outputFields), fields);
     }
 
     private static ResolvedService resolveService(ReadonlyContext context, String serviceName) {
@@ -77,13 +76,6 @@ public class CallServiceFunction {
                 serviceConfig,
                 controller.getOutputFields(serviceConfig.getModelConfig())
         );
-    }
-
-    private static CacheTable resultTable(
-            List<Object[]> rows,
-            List<RelDataTypeField> fields
-    ) {
-        return new CacheTable("output", Linq4j.asEnumerable(rows), fields);
     }
 
     public static List<Object[]> mergePredictions(

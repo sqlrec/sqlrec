@@ -5,7 +5,6 @@ import com.sqlrec.common.schema.CacheTable;
 import com.sqlrec.common.schema.FieldSchema;
 import com.sqlrec.common.utils.DataTypeUtils;
 import com.sqlrec.common.utils.JsonRows;
-import org.apache.calcite.linq4j.Linq4j;
 import org.apache.calcite.rel.type.RelDataTypeField;
 import org.apache.calcite.rel.type.RelDataTypeSystem;
 import org.apache.calcite.sql.type.SqlTypeFactoryImpl;
@@ -25,6 +24,6 @@ public class JsonToTableFunction {
         List<RelDataTypeField> dataFields = DataTypeUtils.getRelDataType(
                 new SqlTypeFactoryImpl(RelDataTypeSystem.DEFAULT), fields).getFieldList();
         List<Object[]> rows = JsonRows.decodeRows(objects, fields);
-        return new CacheTable("output", Linq4j.asEnumerable(rows), dataFields);
+        return CacheTable.fromRows("output", rows, dataFields);
     }
 }

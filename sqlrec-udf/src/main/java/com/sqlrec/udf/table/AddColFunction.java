@@ -4,7 +4,6 @@ import com.sqlrec.common.schema.CacheTable;
 import com.sqlrec.common.utils.DataTypeUtils;
 import com.sqlrec.common.utils.RowTransformUtils;
 import org.apache.calcite.linq4j.Enumerable;
-import org.apache.calcite.linq4j.Linq4j;
 import org.apache.calcite.rel.type.RelDataTypeField;
 import org.apache.calcite.sql.type.SqlTypeName;
 
@@ -53,6 +52,6 @@ public class AddColFunction {
             }
         }
 
-        return new CacheTable("output", Linq4j.asEnumerable(newData), newDataFields);
+        return CacheTable.fromRows("output", newData, newDataFields);
     }
 }

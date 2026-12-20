@@ -79,10 +79,7 @@ public class SqlTrainModel extends SqlCreate implements SqlRecStatement {
             writer.keyword("FROM");
             existingCheckpoint.unparse(writer, leftPrec, rightPrec);
         }
-        if (propertyList != null && propertyList.size() > 0) {
-            writer.keyword("WITH");
-            SqlUnparseUtils.unparseIndentedList(writer, propertyList, leftPrec, rightPrec);
-        }
+        SqlUnparseUtils.unparseWithProperties(writer, propertyList, leftPrec, rightPrec);
     }
 
     @Override

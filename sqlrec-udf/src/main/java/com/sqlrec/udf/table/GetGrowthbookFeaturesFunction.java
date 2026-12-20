@@ -14,7 +14,6 @@ import growthbook.sdk.java.model.GBContext;
 import growthbook.sdk.java.model.ExperimentResult;
 import growthbook.sdk.java.model.FeatureResult;
 import growthbook.sdk.java.repository.GBFeaturesRepository;
-import org.apache.calcite.linq4j.Linq4j;
 import org.apache.calcite.rel.type.RelDataTypeField;
 
 import java.util.ArrayList;
@@ -89,7 +88,7 @@ public class GetGrowthbookFeaturesFunction {
             }
         }
 
-        return new CacheTable("growthbook_tracking", Linq4j.asEnumerable(trackingData),
+        return CacheTable.fromRows("growthbook_tracking", trackingData,
                 DataTypeUtils.getStringTypeFieldList(List.of("experiment_id", "variation_id", "user_id")));
     }
 

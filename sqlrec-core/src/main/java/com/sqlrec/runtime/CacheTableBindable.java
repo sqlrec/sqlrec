@@ -46,7 +46,7 @@ public class CacheTableBindable extends ForwardingBindable {
             String sql,
             List<Object[]> rows
     ) {
-        CacheTable cacheTable = new CacheTable(tableName, Linq4j.asEnumerable(rows), fields);
+        CacheTable cacheTable = CacheTable.fromRows(tableName, rows, fields);
         cacheTable.setCreateSql(sql);
         publish(context, cacheTable);
         return Linq4j.singletonEnumerable(new Object[]{tableName, (long) rows.size()});

@@ -4,7 +4,6 @@ import com.sqlrec.common.schema.CacheTable;
 import com.sqlrec.common.utils.DataTypeUtils;
 import com.sqlrec.common.utils.VectorMathUtils;
 import org.apache.calcite.linq4j.Enumerable;
-import org.apache.calcite.linq4j.Linq4j;
 import org.ejml.data.DMatrixRMaj;
 
 import java.util.ArrayList;
@@ -59,11 +58,7 @@ public final class DppDiversity {
 
         int itemSize = rows.size();
         if (itemSize == 0) {
-            return new CacheTable(
-                    input.getTableName() + "_dpp",
-                    Linq4j.asEnumerable(new ArrayList<>()),
-                    input.getDataFields()
-            );
+            return CacheTable.fromRows(input.getTableName() + "_dpp", new ArrayList<>(), input.getDataFields());
         }
 
         double[] rawScores = extractScores(rows, scoreIndex);
@@ -87,11 +82,7 @@ public final class DppDiversity {
             resultRows.add(rows.get(idx));
         }
 
-        return new CacheTable(
-                input.getTableName() + "_dpp",
-                Linq4j.asEnumerable(resultRows),
-                input.getDataFields()
-        );
+        return CacheTable.fromRows(input.getTableName() + "_dpp", resultRows, input.getDataFields());
     }
 
     private static List<Object[]> eligibleRows(
