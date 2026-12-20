@@ -180,12 +180,7 @@ public class ModelManager {
         }
 
         String cleanPath = controller.getExportCleanPath(export);
-        if (StringUtils.isNotEmpty(cleanPath)) {
-            PathUtils.validateModelPath(cleanPath, model.getPath());
-            if (checkpoints.existing().isEmpty()) {
-                validateNewCheckpointPath(db, cleanPath);
-            }
-        }
+        validateExportPath(db, model.getPath(), cleanPath, checkpoints.existing());
 
         String yaml = controller.genModelExportK8sYaml(model, export);
         yaml = K8sYamlUtils.injectPodConfig(yaml, export.getParams());
@@ -205,6 +200,17 @@ public class ModelManager {
             submitted.add(checkpoint);
         }
         return submitCheckpoints(db, yaml, submitted);
+    }
+
+    private static void validateExportPath(MetadataAccess db, String modelPath, String cleanPath,
+            List<Checkpoint> existing) throws Exception {
+        if (StringUtils.isEmpty(cleanPath)) {
+            return;
+        }
+        PathUtils.validateModelPath(cleanPath, modelPath);
+        if (existing.isEmpty()) {
+            validateNewCheckpointPath(db, cleanPath);
+        }
     }
 
     private static void resolveExportInputs(MetadataAccess db, SqlExportModel sql, String defaultSchema,

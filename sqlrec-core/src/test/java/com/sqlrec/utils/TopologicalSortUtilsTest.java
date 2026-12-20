@@ -336,7 +336,7 @@ public class TopologicalSortUtilsTest {
         assertEquals(Set.of(0), function.getBindableDependency().get(1));
     }
 
-    private SqlFunctionBindable compileFunction(List<String> sql) throws Exception {
+    private static SqlFunctionBindable compileFunction(List<String> sql) throws Exception {
         FunctionCompiler compiler = new FunctionCompiler(
                 ConcurrentCalciteSchema.createRootSchema(),
                 new CompileManager()
@@ -491,15 +491,19 @@ public class TopologicalSortUtilsTest {
         assertEquals(Map.of(0, Set.of(), 1, Set.of(0), 2, Set.of(1), 3, Set.of(2)), dependency);
     }
 
+    private static Set<Integer> recoverableSources(String... sql) throws Exception {
+        var function = compileFunction(List.of(sql));
+        return TopologicalSortUtils.findRecoverableUnionSources(function.getBindableList());
+    }
+
     @Test
-    public void testExceptionAnalysisUsesReturnDataDependenciesOnly() throws Exception {
-        SqlFunctionBindable function = compileFunction(List.of(
+    void usesReturnDataDependenciesOnly() throws Exception {
+        Set<Integer> unionSources = recoverableSources(
                 "CREATE SQL FUNCTION ignored_return_edges",
                 "CACHE TABLE unused_table AS SELECT 1 AS id",
                 "CACHE TABLE result_table AS SELECT 2 AS id",
                 "RETURN result_table"
-        ));
-        Set<Integer> unionSources = TopologicalSortUtils.findRecoverableUnionSources(function.getBindableList());
+        );
 
         assertFalse(unionSources.contains(0), "unused non-UNION nodes must not hide failures");
         assertFalse(unionSources.contains(1), "the actual result producer must not hide failures");
@@ -507,78 +511,73 @@ public class TopologicalSortUtilsTest {
     }
 
     @Test
-    public void testExceptionAnalysisAllowsSourcesFeedingReturnedUnion() throws Exception {
-        SqlFunctionBindable function = compileFunction(List.of(
+    void allowsSourcesFeedingReturnedUnion() throws Exception {
+        Set<Integer> unionSources = recoverableSources(
                 "CREATE SQL FUNCTION returned_union",
                 "CACHE TABLE left_table AS SELECT 1 AS id",
                 "CACHE TABLE right_table AS SELECT 2 AS id",
                 "CACHE TABLE result_table AS " +
                         "SELECT * FROM left_table UNION ALL SELECT * FROM right_table",
                 "RETURN result_table"
-        ));
-        Set<Integer> unionSources = TopologicalSortUtils.findRecoverableUnionSources(function.getBindableList());
+        );
 
         assertEquals(Set.of(0, 1), unionSources);
     }
 
     @Test
-    public void testExceptionAnalysisTreatsEmptyReturnAsHavingNoDataProducer() throws Exception {
-        SqlFunctionBindable function = compileFunction(List.of(
+    void treatsEmptyReturnAsHavingNoDataProducer() throws Exception {
+        Set<Integer> unionSources = recoverableSources(
                 "CREATE SQL FUNCTION empty_return",
                 "CACHE TABLE unused_table AS SELECT 1 AS id",
                 "RETURN"
-        ));
-        Set<Integer> unionSources = TopologicalSortUtils.findRecoverableUnionSources(function.getBindableList());
+        );
 
         assertTrue(unionSources.isEmpty());
     }
 
     @Test
-    public void testExceptionAnalysisDoesNotIgnoreUnusedNonUnionChain() throws Exception {
-        SqlFunctionBindable function = compileFunction(List.of(
+    void doesNotIgnoreUnusedNonUnionChain() throws Exception {
+        Set<Integer> unionSources = recoverableSources(
                 "CREATE SQL FUNCTION unused_chain",
                 "CACHE TABLE unused_source AS SELECT 1 AS id",
                 "CACHE TABLE unused_result AS SELECT * FROM unused_source",
                 "RETURN"
-        ));
-        Set<Integer> unionSources = TopologicalSortUtils.findRecoverableUnionSources(function.getBindableList());
+        );
 
         assertTrue(unionSources.isEmpty());
     }
 
     @Test
-    public void testExceptionAnalysisRecognizesOrderedUnion() throws Exception {
-        SqlFunctionBindable function = compileFunction(List.of(
+    void recognizesOrderedUnion() throws Exception {
+        Set<Integer> unionSources = recoverableSources(
                 "CREATE SQL FUNCTION ordered_union",
                 "CACHE TABLE left_table AS SELECT 1 AS id",
                 "CACHE TABLE right_table AS SELECT 2 AS id",
                 "CACHE TABLE result_table AS " +
                         "SELECT * FROM left_table UNION ALL SELECT * FROM right_table ORDER BY id",
                 "RETURN result_table"
-        ));
-        Set<Integer> unionSources = TopologicalSortUtils.findRecoverableUnionSources(function.getBindableList());
+        );
 
         assertEquals(Set.of(0, 1), unionSources);
     }
 
     @Test
-    public void testExceptionAnalysisRecognizesUnionSubquery() throws Exception {
-        SqlFunctionBindable function = compileFunction(List.of(
+    void recognizesUnionSubquery() throws Exception {
+        Set<Integer> unionSources = recoverableSources(
                 "CREATE SQL FUNCTION nested_union",
                 "CACHE TABLE left_table AS SELECT 1 AS id",
                 "CACHE TABLE right_table AS SELECT 2 AS id",
                 "CACHE TABLE result_table AS SELECT * FROM (" +
                         "SELECT * FROM left_table UNION ALL SELECT * FROM right_table) AS union_result",
                 "RETURN result_table"
-        ));
-        Set<Integer> unionSources = TopologicalSortUtils.findRecoverableUnionSources(function.getBindableList());
+        );
 
         assertEquals(Set.of(0, 1), unionSources);
     }
 
     @Test
-    public void testExceptionAnalysisIgnoresSetControlEdges() throws Exception {
-        SqlFunctionBindable function = compileFunction(List.of(
+    void ignoresSetControlEdges() throws Exception {
+        Set<Integer> unionSources = recoverableSources(
                 "CREATE SQL FUNCTION union_after_set",
                 "CACHE TABLE left_table AS SELECT 1 AS id",
                 "SET marker=value",
@@ -586,23 +585,21 @@ public class TopologicalSortUtilsTest {
                 "CACHE TABLE result_table AS " +
                         "SELECT * FROM left_table UNION ALL SELECT * FROM right_table",
                 "RETURN result_table"
-        ));
-        Set<Integer> unionSources = TopologicalSortUtils.findRecoverableUnionSources(function.getBindableList());
+        );
 
         assertEquals(Set.of(0, 2), unionSources);
     }
 
     @Test
-    public void testExceptionAnalysisDoesNotIgnoreSourceWithReturnedConsumer() throws Exception {
-        SqlFunctionBindable function = compileFunction(List.of(
+    void doesNotIgnoreSourceWithReturnedConsumer() throws Exception {
+        Set<Integer> unionSources = recoverableSources(
                 "CREATE SQL FUNCTION shared_source_consumers",
                 "CACHE TABLE source_table AS SELECT 1 AS id",
                 "CACHE TABLE unused_table AS " +
                         "SELECT * FROM source_table UNION ALL SELECT * FROM source_table",
                 "CACHE TABLE result_table AS SELECT * FROM source_table",
                 "RETURN result_table"
-        ));
-        Set<Integer> unionSources = TopologicalSortUtils.findRecoverableUnionSources(function.getBindableList());
+        );
 
         assertFalse(unionSources.contains(0), "one returned consumer makes the shared source non-ignorable");
         assertFalse(unionSources.contains(1), "an unused UNION result is not a UNION branch source");
@@ -611,19 +608,14 @@ public class TopologicalSortUtilsTest {
     }
 
     @Test
-    public void testInPlaceWritesDoNotDiscardEarlierTableProducers() {
-        BindableInterface source = mock(BindableInterface.class);
+    void inPlaceWritesDoNotDiscardEarlierTableProducers() {
+        var source = tableNode(Set.of(), Set.of("source_table"));
         when(source.getCacheTableName()).thenReturn("source_table");
-        when(source.getWriteTables()).thenReturn(Set.of("source_table"));
-        BindableInterface union = mock(BindableInterface.class);
-        when(union.getReadTables()).thenReturn(Set.of("source_table"));
-        when(union.getWriteTables()).thenReturn(Set.of("merged"));
+        var union = tableNode(Set.of("source_table"), Set.of("merged"));
         when(union.getCacheTableName()).thenReturn("merged");
         when(union.isUnionSql()).thenReturn(true);
-        BindableInterface insert = mock(BindableInterface.class);
-        when(insert.getWriteTables()).thenReturn(Set.of("source_table"));
-        BindableInterface result = mock(BindableInterface.class);
-        when(result.getReadTables()).thenReturn(Set.of("source_table", "merged"));
+        var insert = tableNode(Set.of(), Set.of("source_table"));
+        var result = tableNode(Set.of("source_table", "merged"), Set.of());
         when(result.containsReturn()).thenReturn(true);
 
         Set<Integer> unionSources = TopologicalSortUtils.findRecoverableUnionSources(
@@ -634,7 +626,7 @@ public class TopologicalSortUtilsTest {
     }
 
     @Test
-    public void testRepeatedWritersProtectOnlyTheirUpstreamNodes() {
+    void repeatedWritersProtectOnlyTheirUpstreamNodes() {
         BindableInterface seed = tableNode(Set.of(), Set.of("seed"));
         BindableInterface firstWrite = tableNode(Set.of("seed"), Set.of("My_Table"));
         BindableInterface secondWrite = tableNode(Set.of(), Set.of("MY_TABLE"));
@@ -654,7 +646,7 @@ public class TopologicalSortUtilsTest {
     }
 
     @Test
-    public void testOneWriterWithCaseVariantsAndSelfReadIsNotMultipleWriters() {
+    void oneWriterWithCaseVariantsAndSelfReadIsNotMultipleWriters() {
         BindableInterface source = tableNode(Set.of("my_table"), Set.of("My_Table", "MY_TABLE"));
         BindableInterface union = tableNode(Set.of("my_table"), Set.of("merged"));
         when(union.isUnionSql()).thenReturn(true);

@@ -21,6 +21,11 @@ public class CacheTable extends SqlRecTable implements ScannableTable {
         this.dataFields = dataFields;
     }
 
+    /** Creates a schema-only table for compilation. */
+    public static CacheTable placeholder(String tableName, List<RelDataTypeField> fields) {
+        return new CacheTable(tableName, null, fields);
+    }
+
     /** Wraps a list of rows without copying it. */
     public static CacheTable fromRows(String tableName, List<Object[]> rows, List<RelDataTypeField> dataFields) {
         return new CacheTable(tableName, Linq4j.asEnumerable(rows), dataFields);

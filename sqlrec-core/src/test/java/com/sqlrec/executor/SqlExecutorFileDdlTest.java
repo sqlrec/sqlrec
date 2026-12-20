@@ -64,6 +64,18 @@ class SqlExecutorFileDdlTest {
     }
 
     @Test
+    void fileModeForwardsBareSetAndWaitsForGatewayReset() throws Exception {
+        var executor = new SqlExecutor();
+        executor.executeSqlAsync("SET 'custom.setting' = 'value'");
+
+        assertNull(executor.executeSqlAsync("SET"));
+        assertNull(executor.executeSqlAsync("RESET 'custom.setting'"));
+        assertEquals("value", executor.getSessionSettings().get("custom.setting"));
+        executor.resetSessionSettings("custom.setting");
+        assertFalse(executor.getSessionSettings().containsKey("custom.setting"));
+    }
+
+    @Test
     void executesTopLevelIntersectExceptAndValuesLocally() throws Exception {
         var executor = new SqlExecutor();
         executor.executeSql("CACHE TABLE candidates AS SELECT 1 AS id UNION ALL SELECT 2 AS id");

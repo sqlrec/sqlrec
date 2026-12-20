@@ -4,6 +4,7 @@ import com.sqlrec.common.utils.DataTypeUtils;
 import com.sqlrec.rules.RuleManager;
 import com.sqlrec.runtime.CalciteBindable;
 import com.sqlrec.schema.RootFirstCatalogReader;
+import com.sqlrec.sql.parser.SqlUnparseUtils;
 import org.apache.calcite.adapter.enumerable.EnumerableConvention;
 import org.apache.calcite.adapter.enumerable.EnumerableCalc;
 import org.apache.calcite.adapter.enumerable.EnumerableInterpretable;
@@ -39,6 +40,7 @@ import org.apache.calcite.sql.SqlNodeList;
 import org.apache.calcite.sql.SqlOperatorTable;
 import org.apache.calcite.sql.SqlWindow;
 import org.apache.calcite.sql.fun.SqlStdOperatorTable;
+import org.apache.calcite.sql.parser.SqlParseException;
 import org.apache.calcite.sql.parser.SqlParser;
 import org.apache.calcite.sql.type.SqlTypeFactoryImpl;
 import org.apache.calcite.sql.util.SqlBasicVisitor;
@@ -66,67 +68,101 @@ import static org.apache.calcite.prepare.Prepare.THREAD_INSUBQUERY_THRESHOLD;
 public class NormalSqlCompiler {
     private static final Logger log = LoggerFactory.getLogger(NormalSqlCompiler.class);
 
-    public static CalciteBindable getNormalSqlBindable(String sql, CalciteSchema schema, String defaultSchema) throws Exception {
+    static CalciteBindable compile(SqlNode node, CalciteSchema schema, String defaultSchema) throws Exception {
+        return getNormalSqlBindable(SqlUnparseUtils.format(node), schema, defaultSchema);
+    }
+
+    public static CalciteBindable getNormalSqlBindable(
+            String sql, CalciteSchema schema, String defaultSchema) throws Exception {
         log.info("compile sql: {}", sql);
-        SqlParser.Config parserConfig = SqlParser.configBuilder()
-                .setLex(Lex.MYSQL)
-                .setConformance(SqlConformanceEnum.DEFAULT)
-                .build();
+        SqlNode parsed = parseSql(sql);
+        var catalog = getCatalogReader(schema, defaultSchema);
+        var validator = createSqlValidator(catalog);
+        SqlNode validated = validateSql(parsed, validator);
 
-        // Parse the SQL query
-        SqlParser parser = SqlParser.create(sql, parserConfig);
-        SqlNode sqlNode = parser.parseQuery();
-        applyWindowNullOrdering(sqlNode);
-
-        // Validate the SQL query
-        CalciteCatalogReader catalogReader = getCatalogReader(schema, defaultSchema);
-        SqlValidator validator = createSqlValidator(catalogReader);
-        SqlNode validatedSqlNode = validator.validate(sqlNode);
-        if (!SqlKind.DML.contains(validatedSqlNode.getKind())) {
-            validator.getValidatedNodeType(validatedSqlNode).getFieldList()
-                    .forEach(field -> DataTypeUtils.requireSupportedColumnType(field.getType()));
-        }
-
-        boolean containKvTable = SqlTypeChecker.isSqlContainKvTable(validatedSqlNode, schema, defaultSchema);
-
-        // Convert the SQL query to a relational expression
-        VolcanoPlanner planner = RuleManager.createPlanner(containKvTable);
-        SqlToRelConverter converter = createSqlToRelConverter(validator, catalogReader, planner);
-        RelRoot root = converter.convertQuery(validatedSqlNode, false, true);
+        boolean hasKvTable = SqlTypeChecker.containsKvTable(validated, schema, defaultSchema);
+        var planner = RuleManager.createPlanner(hasKvTable);
+        RelRoot root = buildLogicalPlan(validated, validator, catalog, planner);
         String logicalPlan = RelOptUtil.toString(root.rel);
         log.info("compile rel: {}", logicalPlan);
 
-        // todo use Programs.standard() when don't access outside storage
-        Program program = getProgram();
-        RelTraitSet desiredTraits = getDesiredRootTraitSet(root);
-        RelNode bestExp = program.run(planner, root.rel, desiredTraits, new ArrayList<>(), new ArrayList<>());
-        List<String> outputNames = SqlKind.DML.contains(root.kind)
-                ? bestExp.getRowType().getFieldNames()
-                : SqlValidatorUtil.uniquify(root.validatedRowType.getFieldNames(),
-                        catalogReader.nameMatcher().isCaseSensitive());
-        bestExp = restoreVisibleProjection(root, bestExp, outputNames);
-        RelDataType outputType = bestExp.getRowType();
-        if (!outputType.getFieldNames().equals(outputNames)) {
-            // An identity projection can be optimized away even when it renames columns.
-            outputType = bestExp.getCluster().getTypeFactory()
-                    .createStructType(RelOptUtil.getFieldTypeList(outputType), outputNames);
-        }
-        String physicalPlan = RelOptUtil.toString(bestExp);
-        log.info("compile bestExp: {}", physicalPlan);
+        RelNode optimized = optimize(root, planner);
+        List<String> outputNames = resolveOutputNames(root, optimized, catalog);
+        var plan = (EnumerableRel) restoreVisibleProjection(root, optimized, outputNames);
+        return createBindable(plan, resolveOutputType(plan, outputNames), logicalPlan);
+    }
 
-        String javaExpression = getJavaExpression((EnumerableRel) bestExp, EnumerableRel.Prefer.ARRAY);
+    private static SqlNode parseSql(String sql) throws SqlParseException {
+        SqlParser.Config config = SqlParser.configBuilder()
+                .setLex(Lex.MYSQL)
+                .setConformance(SqlConformanceEnum.DEFAULT)
+                .build();
+        SqlNode parsed = SqlParser.create(sql, config).parseQuery();
+        applyWindowNullOrdering(parsed);
+        return parsed;
+    }
+
+    private static SqlNode validateSql(SqlNode parsed, SqlValidator validator) {
+        SqlNode validated = validator.validate(parsed);
+        if (!SqlKind.DML.contains(validated.getKind())) {
+            validator.getValidatedNodeType(validated).getFieldList()
+                    .forEach(field -> DataTypeUtils.requireSupportedColumnType(field.getType()));
+        }
+        return validated;
+    }
+
+    private static RelRoot buildLogicalPlan(SqlNode validated, SqlValidator validator,
+            CalciteCatalogReader catalog, VolcanoPlanner planner) {
+        RelOptCluster cluster = RelOptCluster.create(planner, new RexBuilder(new JavaTypeFactoryImpl()));
+        SqlToRelConverter.Config config = SqlToRelConverter.config()
+                .withTrimUnusedFields(true)
+                .withExpand(THREAD_EXPAND.get())
+                .withInSubQueryThreshold(castNonNull(THREAD_INSUBQUERY_THRESHOLD.get()))
+                .withExplain(false);
+        var converter = new SqlToRelConverter(
+                (rowType, queryString, schemaPath, viewPath) -> {
+                    throw new UnsupportedOperationException("cannot expand view");
+                },
+                validator,
+                catalog,
+                cluster,
+                StandardConvertletTable.INSTANCE,
+                config
+        );
+        return converter.convertQuery(validated, false, true);
+    }
+
+    private static RelNode optimize(RelRoot root, VolcanoPlanner planner) {
+        return getProgram().run(planner, root.rel, getDesiredRootTraitSet(root), new ArrayList<>(), new ArrayList<>());
+    }
+
+    private static List<String> resolveOutputNames(RelRoot root, RelNode optimized, CalciteCatalogReader catalog) {
+        if (SqlKind.DML.contains(root.kind)) {
+            return optimized.getRowType().getFieldNames();
+        }
+        return SqlValidatorUtil.uniquify(root.validatedRowType.getFieldNames(), catalog.nameMatcher().isCaseSensitive());
+    }
+
+    private static RelDataType resolveOutputType(RelNode plan, List<String> outputNames) {
+        RelDataType rowType = plan.getRowType();
+        if (rowType.getFieldNames().equals(outputNames)) {
+            return rowType;
+        }
+        // Calcite can remove an identity projection even when it renames columns.
+        return plan.getCluster().getTypeFactory().createStructType(RelOptUtil.getFieldTypeList(rowType), outputNames);
+    }
+
+    private static CalciteBindable createBindable(EnumerableRel plan, RelDataType outputType, String logicalPlan) {
+        String physicalPlan = RelOptUtil.toString(plan);
+        log.info("compile bestExp: {}", physicalPlan);
+        String javaExpression = getJavaExpression(plan, EnumerableRel.Prefer.ARRAY);
         log.info("compile javaExpression: {}", javaExpression);
 
         Map<String, Object> parameters = new HashMap<>();
         @SuppressWarnings("unchecked")
         Bindable<Object[]> bindable = EnumerableInterpretable.toBindable(
-                parameters,
-                null,
-                (EnumerableRel) bestExp,
-                EnumerableRel.Prefer.ARRAY
-        );
-
-        return new CalciteBindable(parameters, bindable, bestExp, outputType.getFieldList(),
+                parameters, null, plan, EnumerableRel.Prefer.ARRAY);
+        return new CalciteBindable(parameters, bindable, plan, outputType.getFieldList(),
                 logicalPlan, physicalPlan, javaExpression);
     }
 
@@ -149,26 +185,6 @@ public class NormalSqlCompiler {
         });
     }
 
-    private static SqlToRelConverter createSqlToRelConverter(
-            SqlValidator validator, CalciteCatalogReader catalogReader, VolcanoPlanner planner) {
-        RelOptCluster cluster = RelOptCluster.create(planner, new RexBuilder(new JavaTypeFactoryImpl()));
-        SqlToRelConverter.Config config = SqlToRelConverter.config()
-                .withTrimUnusedFields(true)
-                .withExpand(THREAD_EXPAND.get())
-                .withInSubQueryThreshold(castNonNull(THREAD_INSUBQUERY_THRESHOLD.get()))
-                .withExplain(false);
-        return new SqlToRelConverter(
-                (rowType, queryString, schemaPath, viewPath) -> {
-                    throw new UnsupportedOperationException("cannot expand view");
-                },
-                validator,
-                catalogReader,
-                cluster,
-                StandardConvertletTable.INSTANCE,
-                config
-        );
-    }
-
     private static RelNode restoreVisibleProjection(
             RelRoot root, RelNode optimized, List<String> outputNames) {
         if (root.isRefTrivial()) {
@@ -186,36 +202,30 @@ public class NormalSqlCompiler {
     }
 
     public static Program getProgram() {
-        final Program program1 =
-                (planner, rel, requiredOutputTraits, materializations, lattices) -> {
-                    for (RelOptMaterialization materialization : materializations) {
-                        planner.addMaterialization(materialization);
-                    }
-                    for (RelOptLattice lattice : lattices) {
-                        planner.addLattice(lattice);
-                    }
-
-                    planner.setRoot(rel);
-                    final RelNode rootRel2 =
-                            rel.getTraitSet().equals(requiredOutputTraits)
-                                    ? rel
-                                    : planner.changeTraits(rel, requiredOutputTraits);
-                    if (rootRel2 == null) {
-                        throw new IllegalStateException("Planner could not apply required root traits");
-                    }
-
-                    planner.setRoot(rootRel2);
-                    final RelOptPlanner planner2 = planner.chooseDelegate();
-                    final RelNode rootRel3 = planner2.findBestExp();
-                    if (rootRel3 == null) {
-                        throw new IllegalStateException("Planner could not implement relational expression");
-                    }
-                    return rootRel3;
-                };
-
-        return Programs.sequence(Programs.subQuery(DefaultRelMetadataProvider.INSTANCE),
-                program1,
+        return Programs.sequence(
+                Programs.subQuery(DefaultRelMetadataProvider.INSTANCE),
+                NormalSqlCompiler::optimizeRoot,
                 Programs.calc(DefaultRelMetadataProvider.INSTANCE));
+    }
+
+    private static RelNode optimizeRoot(RelOptPlanner planner, RelNode root, RelTraitSet requiredTraits,
+            List<RelOptMaterialization> materializations, List<RelOptLattice> lattices) {
+        materializations.forEach(planner::addMaterialization);
+        lattices.forEach(planner::addLattice);
+
+        planner.setRoot(root);
+        RelNode converted = root.getTraitSet().equals(requiredTraits)
+                ? root : planner.changeTraits(root, requiredTraits);
+        if (converted == null) {
+            throw new IllegalStateException("Planner could not apply required root traits");
+        }
+
+        planner.setRoot(converted);
+        RelNode optimized = planner.chooseDelegate().findBestExp();
+        if (optimized == null) {
+            throw new IllegalStateException("Planner could not implement relational expression");
+        }
+        return optimized;
     }
 
     public static CalciteCatalogReader getCatalogReader(CalciteSchema schema, String defaultSchema) {

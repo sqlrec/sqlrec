@@ -46,9 +46,9 @@ public class CompileManager {
             SqlNode node,
             CalciteSchema schema,
             String defaultSchema,
-            String originSql
+            String originalSql
     ) throws Exception {
-        return tryCompileLocal(node, schema, defaultSchema, originSql)
+        return tryCompileLocal(node, schema, defaultSchema, originalSql)
                 .orElseThrow(() -> new Exception("sql is not compilable"));
     }
 
@@ -57,16 +57,16 @@ public class CompileManager {
             SqlNode node,
             CalciteSchema schema,
             String defaultSchema,
-            String originSql
+            String originalSql
     ) throws Exception {
         if (!SqlTypeChecker.canCompileLocally(node, schema, defaultSchema)) {
             return Optional.empty();
         }
 
-        BindableInterface bindable = compileRawSql(node, schema, defaultSchema, originSql);
+        BindableInterface bindable = compileRawSql(node, schema, defaultSchema, originalSql);
         String table = bindable.getCacheTableName();
         bindable.setName(StringUtils.isNotEmpty(table)
-                ? table : SqlStatementUtils.firstWord(originSql).toLowerCase(Locale.ROOT));
+                ? table : SqlStatementUtils.firstWord(originalSql).toLowerCase(Locale.ROOT));
         return Optional.of(ProxyAllBindable.wrap(bindable));
     }
 
@@ -74,22 +74,22 @@ public class CompileManager {
             SqlNode node,
             CalciteSchema schema,
             String defaultSchema,
-            String originSql
+            String originalSql
     ) throws Exception {
         BindableInterface bindable = switch (node) {
-            case SqlReturn sqlReturn -> getReturnBindable(sqlReturn, schema, defaultSchema);
-            case SqlCallSqlFunction call -> FunctionProxyBindable.getFunctionBindable(call, schema, this);
-            case SqlIfCache ifCache -> getIfBindable(ifCache, schema, defaultSchema);
-            case SqlCache cache -> getCacheBindable(cache, schema, defaultSchema);
-            case SqlAssert assertion -> getAssertBindable(assertion, schema, defaultSchema);
+            case SqlReturn sqlReturn -> compileReturn(sqlReturn, schema, defaultSchema);
+            case SqlCallSqlFunction call -> compileCall(call, schema);
+            case SqlIfCache ifCache -> compileIf(ifCache, schema, defaultSchema);
+            case SqlCache cache -> compileCache(cache, schema, defaultSchema);
+            case SqlAssert assertion -> compileAssert(assertion, schema, defaultSchema);
             case SqlSet set -> getSetBindable(set);
-            default -> NormalSqlCompiler.getNormalSqlBindable(SqlUnparseUtils.format(node), schema, defaultSchema);
+            default -> NormalSqlCompiler.compile(node, schema, defaultSchema);
         };
-        bindable.setSql(originSql);
+        bindable.setSql(originalSql);
         return bindable;
     }
 
-    private BindableInterface getReturnBindable(
+    private ReturnBindable compileReturn(
             SqlReturn sqlReturn,
             CalciteSchema schema,
             String defaultSchema
@@ -112,9 +112,13 @@ public class CompileManager {
         return new ReturnBindable(tableName, cacheTable.getDataFields());
     }
 
-    private BindableInterface getCacheBindable(SqlCache cache, CalciteSchema schema, String defaultSchema) throws Exception {
+    private CacheTableBindable compileCache(SqlCache cache, CalciteSchema schema, String defaultSchema) throws Exception {
         BindableInterface source = compileSource(cache.getSource(), schema, defaultSchema);
         return new CacheTableBindable(cache.getTableName().getSimple(), source);
+    }
+
+    private BindableInterface compileCall(SqlCallSqlFunction call, CalciteSchema schema) throws Exception {
+        return FunctionProxyBindable.getFunctionBindable(call, schema, this);
     }
 
     private BindableInterface compileSource(SqlNode source, CalciteSchema schema, String defaultSchema) throws Exception {
@@ -122,39 +126,26 @@ public class CompileManager {
             if (call.isAsync()) {
                 throw new IllegalArgumentException("CACHE and RETURN require a synchronous CALL");
             }
-            return FunctionProxyBindable.getFunctionBindable(call, schema, this);
+            return compileCall(call, schema);
         }
-        return NormalSqlCompiler.getNormalSqlBindable(SqlUnparseUtils.format(source), schema, defaultSchema);
+        return NormalSqlCompiler.compile(source, schema, defaultSchema);
     }
 
-    private BindableInterface getIfBindable(
-            SqlIfCache ifCache,
-            CalciteSchema schema,
-            String defaultSchema
-    ) throws Exception {
-        SqlNode conditionNode = ifCache.getCondition();
-        SqlNode thenClause = ifCache.getThenClause();
-        SqlNode elseClause = ifCache.getElseClause();
-        boolean timein = ifCache.isTimein();
+    private IfBindable compileIf(SqlIfCache stmt, CalciteSchema schema, String defaultSchema) throws Exception {
+        var condition = NormalSqlCompiler.compile(stmt.getCondition(), schema, defaultSchema);
+        var thenBranch = compileIfBranch(stmt.getThenClause(), schema, defaultSchema);
+        var elseBranch = stmt.getElseClause() == null ? null
+                : compileIfBranch(stmt.getElseClause(), schema, defaultSchema);
+        var existingFields = elseBranch == null ? existingCacheFields(thenBranch, schema) : null;
+        return new IfBindable(condition, thenBranch, elseBranch, stmt.isTimein(), existingFields);
+    }
 
-        CalciteBindable conditionBindable = NormalSqlCompiler.getNormalSqlBindable(
-                SqlUnparseUtils.format(conditionNode), schema, defaultSchema
-        );
-
-        BindableInterface thenBindable = compileIfBranch(thenClause, schema, defaultSchema);
-
-        BindableInterface elseBindable = null;
-        List<RelDataTypeField> existingCacheFields = null;
-        if (elseClause != null) {
-            elseBindable = compileIfBranch(elseClause, schema, defaultSchema);
-        } else if (thenBindable instanceof CacheTableBindable thenCache) {
-            CacheTable table = SchemaUtils.tryGetCacheTable(thenCache.getCacheTableName(), schema);
-            if (table != null) {
-                existingCacheFields = table.getDataFields();
-            }
+    private static List<RelDataTypeField> existingCacheFields(BindableInterface branch, CalciteSchema schema) {
+        if (!(branch instanceof CacheTableBindable cache)) {
+            return null;
         }
-
-        return new IfBindable(conditionBindable, thenBindable, elseBindable, timein, existingCacheFields);
+        CacheTable table = SchemaUtils.tryGetCacheTable(cache.getCacheTableName(), schema);
+        return table == null ? null : table.getDataFields();
     }
 
     private BindableInterface compileIfBranch(
@@ -167,11 +158,8 @@ public class CompileManager {
         return compileRawSql(branch, schema, defaultSchema, SqlUnparseUtils.format(branch));
     }
 
-    private BindableInterface getAssertBindable(SqlAssert assertStmt, CalciteSchema schema, String defaultSchema) throws Exception {
-        SqlNode select = assertStmt.getSelect();
-        BindableInterface selectBindable = NormalSqlCompiler.getNormalSqlBindable(
-                SqlUnparseUtils.format(select), schema, defaultSchema);
-        return new AssertBindable(selectBindable);
+    private AssertBindable compileAssert(SqlAssert stmt, CalciteSchema schema, String defaultSchema) throws Exception {
+        return new AssertBindable(NormalSqlCompiler.compile(stmt.getSelect(), schema, defaultSchema));
     }
 
     public SqlFunctionBindable requireSqlFunction(String functionName) throws Exception {
@@ -228,15 +216,15 @@ public class CompileManager {
             compilingSqlFunctions.removeLast();
         }
 
-        if (functionCompiler.isFunctionCompileFinish()) {
-            SqlFunctionBindable compiled = functionCompiler.getFunctionBindable();
-            if (!functionName.equals(compiled.getName())) {
-                throw new RuntimeException("function name not match");
-            }
-            functionCache.put(functionName, compiled);
-            return compiled;
+        if (!functionCompiler.isComplete()) {
+            throw new RuntimeException("function define end without return");
         }
-        throw new RuntimeException("function define end without return");
+        SqlFunctionBindable compiled = functionCompiler.getFunctionBindable();
+        if (!functionName.equals(compiled.getName())) {
+            throw new RuntimeException("function name not match");
+        }
+        functionCache.put(functionName, compiled);
+        return compiled;
     }
 
     public static SetBindable getSetBindable(SqlSet set) {

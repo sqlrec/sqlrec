@@ -493,6 +493,16 @@ public class K8sManagerUnitTest {
     }
 
     @Test
+    void onlyUnresolvedJobsNeedAPodLookup() {
+        var job = new JobBuilder().withNewStatus().withActive(1).withReady(0).endStatus().build();
+        assertNull(K8sManager.knownJobStatus(job, "train", "test"));
+        job.getStatus().setReady(1);
+        assertEquals(K8sManager.JobState.RUNNING, K8sManager.knownJobStatus(job, "train", "test").state());
+        job.getStatus().setSucceeded(1);
+        assertEquals(K8sManager.JobState.SUCCEEDED, K8sManager.knownJobStatus(job, "train", "test").state());
+    }
+
+    @Test
     public void testImagePullFailureIncludesContainerReasonAndMessage() {
         Pod pod = new PodBuilder().withNewStatus()
                 .addNewInitContainerStatus().withName("init")

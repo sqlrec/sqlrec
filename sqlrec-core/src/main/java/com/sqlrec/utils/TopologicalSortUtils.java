@@ -158,7 +158,7 @@ public class TopologicalSortUtils {
             Set<Integer> producers = new HashSet<>();
             for (String tableName : bindable.getReadTables()) {
                 producers.addAll(tableWriters.getOrDefault(
-                        NodeUtils.normalizeTableName(tableName), Collections.emptySet()));
+                        NodeUtils.normalizeTableName(tableName), Set.of()));
             }
             readDependencies.put(i, producers);
             // Register writes after reads to avoid a self-dependency.
@@ -171,20 +171,28 @@ public class TopologicalSortUtils {
                 protectedNodes.addAll(writers);
             }
         }
-        // Every producer precedes its consumers, so both passes can use reverse statement order.
-        for (int i = bindableList.size() - 1; i >= 0; i--) {
+        protectUpstreamSources(readDependencies, protectedNodes);
+        return sourcesFeedingOnlyUnions(bindableList, readDependencies, protectedNodes);
+    }
+
+    // Every producer precedes its consumers, so each reverse pass visits consumers first.
+    private static void protectUpstreamSources(Map<Integer, Set<Integer>> readDependencies, Set<Integer> protectedNodes) {
+        for (int i = readDependencies.size() - 1; i >= 0; i--) {
             if (protectedNodes.contains(i)) {
                 protectedNodes.addAll(readDependencies.get(i));
             }
         }
+    }
 
+    private static Set<Integer> sourcesFeedingOnlyUnions(List<BindableInterface> bindableList,
+            Map<Integer, Set<Integer>> readDependencies, Set<Integer> protectedNodes) {
         Map<Integer, Set<Integer>> tableConsumers = getReverseBindableDependency(readDependencies);
         Set<Integer> unionSources = new HashSet<>();
         for (int i = bindableList.size() - 1; i >= 0; i--) {
             if (protectedNodes.contains(i) || bindableList.get(i).containsReturn()) {
                 continue;
             }
-            Set<Integer> consumers = tableConsumers.getOrDefault(i, Collections.emptySet());
+            Set<Integer> consumers = tableConsumers.getOrDefault(i, Set.of());
             if (!consumers.isEmpty() && consumers.stream().allMatch(consumer ->
                     bindableList.get(consumer).isUnionSql() || unionSources.contains(consumer))) {
                 unionSources.add(i);

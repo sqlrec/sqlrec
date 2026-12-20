@@ -411,22 +411,24 @@ public class K8sManager {
         if (pod == null || pod.getStatus() == null) {
             return null;
         }
-        for (List<ContainerStatus> statuses : List.of(
-                pod.getStatus().getInitContainerStatuses() != null
-                        ? pod.getStatus().getInitContainerStatuses() : List.<ContainerStatus>of(),
-                pod.getStatus().getContainerStatuses() != null
-                        ? pod.getStatus().getContainerStatuses() : List.<ContainerStatus>of())) {
-            for (ContainerStatus status : statuses) {
-                if (status.getState() == null || status.getState().getWaiting() == null) {
-                    continue;
-                }
-                String reason = status.getState().getWaiting().getReason();
-                if ("ErrImagePull".equals(reason) || "ImagePullBackOff".equals(reason)
-                        || "InvalidImageName".equals(reason)) {
-                    String message = status.getState().getWaiting().getMessage();
-                    return "container " + status.getName() + " is waiting: " + reason
-                            + (message == null || message.isBlank() ? "" : " (" + message + ")");
-                }
+        String initFailure = containerImagePullFailure(pod.getStatus().getInitContainerStatuses());
+        return initFailure != null ? initFailure : containerImagePullFailure(pod.getStatus().getContainerStatuses());
+    }
+
+    private static String containerImagePullFailure(List<ContainerStatus> statuses) {
+        if (statuses == null) {
+            return null;
+        }
+        for (ContainerStatus status : statuses) {
+            var waiting = status.getState() == null ? null : status.getState().getWaiting();
+            if (waiting == null) {
+                continue;
+            }
+            String reason = waiting.getReason();
+            if ("ErrImagePull".equals(reason) || "ImagePullBackOff".equals(reason) || "InvalidImageName".equals(reason)) {
+                String message = waiting.getMessage();
+                return "container " + status.getName() + " is waiting: " + reason
+                        + (message == null || message.isBlank() ? "" : " (" + message + ")");
             }
         }
         return null;
@@ -457,35 +459,26 @@ public class K8sManager {
             return false;
         }
 
-        if (deployment.getStatus() != null) {
-            Long generation = deployment.getMetadata() == null ? null : deployment.getMetadata().getGeneration();
-            Long observedGeneration = deployment.getStatus().getObservedGeneration();
-            if (generation != null && (observedGeneration == null || observedGeneration < generation)) {
-                log.info("Deployment {}/{} is waiting for generation {} to be observed", namespace, deploymentName, generation);
-                return false;
-            }
-            int replicas = valueOrDefault(deployment.getSpec() != null ? deployment.getSpec().getReplicas() : null, 1);
-            int readyReplicas = valueOrDefault(deployment.getStatus().getReadyReplicas(), 0);
-            int updatedReplicas = valueOrDefault(deployment.getStatus().getUpdatedReplicas(), 0);
-            int availableReplicas = valueOrDefault(deployment.getStatus().getAvailableReplicas(), 0);
-            int unavailableReplicas = valueOrDefault(deployment.getStatus().getUnavailableReplicas(), 0);
-
-            boolean allReady = readyReplicas == replicas;
-            boolean allUpdated = updatedReplicas == replicas;
-            boolean noneUnavailable = unavailableReplicas == 0;
-
-            if (allReady && allUpdated && noneUnavailable) {
-                log.info("Deployment {} is fully ready: replicas={}, ready={}, updated={}, available={}, unavailable={}",
-                        deploymentName, replicas, readyReplicas, updatedReplicas, availableReplicas, unavailableReplicas);
-                return true;
-            } else {
-                log.info("Deployment {} is not ready yet: replicas={}, ready={}, updated={}, available={}, unavailable={}",
-                        deploymentName, replicas, readyReplicas, updatedReplicas, availableReplicas, unavailableReplicas);
-                return false;
-            }
+        var status = deployment.getStatus();
+        if (status == null) {
+            return false;
+        }
+        Long generation = deployment.getMetadata() == null ? null : deployment.getMetadata().getGeneration();
+        Long observed = status.getObservedGeneration();
+        if (generation != null && (observed == null || observed < generation)) {
+            log.info("Deployment {}/{} is waiting for generation {} to be observed", namespace, deploymentName, generation);
+            return false;
         }
 
-        return false;
+        int replicas = valueOrDefault(deployment.getSpec() == null ? null : deployment.getSpec().getReplicas(), 1);
+        int ready = valueOrDefault(status.getReadyReplicas(), 0);
+        int updated = valueOrDefault(status.getUpdatedReplicas(), 0);
+        int available = valueOrDefault(status.getAvailableReplicas(), 0);
+        int unavailable = valueOrDefault(status.getUnavailableReplicas(), 0);
+        boolean fullyReady = ready == replicas && updated == replicas && unavailable == 0;
+        log.info("Deployment {} is {}: replicas={}, ready={}, updated={}, available={}, unavailable={}",
+                deploymentName, fullyReady ? "fully ready" : "not ready yet", replicas, ready, updated, available, unavailable);
+        return fullyReady;
     }
 
     private static int valueOrDefault(Integer value, int defaultValue) {

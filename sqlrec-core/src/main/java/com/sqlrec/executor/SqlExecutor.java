@@ -18,6 +18,7 @@ import com.sqlrec.sql.parser.SqlCreateSqlFunction;
 import com.sqlrec.sql.parser.SqlDropSqlFunction;
 import com.sqlrec.sql.parser.SqlDropApi;
 import com.sqlrec.sql.parser.SqlFlush;
+import com.sqlrec.sql.parser.SqlRecStatement;
 import com.sqlrec.sql.parser.SqlRecSqlParser;
 import org.apache.calcite.linq4j.Enumerable;
 import org.apache.calcite.sql.SqlNode;
@@ -42,6 +43,8 @@ import com.sqlrec.utils.ExecutorServiceUtils;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
@@ -59,7 +62,7 @@ public class SqlExecutor {
     private final boolean ddlEnabled;
     private String defaultSchema;
     private FunctionCompiler functionCompiler;
-    private final java.util.LinkedHashMap<String, String> sessionSettings = new java.util.LinkedHashMap<>();
+    private final LinkedHashMap<String, String> sessionSettings = new LinkedHashMap<>();
 
     public SqlExecutor() {
         fileMode = SqlRecConfigs.isFileSystemMetadata();
@@ -83,7 +86,7 @@ public class SqlExecutor {
     }
 
     public synchronized Map<String, String> getSessionSettings() {
-        return new java.util.LinkedHashMap<>(sessionSettings);
+        return new LinkedHashMap<>(sessionSettings);
     }
 
     /** Called only after a forwarded RESET has completed successfully. */
@@ -119,13 +122,33 @@ public class SqlExecutor {
 
     /** Executes a parsed statement; null means it requires the remote route. */
     public synchronized SqlProcessResult executeSqlAsync(SqlNode node, String sql) throws Exception {
+        checkDdlPermission(node);
+        SqlProcessResult function = tryCompileFunction(node, sql);
+        if (function != null) {
+            return function;
+        }
+        validateSupportedStatement(node);
+        if (isMetadataDdl(node)) {
+            return executeMetadataDdl(node);
+        }
+
+        // A bare SET or RESET goes directly to the Gateway, even in file mode.
+        return switch (node) {
+            case SqlUseDatabase command -> useDatabase(command);
+            case SqlSet set -> setSessionVariable(set);
+            case SqlReset ignored -> null;
+            case SqlFlush ignored -> flushCaches();
+            default -> executeStatement(node, sql);
+        };
+    }
+
+    private void checkDdlPermission(SqlNode node) {
         if (!ddlEnabled && (node instanceof SqlCreateSqlFunction || isMetadataDdl(node) || isLocalResourceDdl(node))) {
             throw new UnsupportedOperationException(DDL_DISABLED_MESSAGE);
         }
-        SqlProcessResult result = tryCompileFunction(node, sql);
-        if (result != null) {
-            return result;
-        }
+    }
+
+    private static void validateSupportedStatement(SqlNode node) {
         if (node instanceof SqlUseCatalog) {
             throw new UnsupportedOperationException("USE CATALOG is not supported; SQLRec uses the configured Hive catalog");
         }
@@ -133,24 +156,15 @@ public class SqlExecutor {
                 || (node instanceof SqlReplaceTableAs replace && replace.isTemporary())) {
             throw new UnsupportedOperationException("Creating temporary tables is not supported");
         }
-        if (isMetadataDdl(node)) {
-            return executeMetadataDdl(node);
-        }
-        if (node instanceof SqlUseDatabase command) {
-            return useDatabase(command);
-        }
-        if (node instanceof SqlSet set) {
-            return setSessionVariable(set);
-        }
-        if (node instanceof SqlReset) {
-            return null;
-        }
-        if (node instanceof SqlFlush) {
-            CacheManager.invalidateAll();
-            return message("all caches flushed");
-        }
+    }
 
-        result = new ResourceQueryExecutor(MetadataAccessFactory.getInstance(), context.getSchema())
+    private static SqlProcessResult flushCaches() {
+        CacheManager.invalidateAll();
+        return message("all caches flushed");
+    }
+
+    private SqlProcessResult executeStatement(SqlNode node, String sql) throws Exception {
+        var result = new ResourceQueryExecutor(MetadataAccessFactory.getInstance(), context.getSchema())
                 .execute(node, defaultSchema);
         if (result != null) {
             return result;
@@ -159,14 +173,18 @@ public class SqlExecutor {
         if (localPlan.isPresent()) {
             return executeLocal(localPlan.get());
         }
+        return executeResourceOrForward(node);
+    }
+
+    private SqlProcessResult executeResourceOrForward(SqlNode node) throws Exception {
         if (fileMode && !isLocalResourceDdl(node)) {
             throw new UnsupportedOperationException("SQL is not supported in SQL file metadata mode: "
                     + node.getClass().getSimpleName());
         }
 
-        result = new ResourceCommandExecutor(MetadataAccessFactory.getInstance())
+        var result = new ResourceCommandExecutor(MetadataAccessFactory.getInstance())
                 .execute(node, defaultSchema);
-        if (result == null && node instanceof com.sqlrec.sql.parser.SqlRecStatement) {
+        if (result == null && node instanceof SqlRecStatement) {
             throw new UnsupportedOperationException("SQLRec statement cannot execute locally and cannot be forwarded to Flink");
         }
         return result;
@@ -201,12 +219,12 @@ public class SqlExecutor {
     }
 
     private SqlProcessResult useDatabase(SqlUseDatabase command) throws Exception {
-        java.util.List<String> names = command.getDatabaseName().names;
+        List<String> names = command.getDatabaseName().names;
         if (names.size() > 2 || names.size() == 2 &&
                 !Consts.HIVE_CATALOG_NAME.equals(names.get(0))) {
             throw new IllegalArgumentException("database catalog is not configured: " + command.getDatabaseName());
         }
-        String database = names.get(names.size() - 1);
+        String database = names.getLast();
         if (MetadataAccessFactory.getInstance().getDatabases().stream().noneMatch(database::equalsIgnoreCase)) {
             throw new IllegalArgumentException("database not exists: " + database);
         }
@@ -248,7 +266,7 @@ public class SqlExecutor {
         try {
             if (functionCompiler != null) {
                 functionCompiler.compile(node, sql);
-                if (!functionCompiler.isFunctionCompileFinish()) {
+                if (!functionCompiler.isComplete()) {
                     return message("add a sql to function");
                 }
                 ResourceCommandExecutor.saveSqlFunction(MetadataAccessFactory.getInstance(), functionCompiler);

@@ -47,6 +47,8 @@ class ModelManagerTrainingSafetyTest {
             Checkpoint old = f.db.getCheckpoint("model", "v1");
             old.setYaml("old-yaml");
             old.setCreatedAt(123L);
+            f.converter.when(() -> ModelEntityConverter.convertToModel("original-model-ddl")).thenReturn(f.model);
+            old.setModelDdl("original-model-ddl");
             when(f.db.hdfsPathExists("/models/model/v1")).thenReturn(true);
             List<String> events = new ArrayList<>();
             when(f.controller.genModelTrainK8sYaml(f.model, f.train)).thenAnswer(invocation -> {
@@ -80,7 +82,7 @@ class ModelManagerTrainingSafetyTest {
                             && Consts.CHECKPOINT_STATUS_CREATED.equals(checkpoint.getStatus())
                             && Consts.CHECKPOINT_TYPE_ORIGIN.equals(checkpoint.getCheckpointType())
                             && "namespace-bound-yaml".equals(checkpoint.getYaml())
-                            && "model-ddl".equals(checkpoint.getModelDdl())
+                            && "original-model-ddl".equals(checkpoint.getModelDdl())
                             && checkpoint.getCreatedAt() == 123L));
             verify(f.db, never()).insertCheckpoint(any());
             verify(f.db, never()).hdfsPathExists(any());
@@ -349,13 +351,20 @@ class ModelManagerTrainingSafetyTest {
         final ModelTrainConf train = new ModelTrainConf();
 
         Fixture(String status) throws Exception {
-            Checkpoint old = new Checkpoint(); old.setModelName("model"); old.setCheckpointName("v1"); old.setStatus(status);
+            Checkpoint old = new Checkpoint();
+            old.setModelName("model");
+            old.setCheckpointName("v1");
+            old.setStatus(status);
             old.setModelDdl(MODEL_DDL);
             old.setCheckpointType(Consts.CHECKPOINT_TYPE_ORIGIN);
             when(db.getCheckpoint("model", "v1")).thenReturn(old);
             when(db.getServiceListByCheckpoint("model", "v1")).thenReturn(List.of());
-            model.setPath("/models/model"); model.setParams(Map.of("model", "gbdt.lightgbm"));
-            train.setModelName("model"); train.setCheckpointName("v1"); train.setModelDir("/models/model/v1"); train.setTrainDataPaths(List.of());
+            model.setPath("/models/model");
+            model.setParams(Map.of("model", "gbdt.lightgbm"));
+            train.setModelName("model");
+            train.setCheckpointName("v1");
+            train.setModelDir("/models/model/v1");
+            train.setTrainDataPaths(List.of());
             train.setId(K8sYamlUtils.checkpointJobId("train", "model", "v1"));
             stubModel("model", model);
             converter.when(() -> ModelEntityConverter.convertToModelTrainConf(statement)).thenReturn(train);
@@ -364,6 +373,10 @@ class ModelManagerTrainingSafetyTest {
             yaml.when(() -> K8sYamlUtils.injectPodConfig("generated-yaml", train.getParams()))
                     .thenReturn("injected-yaml");
         }
-        void verifyNoDeletion() { verify(db, never()).hdfsDeletePath(any()); verify(db, never()).deleteCheckpoint(any(), any()); }
+
+        void verifyNoDeletion() {
+            verify(db, never()).hdfsDeletePath(any());
+            verify(db, never()).deleteCheckpoint(any(), any());
+        }
     }
 }

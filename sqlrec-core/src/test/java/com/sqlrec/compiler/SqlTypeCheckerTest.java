@@ -130,7 +130,7 @@ public class SqlTypeCheckerTest {
     private static CalciteSchema createSchema(String... tableNames) {
         Map<String, Table> tables = new LinkedHashMap<>();
         for (String tableName : tableNames) {
-            tables.put(tableName, new CacheTable(tableName, null, List.of()));
+            tables.put(tableName, CacheTable.placeholder(tableName, List.of()));
         }
 
         CalciteSchema schema = CalciteSchema.createRootSchema(false);

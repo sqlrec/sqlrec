@@ -13,7 +13,6 @@ import org.apache.calcite.jdbc.CalciteSchema;
 import org.apache.calcite.sql.SqlNode;
 import org.junit.jupiter.api.Test;
 
-import java.util.Arrays;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -24,23 +23,34 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class CompileManagerProxyTest {
 
+    private static ProxyAllBindable compile(String sql) throws Exception {
+        var statement = new CompileManager().compileSql(SqlRecSqlParser.parse(sql),
+                CalciteSchema.createRootSchema(false), Consts.DEFAULT_SCHEMA_NAME, sql);
+        return assertInstanceOf(ProxyAllBindable.class, statement);
+    }
+
+    @Test
+    void exhaustiveIfStillNeedsAnEmptyReturnToFinishTheFunction() throws Exception {
+        var compiler = new FunctionCompiler(CalciteSchema.createRootSchema(false), new CompileManager());
+        compiler.compile("CREATE SQL FUNCTION choose_value");
+        compiler.compile("IF (SELECT TRUE) THEN (RETURN SELECT 1 AS id) ELSE (RETURN SELECT 2 AS id)");
+        assertFalse(compiler.isComplete());
+
+        compiler.compile("RETURN");
+        assertTrue(compiler.isComplete());
+        assertEquals(1, compiler.getFunctionBindable().getReturnDataFields().size());
+    }
+
     @Test
     void compileSqlReturnsAProxyAroundTheRawBindable() throws Exception {
         String sql = "set proxy_key=proxy_value";
         SqlNode sqlNode = SqlRecSqlParser.parse(sql);
 
-        BindableInterface bindable = new CompileManager().compileSql(
-                sqlNode,
-                CalciteSchema.createRootSchema(false),
-                Consts.DEFAULT_SCHEMA_NAME,
-                sql
-        );
-
-        ProxyAllBindable proxy = assertInstanceOf(ProxyAllBindable.class, bindable);
+        ProxyAllBindable proxy = compile(sql);
         assertInstanceOf(SetBindable.class, proxy.getDelegate());
         assertFalse(proxy.getDelegate() instanceof ProxyAllBindable);
-        assertEquals(sql, bindable.getSql());
-        assertEquals("set", bindable.getName());
+        assertEquals(sql, proxy.getSql());
+        assertEquals("set", proxy.getName());
     }
 
     @Test
@@ -50,20 +60,13 @@ class CompileManagerProxyTest {
                 + "ELSE (cache table proxy_result as SELECT 2 as id)";
         SqlNode sqlNode = SqlRecSqlParser.parse(sql);
 
-        BindableInterface bindable = new CompileManager().compileSql(
-                sqlNode,
-                CalciteSchema.createRootSchema(false),
-                Consts.DEFAULT_SCHEMA_NAME,
-                sql
-        );
-
-        ProxyAllBindable proxy = assertInstanceOf(ProxyAllBindable.class, bindable);
+        ProxyAllBindable proxy = compile(sql);
         IfBindable ifBindable = assertInstanceOf(IfBindable.class, proxy.getDelegate());
         assertInstanceOf(CacheTableBindable.class, ifBindable.getThenClause());
         assertInstanceOf(CacheTableBindable.class, ifBindable.getElseClause());
         assertFalse(ifBindable.getThenClause() instanceof ProxyAllBindable);
         assertFalse(ifBindable.getElseClause() instanceof ProxyAllBindable);
-        assertEquals("proxy_result", bindable.getName());
+        assertEquals("proxy_result", proxy.getName());
     }
 
     @Test
@@ -72,7 +75,7 @@ class CompileManagerProxyTest {
                 CalciteSchema.createRootSchema(false),
                 new CompileManager()
         );
-        compiler.compileAllSql(Arrays.asList(
+        compiler.compileAllSql(List.of(
                 "create sql function proxy_test",
                 "set proxy_key=proxy_value",
                 "return"
@@ -112,14 +115,7 @@ class CompileManagerProxyTest {
     @Test
     void compileReturnProducesAProxyThatPreservesReturnSemantics() throws Exception {
         String sql = "RETURN SELECT 1 AS id";
-        BindableInterface bindable = new CompileManager().compileSql(
-                SqlRecSqlParser.parse(sql),
-                CalciteSchema.createRootSchema(false),
-                Consts.DEFAULT_SCHEMA_NAME,
-                sql
-        );
-
-        ProxyAllBindable proxy = assertInstanceOf(ProxyAllBindable.class, bindable);
+        ProxyAllBindable proxy = compile(sql);
         assertInstanceOf(ReturnBindable.class, proxy.getDelegate());
         assertTrue(proxy.containsReturn());
         assertEquals("return", proxy.getName());

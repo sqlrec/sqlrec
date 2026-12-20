@@ -64,7 +64,7 @@ public class FunctionCompiler {
     }
 
     public SqlFunctionBindable getFunctionBindable() {
-        if (!isFunctionCompileFinish()) {
+        if (!isComplete()) {
             throw new RuntimeException("function compile not finish");
         }
         return compiledFunction;
@@ -74,7 +74,13 @@ public class FunctionCompiler {
         return sqlList;
     }
 
+    /** @deprecated Use {@link #isComplete()}. */
+    @Deprecated
     public boolean isFunctionCompileFinish() {
+        return isComplete();
+    }
+
+    public boolean isComplete() {
         return stage == FunctionCompileStage.FUNCTION_RETURN;
     }
 
@@ -85,56 +91,53 @@ public class FunctionCompiler {
     }
 
     public void compile(String sql) throws Exception {
-        SqlNode flinkSqlNode = SqlRecSqlParser.parse(sql);
-        compile(flinkSqlNode, sql);
+        compile(SqlRecSqlParser.parse(sql), sql);
     }
 
-    public void compile(SqlNode flinkSqlNode, String sql) throws Exception {
+    public void compile(SqlNode node, String sql) throws Exception {
         switch (stage) {
-            case FUNCTION_DEFINITION -> compileFunctionDefinition(flinkSqlNode);
-            case FUNCTION_PARAM -> compileFunctionParam(flinkSqlNode, sql);
-            case FUNCTION_BODY -> compileFunctionBody(flinkSqlNode, sql);
-            case EXPECT_EMPTY_RETURN -> compileEmptyTerminatingReturn(flinkSqlNode, sql);
+            case FUNCTION_DEFINITION -> compileFunctionDefinition(node);
+            case FUNCTION_PARAM -> compileInputOrBody(node, sql);
+            case FUNCTION_BODY -> compileFunctionBody(node, sql);
+            case EXPECT_EMPTY_RETURN -> compileEmptyTerminatingReturn(node, sql);
             case FUNCTION_RETURN -> throw new Exception("sql after return is invalid");
         }
         sqlList.add(sql);
     }
 
-    private void compileFunctionDefinition(SqlNode flinkSqlNode) {
-        if (flinkSqlNode instanceof SqlCreateSqlFunction sqlCreateFunction) {
-            functionName = ResourceNames.of(sqlCreateFunction.getFuncName());
-            isOrReplace = sqlCreateFunction.isOrReplace();
-            stage = FunctionCompileStage.FUNCTION_PARAM;
-        } else {
+    private void compileFunctionDefinition(SqlNode node) {
+        if (!(node instanceof SqlCreateSqlFunction definition)) {
             throw new RuntimeException("sql before function definition is invalid");
         }
+        functionName = ResourceNames.of(definition.getFuncName());
+        isOrReplace = definition.isOrReplace();
+        stage = FunctionCompileStage.FUNCTION_PARAM;
     }
 
-    private void compileFunctionParam(SqlNode flinkSqlNode, String sql) throws Exception {
-        if (flinkSqlNode instanceof SqlDefineInputTable inputTable) {
-            List<RelDataTypeField> relDataTypeFields = resolveInputTableFields(inputTable);
-            relDataTypeFields.forEach(field -> DataTypeUtils.requireSupportedColumnType(field.getType()));
-            String tableName = NodeUtils.normalizeTableName(inputTable.getTableName().getSimple());
-            if (inputs.stream().anyMatch(input -> input.name().equals(tableName))) {
-                throw new IllegalArgumentException("duplicate input table: " + tableName);
-            }
-            inputs.add(new InputTable(tableName, relDataTypeFields));
-            CacheTable tmpTable = new CacheTable(
-                    tableName,
-                    null,
-                    relDataTypeFields
-            );
-            schema.add(tableName, tmpTable);
-        } else {
-            stage = FunctionCompileStage.FUNCTION_BODY;
-            compileFunctionBody(flinkSqlNode, sql);
+    private void compileInputOrBody(SqlNode node, String sql) throws Exception {
+        if (node instanceof SqlDefineInputTable input) {
+            registerInput(input);
+            return;
         }
+        stage = FunctionCompileStage.FUNCTION_BODY;
+        compileFunctionBody(node, sql);
+    }
+
+    private void registerInput(SqlDefineInputTable input) throws Exception {
+        var fields = resolveInputTableFields(input);
+        fields.forEach(field -> DataTypeUtils.requireSupportedColumnType(field.getType()));
+        String name = NodeUtils.normalizeTableName(input.getTableName().getSimple());
+        if (inputs.stream().anyMatch(existing -> existing.name().equals(name))) {
+            throw new IllegalArgumentException("duplicate input table: " + name);
+        }
+        inputs.add(new InputTable(name, fields));
+        schema.add(name, CacheTable.placeholder(name, fields));
     }
 
     private List<RelDataTypeField> resolveInputTableFields(SqlDefineInputTable inputTable)
             throws Exception {
         if (inputTable.getLikeTable() == null) {
-            return getTableFieldsTypes(inputTable.getColumnList(), inputTable.getColumnTypeList());
+            return resolveColumnTypes(inputTable.getColumnList(), inputTable.getColumnTypeList());
         }
 
         String likeTableName = inputTable.getLikeTable().toString();
@@ -171,8 +174,8 @@ public class FunctionCompiler {
         }
     }
 
-    private void compileEmptyTerminatingReturn(SqlNode flinkSqlNode, String sql) throws Exception {
-        if (!(flinkSqlNode instanceof SqlReturn sqlReturn) || sqlReturn.getSource() != null) {
+    private void compileEmptyTerminatingReturn(SqlNode node, String sql) throws Exception {
+        if (!(node instanceof SqlReturn sqlReturn) || sqlReturn.getSource() != null) {
             throw new Exception(
                     "IF whose THEN and ELSE branches both RETURN must be followed by exactly one empty RETURN"
             );
@@ -203,7 +206,7 @@ public class FunctionCompiler {
         String suffix = ":" + statements.size();
         String table = statement.getCacheTableName();
         if (StringUtils.isNotEmpty(table)) {
-            schema.add(table, new CacheTable(table, null, statement.getCacheTableDataFields()));
+            schema.add(table, CacheTable.placeholder(table, statement.getCacheTableDataFields()));
             if (cacheTableNames.add(table)) {
                 suffix = "";
             }
@@ -225,8 +228,8 @@ public class FunctionCompiler {
             return;
         }
 
-        boolean returnHasDataFields = returnDataFields != null && !returnDataFields.isEmpty();
-        if (returnHasDataFields != hasDataFields) {
+        boolean previousHasData = returnDataFields != null && !returnDataFields.isEmpty();
+        if (previousHasData != hasDataFields) {
             throw new RuntimeException("return statements must either all return data or all return empty");
         }
         if (hasDataFields) {
@@ -234,7 +237,7 @@ public class FunctionCompiler {
         }
     }
 
-    private List<RelDataTypeField> getTableFieldsTypes(List<SqlIdentifier> columnList, List<SqlTypeNameSpec> columnTypeList) {
+    private List<RelDataTypeField> resolveColumnTypes(List<SqlIdentifier> columnList, List<SqlTypeNameSpec> columnTypeList) {
         SqlValidator validator = NormalSqlCompiler.createSqlValidate(schema, Consts.DEFAULT_SCHEMA_NAME);
         return DataTypeUtils.getRelDataTypeFields(columnList, columnTypeList, validator);
     }
