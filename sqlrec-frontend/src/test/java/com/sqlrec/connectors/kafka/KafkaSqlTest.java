@@ -1,11 +1,11 @@
 package com.sqlrec.connectors.kafka;
 
 import com.google.gson.JsonParser;
-import com.sqlrec.common.config.Consts;
+import com.sqlrec.common.internal.Consts;
 import com.sqlrec.common.config.SqlRecConfigs;
 import com.sqlrec.common.schema.CacheTable;
 import com.sqlrec.common.schema.FieldSchema;
-import com.sqlrec.common.utils.JsonUtils;
+import com.sqlrec.common.internal.utils.JsonUtils;
 import com.sqlrec.connectors.JsonColumnTypes;
 import com.sqlrec.connectors.kafka.calcite.KafkaCalciteTable;
 import com.sqlrec.connectors.kafka.config.KafkaConfig;

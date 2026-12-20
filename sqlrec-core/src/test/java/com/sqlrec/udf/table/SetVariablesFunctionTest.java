@@ -1,9 +1,9 @@
 package com.sqlrec.udf.table;
 
-import com.sqlrec.common.config.Consts;
+import com.sqlrec.common.internal.Consts;
 import com.sqlrec.common.runtime.ExecuteContext;
 import com.sqlrec.common.schema.CacheTable;
-import com.sqlrec.common.utils.DataTypeUtils;
+import com.sqlrec.common.internal.utils.DataTypeUtils;
 import com.sqlrec.runtime.ExecuteContextImpl;
 import com.sqlrec.udf.table.SetVariablesFunction;
 import org.apache.calcite.jdbc.CalciteSchema;

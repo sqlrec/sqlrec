@@ -1,19 +1,18 @@
 package com.sqlrec.connectors.jdbc.calcite;
 
-import com.sqlrec.common.schema.HmsTableFactory;
+import com.sqlrec.common.schema.ConnectorTableFactory;
 import com.sqlrec.common.schema.ConnectorTableMetadata;
-import com.sqlrec.common.utils.HiveTableUtils;
 import com.sqlrec.connectors.jdbc.config.JdbcConfig;
 import com.sqlrec.connectors.jdbc.config.JdbcOptions;
+import org.apache.calcite.schema.Table;
 
-public class JdbcCalciteTableFactory implements HmsTableFactory {
+public class JdbcCalciteTableFactory implements ConnectorTableFactory {
     @Override
-    public org.apache.calcite.schema.Table getTableFromHmsTable(org.apache.hadoop.hive.metastore.api.Table tableObj) {
-        ConnectorTableMetadata metadata = HiveTableUtils.getConnectorTableMetadata(tableObj);
+    public Table createTable(ConnectorTableMetadata metadata) {
         JdbcConfig jdbcConfig = JdbcOptions.getJdbcConfig(metadata.getOptions());
         jdbcConfig.database = metadata.getDatabase();
         jdbcConfig.fieldSchemas = metadata.getFieldSchemas();
-        jdbcConfig.primaryKey = metadata.getPrimaryKey();
+        jdbcConfig.primaryKey = metadata.requireSinglePrimaryKey();
         jdbcConfig.primaryKeyIndex = metadata.getPrimaryKeyIndex();
 
         return new JdbcCalciteTable(jdbcConfig);

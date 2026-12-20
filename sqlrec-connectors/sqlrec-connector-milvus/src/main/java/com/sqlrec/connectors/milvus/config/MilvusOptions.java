@@ -117,7 +117,7 @@ public class MilvusOptions {
         milvusConfig.flushInterval = FLUSH_INTERVAL.getValue(options);
         milvusConfig.rpcDeadlineMs = RPC_DEADLINE_MS.getValue(options);
         milvusConfig.fieldSchemas = metadata.getFieldSchemas();
-        milvusConfig.primaryKey = metadata.getPrimaryKey();
+        milvusConfig.primaryKey = metadata.requireSinglePrimaryKey();
         milvusConfig.primaryKeyIndex = metadata.getPrimaryKeyIndex();
         return milvusConfig;
     }

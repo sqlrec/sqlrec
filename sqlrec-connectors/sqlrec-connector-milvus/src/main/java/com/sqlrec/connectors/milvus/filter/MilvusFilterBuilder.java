@@ -2,7 +2,7 @@ package com.sqlrec.connectors.milvus.filter;
 
 import com.google.common.collect.Range;
 import com.sqlrec.common.schema.FieldSchema;
-import com.sqlrec.common.utils.FilterUtils;
+import com.sqlrec.common.internal.utils.FilterUtils;
 import org.apache.calcite.jdbc.JavaTypeFactoryImpl;
 import org.apache.calcite.rex.RexBuilder;
 import org.apache.calcite.rex.RexCall;

@@ -2,9 +2,9 @@ package com.sqlrec.utils;
 
 import com.sqlrec.common.config.SqlRecConfigs;
 import com.sqlrec.common.schema.SqlRecKvTable;
-import com.sqlrec.common.utils.MergeUtils;
-import com.sqlrec.common.utils.RowTransformUtils;
-import com.sqlrec.common.runtime.SqlRecDataContext;
+import com.sqlrec.common.internal.utils.MergeUtils;
+import com.sqlrec.common.internal.utils.RowTransformUtils;
+import com.sqlrec.common.internal.SqlRecDataContext;
 import org.apache.calcite.DataContext;
 import org.apache.calcite.jdbc.JavaTypeFactoryImpl;
 import org.apache.calcite.linq4j.Enumerable;

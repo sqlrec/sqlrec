@@ -1,7 +1,7 @@
 package com.sqlrec.demo;
 
 import com.sqlrec.common.config.SqlRecConfigs;
-import com.sqlrec.common.utils.SilenceLoggers;
+import com.sqlrec.common.internal.utils.SilenceLoggers;
 import com.sqlrec.db.MetadataAccess;
 import com.sqlrec.db.MetadataAccessFactory;
 import com.sqlrec.db.local.InMemoryStoreAccess;

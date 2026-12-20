@@ -2,8 +2,8 @@ package com.sqlrec.udf.table;
 
 import com.sqlrec.common.runtime.ExecuteContext;
 import com.sqlrec.common.schema.CacheTable;
-import com.sqlrec.common.utils.DataTypeUtils;
-import com.sqlrec.common.utils.SilenceLoggers;
+import com.sqlrec.common.internal.utils.DataTypeUtils;
+import com.sqlrec.common.internal.utils.SilenceLoggers;
 import growthbook.sdk.java.repository.GBFeaturesRepository;
 import com.sun.net.httpserver.HttpServer;
 import org.apache.calcite.linq4j.Linq4j;

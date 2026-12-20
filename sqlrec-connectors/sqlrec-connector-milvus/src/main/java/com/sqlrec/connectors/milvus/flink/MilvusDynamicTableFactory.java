@@ -1,7 +1,7 @@
 package com.sqlrec.connectors.milvus.flink;
 
 import com.sqlrec.common.schema.ConnectorTableMetadata;
-import com.sqlrec.common.utils.FlinkSchemaUtils;
+import com.sqlrec.common.internal.utils.FlinkSchemaUtils;
 import com.sqlrec.connectors.milvus.config.MilvusConfig;
 import com.sqlrec.connectors.milvus.config.MilvusOptions;
 import org.apache.flink.configuration.ConfigOption;

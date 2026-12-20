@@ -5,7 +5,7 @@ import com.sqlrec.common.model.ModelConf;
 import com.sqlrec.common.model.ModelExportConf;
 import com.sqlrec.common.model.ModelTrainConf;
 import com.sqlrec.common.model.ServiceConf;
-import com.sqlrec.common.utils.ResourceNames;
+import com.sqlrec.common.internal.utils.ResourceNames;
 import com.sqlrec.entity.Checkpoint;
 import com.sqlrec.entity.Service;
 import com.sqlrec.k8s.K8sYamlUtils;

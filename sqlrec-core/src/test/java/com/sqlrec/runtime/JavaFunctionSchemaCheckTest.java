@@ -1,8 +1,8 @@
 package com.sqlrec.runtime;
 
-import com.sqlrec.common.config.Consts;
+import com.sqlrec.common.internal.Consts;
 import com.sqlrec.common.schema.CacheTable;
-import com.sqlrec.common.utils.DataTypeUtils;
+import com.sqlrec.common.internal.utils.DataTypeUtils;
 import com.sqlrec.runtime.ExecuteContextImpl;
 import com.sqlrec.schema.CalciteSchemaFactory;
 import com.sqlrec.schema.JavaFunctionUtils;

@@ -1,12 +1,12 @@
 package com.sqlrec.model;
 
 import com.github.benmanes.caffeine.cache.LoadingCache;
-import com.sqlrec.common.config.Consts;
+import com.sqlrec.common.internal.Consts;
 import com.sqlrec.common.config.SqlRecConfigs;
 import com.sqlrec.common.model.ModelController;
 import com.sqlrec.common.model.ModelConf;
 import com.sqlrec.common.model.ServiceConf;
-import com.sqlrec.common.utils.ResourceNames;
+import com.sqlrec.common.internal.utils.ResourceNames;
 import com.sqlrec.db.MetadataAccess;
 import com.sqlrec.db.MetadataAccessFactory;
 import com.sqlrec.entity.Checkpoint;

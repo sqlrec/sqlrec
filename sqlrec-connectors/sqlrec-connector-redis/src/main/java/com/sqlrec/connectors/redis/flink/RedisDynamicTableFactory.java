@@ -1,7 +1,7 @@
 package com.sqlrec.connectors.redis.flink;
 
 import com.sqlrec.common.schema.ConnectorTableMetadata;
-import com.sqlrec.common.utils.FlinkSchemaUtils;
+import com.sqlrec.common.internal.utils.FlinkSchemaUtils;
 import com.sqlrec.connectors.redis.config.RedisConfig;
 import com.sqlrec.connectors.redis.config.RedisOptions;
 import org.apache.flink.configuration.ConfigOption;

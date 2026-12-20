@@ -1,7 +1,7 @@
 package com.sqlrec.udf.udtf;
 
 import com.google.gson.JsonParser;
-import com.sqlrec.common.utils.JsonUtils;
+import com.sqlrec.common.internal.utils.JsonUtils;
 import org.apache.flink.types.Row;
 import org.apache.flink.types.RowKind;
 import org.apache.flink.types.RowUtils;

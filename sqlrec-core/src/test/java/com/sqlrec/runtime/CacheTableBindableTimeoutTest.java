@@ -1,11 +1,11 @@
 package com.sqlrec.runtime;
 
-import com.sqlrec.common.utils.SilenceLoggers;
-import com.sqlrec.common.config.Consts;
+import com.sqlrec.common.internal.utils.SilenceLoggers;
+import com.sqlrec.common.internal.Consts;
 import com.sqlrec.common.config.SqlRecConfigs;
 import com.sqlrec.common.schema.CacheTable;
-import com.sqlrec.common.utils.DataTypeUtils;
-import com.sqlrec.common.utils.MetricsUtils;
+import com.sqlrec.common.internal.utils.DataTypeUtils;
+import com.sqlrec.common.internal.utils.MetricsUtils;
 import io.micrometer.core.instrument.Counter;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import org.apache.calcite.jdbc.CalciteSchema;

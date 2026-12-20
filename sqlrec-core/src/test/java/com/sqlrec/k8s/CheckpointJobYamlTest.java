@@ -1,6 +1,6 @@
 package com.sqlrec.k8s;
 
-import com.sqlrec.common.config.Consts;
+import com.sqlrec.common.internal.Consts;
 import com.sqlrec.common.config.ConfigOption;
 import com.sqlrec.common.config.ModelConfigs;
 import com.sqlrec.common.model.ModelConf;

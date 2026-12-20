@@ -288,7 +288,7 @@ See [Metadata DDL](./sql.md#metadata-ddl) for definition scope.
 ### How Connectors Enter Query Plans
 
 ```text
-Table metadata → SPI / HmsTableFactory → Calcite Table
+Table metadata → SPI / ConnectorTableFactory → Calcite Table
   → Select operators by table capabilities and query shape
 
 KV primary-key join (INNER / LEFT)
@@ -305,7 +305,7 @@ Vector lookup join
 
 | Path | Implementation and limits |
 | --- | --- |
-| Factory | `TableFactoryUtils` discovers `HmsTableFactory` through SPI and creates a Table using the `connector` option |
+| Factory | `TableFactoryUtils` discovers `ConnectorTableFactory` through SPI and creates a Table using the `connector` option |
 | KV primary-key join | `SqlrecEnumerableKvJoin` → `KvJoinUtils` → `SqlRecKvTable.getByPrimaryKey()`; support multiple rows per key, filling unmatched LEFT rows with NULL |
 | KV non-key join | Build filtered scans for distinct join keys, with different costs from batched primary-key access |
 | Vector join | `SqlRecVectorJoinRule` → `SqlrecEnumerableVectorLookupJoin` → `VectorJoinExecutor`; build vector, field, filter, and Top K requests per left row |

@@ -1,6 +1,6 @@
 package com.sqlrec.db.local;
 
-import com.sqlrec.common.utils.SqlStatementUtils;
+import com.sqlrec.common.internal.utils.SqlStatementUtils;
 import com.sqlrec.sql.parser.*;
 import org.apache.calcite.sql.SqlNode;
 import org.apache.flink.sql.parser.ddl.SqlCreateFunction;

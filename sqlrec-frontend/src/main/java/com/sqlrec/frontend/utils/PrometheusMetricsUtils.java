@@ -1,7 +1,7 @@
 package com.sqlrec.frontend.utils;
 
-import com.sqlrec.common.utils.MetricsUtils;
-import com.sqlrec.common.config.Consts;
+import com.sqlrec.common.internal.utils.MetricsUtils;
+import com.sqlrec.common.internal.Consts;
 import io.micrometer.core.instrument.binder.jvm.*;
 import io.micrometer.core.instrument.binder.system.ProcessorMetrics;
 import io.micrometer.core.instrument.binder.system.FileDescriptorMetrics;

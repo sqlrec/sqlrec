@@ -2,7 +2,7 @@ package com.sqlrec.demo;
 
 import com.sqlrec.common.config.SqlRecConfigs;
 import com.sqlrec.common.schema.CacheTable;
-import com.sqlrec.common.utils.DataCheckUtils;
+import com.sqlrec.common.internal.utils.DataCheckUtils;
 import com.sqlrec.executor.SqlExecutor;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;

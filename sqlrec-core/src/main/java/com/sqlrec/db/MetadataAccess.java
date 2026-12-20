@@ -1,6 +1,6 @@
 package com.sqlrec.db;
 
-import com.sqlrec.common.utils.ResourceNames;
+import com.sqlrec.common.internal.utils.ResourceNames;
 import com.sqlrec.entity.Checkpoint;
 import com.sqlrec.entity.Model;
 import com.sqlrec.entity.Service;

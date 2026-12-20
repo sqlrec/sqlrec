@@ -1,7 +1,7 @@
 package com.sqlrec.demo;
 
 import com.sqlrec.common.config.SqlRecConfigs;
-import com.sqlrec.common.utils.DataCheckUtils;
+import com.sqlrec.common.internal.utils.DataCheckUtils;
 import com.sqlrec.executor.SqlExecutor;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;

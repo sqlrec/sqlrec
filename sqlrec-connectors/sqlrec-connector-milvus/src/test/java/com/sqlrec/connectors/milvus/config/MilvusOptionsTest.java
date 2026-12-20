@@ -17,7 +17,7 @@ class MilvusOptionsTest {
                         "url", "http://localhost:19530", "token", "test-token",
                         "database", "milvus_db", "collection", "vectors"),
                 List.of(new FieldSchema("embedding", "ARRAY<FLOAT>"), new FieldSchema("ItemId", "BIGINT")),
-                "itemid");
+                List.of("itemid"));
 
         MilvusConfig config = MilvusOptions.fromMetadata(metadata);
 
@@ -34,7 +34,7 @@ class MilvusOptionsTest {
         ConnectorTableMetadata metadata = new ConnectorTableMetadata(
                 "sql_catalog_db", "items", Map.of(
                         "url", "http://localhost:19530", "token", "test-token", "collection", "vectors"),
-                List.of(new FieldSchema("id", "BIGINT")), "id");
+                List.of(new FieldSchema("id", "BIGINT")), List.of("id"));
 
         assertEquals("default", MilvusOptions.fromMetadata(metadata).database);
     }

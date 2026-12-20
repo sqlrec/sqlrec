@@ -1,6 +1,6 @@
 package com.sqlrec.connectors.redis.flink;
 
-import com.sqlrec.common.utils.FlinkSchemaUtils;
+import com.sqlrec.common.internal.utils.FlinkSchemaUtils;
 import com.sqlrec.connectors.redis.codec.JsonCodec;
 import com.sqlrec.connectors.redis.codec.StringCodec;
 import org.apache.flink.table.api.DataTypes;

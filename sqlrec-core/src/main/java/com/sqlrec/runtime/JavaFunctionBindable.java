@@ -5,7 +5,7 @@ import com.sqlrec.common.config.SqlRecConfigs;
 import com.sqlrec.common.runtime.ExecuteContext;
 import com.sqlrec.common.runtime.UnionLikeTableFunction;
 import com.sqlrec.common.schema.CacheTable;
-import com.sqlrec.common.utils.RowTransformUtils;
+import com.sqlrec.common.internal.utils.RowTransformUtils;
 import com.sqlrec.sql.parser.SqlGetVariable;
 import com.sqlrec.utils.JavaFunctionMethodMatcher;
 import com.sqlrec.utils.JavaFunctionMethodMatcher.ParameterKind;

@@ -1,10 +1,10 @@
 package com.sqlrec.frontend.rest;
 
-import com.sqlrec.common.config.Consts;
+import com.sqlrec.common.internal.Consts;
 import com.sqlrec.common.config.SqlRecConfigs;
 import com.sqlrec.common.rest.ExecuteDataList;
-import com.sqlrec.common.utils.JsonUtils;
-import com.sqlrec.common.utils.MetricsUtils;
+import com.sqlrec.common.internal.utils.JsonUtils;
+import com.sqlrec.common.internal.utils.MetricsUtils;
 import com.sqlrec.frontend.auth.Authentication;
 import com.sqlrec.frontend.utils.PrometheusMetricsUtils;
 import com.sqlrec.frontend.utils.RestUtils;

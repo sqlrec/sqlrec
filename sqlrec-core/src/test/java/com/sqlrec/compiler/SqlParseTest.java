@@ -1,6 +1,6 @@
 package com.sqlrec.compiler;
 
-import com.sqlrec.common.utils.SqlStatementUtils;
+import com.sqlrec.common.internal.utils.SqlStatementUtils;
 import com.sqlrec.sql.parser.SqlRecSqlParser;
 import org.apache.calcite.sql.SqlNode;
 import org.apache.calcite.sql.dialect.AnsiSqlDialect;

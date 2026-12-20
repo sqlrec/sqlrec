@@ -1,8 +1,8 @@
 package com.sqlrec.connectors.redis.codec;
 
 import com.sqlrec.common.schema.FieldSchema;
-import com.sqlrec.common.utils.DataTypeUtils;
-import com.sqlrec.common.utils.RowTransformUtils;
+import com.sqlrec.common.internal.utils.DataTypeUtils;
+import com.sqlrec.common.internal.utils.RowTransformUtils;
 import org.apache.calcite.sql.type.SqlTypeName;
 
 import java.nio.charset.StandardCharsets;

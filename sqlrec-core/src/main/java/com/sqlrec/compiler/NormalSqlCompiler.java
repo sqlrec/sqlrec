@@ -1,6 +1,6 @@
 package com.sqlrec.compiler;
 
-import com.sqlrec.common.utils.DataTypeUtils;
+import com.sqlrec.common.internal.utils.DataTypeUtils;
 import com.sqlrec.rules.RuleManager;
 import com.sqlrec.runtime.CalciteBindable;
 import com.sqlrec.schema.RootFirstCatalogReader;

@@ -3,7 +3,7 @@ package com.sqlrec.connectors.redis.calcite;
 import com.sqlrec.common.schema.SqlRecCollection;
 import com.sqlrec.common.schema.SqlRecKvTable;
 import com.sqlrec.common.schema.SqlRecTable;
-import com.sqlrec.common.utils.DataTypeUtils;
+import com.sqlrec.common.internal.utils.DataTypeUtils;
 import com.sqlrec.connectors.redis.config.RedisConfig;
 import com.sqlrec.connectors.redis.handler.RedisHandler;
 import org.apache.calcite.linq4j.Enumerable;

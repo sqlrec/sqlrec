@@ -1,13 +1,13 @@
 package com.sqlrec.connectors.redis;
 
-import com.sqlrec.common.config.Consts;
+import com.sqlrec.common.internal.Consts;
 import com.sqlrec.common.config.SqlRecConfigs;
 import com.sqlrec.common.schema.CacheTable;
 import com.sqlrec.common.schema.FieldSchema;
 import com.sqlrec.common.schema.SqlRecKvTable;
 import com.sqlrec.common.schema.SqlRecTable;
-import com.sqlrec.common.utils.DataCheckUtils;
-import com.sqlrec.common.utils.SilenceLoggers;
+import com.sqlrec.common.internal.utils.DataCheckUtils;
+import com.sqlrec.common.internal.utils.SilenceLoggers;
 import com.sqlrec.compiler.CompileManager;
 import com.sqlrec.compiler.NormalSqlCompiler;
 import com.sqlrec.connectors.ConnectorSqlMatrix;

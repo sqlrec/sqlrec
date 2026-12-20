@@ -1,8 +1,8 @@
 package com.sqlrec.udf.inference;
 
-import com.sqlrec.common.http.JsonHttpTransport;
-import com.sqlrec.common.http.JdkJsonHttpTransport;
-import com.sqlrec.common.utils.JsonUtils;
+import com.sqlrec.common.internal.http.JsonHttpTransport;
+import com.sqlrec.common.internal.http.JdkJsonHttpTransport;
+import com.sqlrec.common.internal.utils.JsonUtils;
 import okhttp3.OkHttpClient;
 
 import java.io.IOException;

@@ -1,6 +1,6 @@
 package com.sqlrec.db.local;
 
-import com.sqlrec.common.utils.SilenceLoggers;
+import com.sqlrec.common.internal.utils.SilenceLoggers;
 import com.sqlrec.sql.parser.SqlCreateApi;
 import com.sqlrec.sql.parser.SqlCreateModel;
 import com.sqlrec.sql.parser.SqlCreateService;

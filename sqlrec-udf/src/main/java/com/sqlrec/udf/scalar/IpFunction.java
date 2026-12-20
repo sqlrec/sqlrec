@@ -1,6 +1,6 @@
 package com.sqlrec.udf.scalar;
 
-import com.sqlrec.common.utils.VectorMathUtils;
+import com.sqlrec.common.internal.utils.VectorMathUtils;
 
 public class IpFunction extends VectorPairFunction {
     public IpFunction() {

@@ -1,6 +1,6 @@
 package com.sqlrec.k8s;
 
-import com.sqlrec.common.utils.SilenceLoggers;
+import com.sqlrec.common.internal.utils.SilenceLoggers;
 import io.fabric8.kubernetes.api.model.APIResourceListBuilder;
 import io.fabric8.kubernetes.api.model.ConfigMap;
 import io.fabric8.kubernetes.api.model.OwnerReferenceBuilder;

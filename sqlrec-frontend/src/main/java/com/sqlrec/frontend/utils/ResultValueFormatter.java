@@ -1,6 +1,6 @@
 package com.sqlrec.frontend.utils;
 
-import com.sqlrec.common.utils.CalciteValueUtils;
+import com.sqlrec.common.internal.utils.CalciteValueUtils;
 import org.apache.calcite.avatica.util.DateTimeUtils;
 import org.apache.calcite.rel.type.RelDataType;
 import org.apache.calcite.sql.type.SqlTypeName;

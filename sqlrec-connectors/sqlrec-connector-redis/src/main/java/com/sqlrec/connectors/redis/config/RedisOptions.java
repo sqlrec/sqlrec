@@ -112,7 +112,7 @@ public class RedisOptions {
         config.database = metadata.getDatabase();
         config.tableName = metadata.getTableName();
         config.fieldSchemas = metadata.getFieldSchemas();
-        config.primaryKey = metadata.getPrimaryKey();
+        config.primaryKey = metadata.requireSinglePrimaryKey();
         config.primaryKeyIndex = metadata.getPrimaryKeyIndex();
         return config;
     }

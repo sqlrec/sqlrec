@@ -1,12 +1,12 @@
 package com.sqlrec.runtime;
 
-import com.sqlrec.common.config.Consts;
+import com.sqlrec.common.internal.Consts;
 import com.sqlrec.common.config.SqlRecConfigs;
 import com.sqlrec.common.runtime.ExecuteContext;
 import com.sqlrec.utils.ExecutorServiceUtils;
 import com.sqlrec.common.schema.CacheTable;
-import com.sqlrec.common.utils.TableTextFormatter;
-import com.sqlrec.common.utils.MetricsUtils;
+import com.sqlrec.common.internal.utils.TableTextFormatter;
+import com.sqlrec.common.internal.utils.MetricsUtils;
 import com.sqlrec.utils.SchemaUtils;
 import com.sqlrec.utils.TraceUtils;
 import io.micrometer.core.instrument.Tags;

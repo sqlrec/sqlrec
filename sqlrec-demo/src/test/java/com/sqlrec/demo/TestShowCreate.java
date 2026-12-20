@@ -1,8 +1,8 @@
 package com.sqlrec.demo;
 
 import com.sqlrec.common.config.SqlRecConfigs;
-import com.sqlrec.common.utils.HiveTableUtils;
-import com.sqlrec.common.utils.JsonUtils;
+import com.sqlrec.common.internal.utils.HiveTableUtils;
+import com.sqlrec.common.internal.utils.JsonUtils;
 import com.sqlrec.db.MetadataAccess;
 import com.sqlrec.db.MetadataAccessFactory;
 import com.sqlrec.entity.Model;

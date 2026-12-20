@@ -1,6 +1,6 @@
 package com.sqlrec.frontend.utils;
 
-import com.sqlrec.common.utils.JsonUtils;
+import com.sqlrec.common.internal.utils.JsonUtils;
 import io.netty.handler.codec.http.FullHttpResponse;
 import io.netty.handler.codec.http.HttpResponseStatus;
 import io.netty.util.CharsetUtil;

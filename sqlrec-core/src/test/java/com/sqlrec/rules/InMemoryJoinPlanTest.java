@@ -1,6 +1,6 @@
 package com.sqlrec.rules;
 
-import com.sqlrec.common.config.Consts;
+import com.sqlrec.common.internal.Consts;
 import com.sqlrec.common.schema.SqlRecTable;
 import com.sqlrec.utils.SqlTestCase;
 import org.apache.calcite.DataContext;

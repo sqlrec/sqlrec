@@ -1,6 +1,6 @@
 package com.sqlrec.udf.scalar;
 
-import com.sqlrec.common.runtime.SqlRecDataContext;
+import com.sqlrec.common.internal.SqlRecDataContext;
 import org.apache.calcite.DataContext;
 
 public class GetFunction {

@@ -2,10 +2,10 @@ package com.sqlrec.model;
 
 import com.sqlrec.common.config.ConfigOption;
 import com.sqlrec.common.config.ModelConfigs;
-import com.sqlrec.common.config.Consts;
+import com.sqlrec.common.internal.Consts;
 import com.sqlrec.common.model.ModelController;
 import com.sqlrec.common.model.ServiceConf;
-import com.sqlrec.common.utils.ResourceNames;
+import com.sqlrec.common.internal.utils.ResourceNames;
 import com.sqlrec.db.MetadataAccess;
 import com.sqlrec.db.MetadataAccessFactory;
 import com.sqlrec.entity.Model;

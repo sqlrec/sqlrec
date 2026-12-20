@@ -1,7 +1,7 @@
 package com.sqlrec.common.schema;
 
-import com.sqlrec.common.utils.FlinkSchemaUtils;
-import com.sqlrec.common.utils.HiveTableUtils;
+import com.sqlrec.common.internal.utils.FlinkSchemaUtils;
+import com.sqlrec.common.internal.utils.HiveTableUtils;
 import org.apache.flink.table.api.DataTypes;
 import org.apache.flink.table.catalog.Column;
 import org.apache.flink.table.catalog.ResolvedSchema;
@@ -25,7 +25,7 @@ class ConnectorTableMetadataTest {
     void snapshotsFieldsAndOptions() {
         List<FieldSchema> fields = new ArrayList<>(Collections.singletonList(new FieldSchema("id", "BIGINT")));
         Map<String, String> options = new LinkedHashMap<>(Map.of("connector", "redis"));
-        ConnectorTableMetadata metadata = new ConnectorTableMetadata("db", "items", options, fields, "id");
+        ConnectorTableMetadata metadata = new ConnectorTableMetadata("db", "items", options, fields, List.of("id"));
         fields.clear();
         options.clear();
         List<FieldSchema> backendFields = metadata.getFieldSchemas();
@@ -48,22 +48,23 @@ class ConnectorTableMetadataTest {
         assertEquals("title", metadata.getFieldSchemas().get(0).getName());
         assertEquals("ItemId", metadata.getFieldSchemas().get(1).getName());
         assertEquals("bigint", metadata.getFieldSchemas().get(1).getType());
-        assertEquals("itemid", metadata.getPrimaryKey());
+        assertEquals("itemid", metadata.requireSinglePrimaryKey());
         assertEquals(1, metadata.getPrimaryKeyIndex());
     }
 
     @Test
-    void hmsReaderRetainsMissingCompositeAndUnknownPrimaryKeyErrors() {
+    void onlyKeyedConnectorsRequireASingleMatchingColumn() {
         Table table = hmsTable();
         table.getParameters().remove("flink.schema.primary-key.columns");
+        assertEquals(List.of(), HiveTableUtils.getConnectorTableMetadata(table).getPrimaryKeyColumns());
         assertEquals("Table items has no primary key", assertThrows(IllegalArgumentException.class,
-                () -> HiveTableUtils.getConnectorTableMetadata(table)).getMessage());
+                () -> HiveTableUtils.getConnectorTableMetadata(table).getPrimaryKeyIndex()).getMessage());
         table.putToParameters("flink.schema.primary-key.columns", "title,itemid");
         assertEquals("Table items primary key must be single column", assertThrows(IllegalArgumentException.class,
-                () -> HiveTableUtils.getConnectorTableMetadata(table)).getMessage());
+                () -> HiveTableUtils.getConnectorTableMetadata(table).getPrimaryKeyIndex()).getMessage());
         table.putToParameters("flink.schema.primary-key.columns", "missing");
         assertEquals("Table primary key missing not found", assertThrows(IllegalArgumentException.class,
-                () -> HiveTableUtils.getConnectorTableMetadata(table)).getMessage());
+                () -> HiveTableUtils.getConnectorTableMetadata(table).getPrimaryKeyIndex()).getMessage());
     }
 
     @Test
@@ -79,7 +80,7 @@ class ConnectorTableMetadataTest {
                 metadata.getFieldSchemas().get(0).getType());
         assertEquals("BIGINT", metadata.getFieldSchemas().get(1).getType());
         assertEquals(1, metadata.getPrimaryKeyIndex());
-        assertEquals("id", metadata.getPrimaryKey());
+        assertEquals("id", metadata.requireSinglePrimaryKey());
 
         ResolvedSchema noKey = ResolvedSchema.of(columns.toArray(new Column[0]));
         assertEquals("table must have primary key", assertThrows(IllegalArgumentException.class,

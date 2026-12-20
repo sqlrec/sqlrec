@@ -1,6 +1,6 @@
 package com.sqlrec.frontend.cli;
 
-import com.sqlrec.common.utils.SqlStatementUtils;
+import com.sqlrec.common.internal.utils.SqlStatementUtils;
 import org.jline.reader.Highlighter;
 import org.jline.reader.LineReader;
 import org.jline.utils.AttributedString;

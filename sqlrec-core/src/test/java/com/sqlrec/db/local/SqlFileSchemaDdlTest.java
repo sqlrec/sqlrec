@@ -1,6 +1,6 @@
 package com.sqlrec.db.local;
 
-import com.sqlrec.common.utils.HiveTableUtils;
+import com.sqlrec.common.internal.utils.HiveTableUtils;
 import com.sqlrec.executor.SqlProcessResult;
 import com.sqlrec.sql.parser.SqlRecSqlParser;
 import org.apache.flink.table.api.ValidationException;
@@ -68,7 +68,7 @@ class SqlFileSchemaDdlTest {
         assertTrue(created > 0 && created <= System.currentTimeMillis());
         assertEquals(0, created % 1000);
         assertEquals(List.of("id", "category", "origin"), names(query(files, "DESCRIBE items")));
-        assertEquals("id", HiveTableUtils.getTablePrimaryKey(files.getTable("default", "items")));
+        assertEquals("id", HiveTableUtils.getConnectorTableMetadata(files.getTable("default", "items")).requireSinglePrimaryKey());
         assertEquals("before", HiveTableUtils.getFlinkTableOptions(files.getTable("default", "items")).get("path"));
 
         ddl(files, "ALTER TABLE items ADD amount DECIMAL(12, 3) AFTER id");
@@ -78,7 +78,7 @@ class SqlFileSchemaDdlTest {
         ddl(files, "ALTER TABLE items RESET ('extra')");
         assertEquals(List.of("amount", "identity_id", "category", "origin"), names(query(files, "DESCRIBE items")));
         var projection = files.getTable("default", "items");
-        assertEquals("identity_id", HiveTableUtils.getTablePrimaryKey(projection));
+        assertEquals("identity_id", HiveTableUtils.getConnectorTableMetadata(projection).requireSinglePrimaryKey());
         assertEquals(List.of("amount", "identity_id", "category", "origin"),
                 HiveTableUtils.getMetadataFields(projection).stream().map(field -> field.getName()).toList());
         assertEquals("after", HiveTableUtils.getFlinkTableOptions(projection).get("path"));

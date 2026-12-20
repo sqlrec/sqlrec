@@ -4,7 +4,7 @@ import com.github.benmanes.caffeine.cache.Cache;
 import com.github.benmanes.caffeine.cache.Caffeine;
 import com.github.benmanes.caffeine.cache.Ticker;
 import com.sqlrec.common.config.SqlRecConfigs;
-import com.sqlrec.common.utils.ResourceNames;
+import com.sqlrec.common.internal.utils.ResourceNames;
 import com.sqlrec.db.MetadataAccessFactory;
 import com.sqlrec.entity.SqlApi;
 

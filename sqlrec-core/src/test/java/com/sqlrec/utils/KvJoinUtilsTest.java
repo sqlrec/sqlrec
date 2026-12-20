@@ -1,8 +1,8 @@
 package com.sqlrec.utils;
 
-import com.sqlrec.common.utils.SilenceLoggers;
+import com.sqlrec.common.internal.utils.SilenceLoggers;
 import com.sqlrec.common.config.SqlRecConfigs;
-import com.sqlrec.common.runtime.SqlRecDataContext;
+import com.sqlrec.common.internal.SqlRecDataContext;
 import com.sqlrec.common.schema.SqlRecKvTable;
 import com.sqlrec.runtime.ExecuteContextImpl;
 import com.sqlrec.runtime.SqlRecDataContextImpl;

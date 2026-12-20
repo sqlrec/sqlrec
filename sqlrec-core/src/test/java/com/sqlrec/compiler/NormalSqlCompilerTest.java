@@ -1,8 +1,8 @@
 package com.sqlrec.compiler;
 
-import com.sqlrec.common.config.Consts;
+import com.sqlrec.common.internal.Consts;
 import com.sqlrec.common.schema.SqlRecTable;
-import com.sqlrec.common.utils.RowTransformUtils;
+import com.sqlrec.common.internal.utils.RowTransformUtils;
 import com.sqlrec.runtime.BindableInterface;
 import com.sqlrec.runtime.ExecuteContextImpl;
 import com.sqlrec.utils.SqlTestCase;

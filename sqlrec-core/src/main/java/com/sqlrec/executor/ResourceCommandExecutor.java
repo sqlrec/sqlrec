@@ -1,6 +1,6 @@
 package com.sqlrec.executor;
 
-import com.sqlrec.common.model.CheckpointInfo;
+import com.sqlrec.model.CheckpointInfo;
 import com.sqlrec.compiler.FunctionCompiler;
 import com.sqlrec.compiler.SqlApiCache;
 import com.sqlrec.compiler.SqlFunctionCache;

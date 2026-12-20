@@ -1,8 +1,8 @@
 package com.sqlrec.connectors.redis.flink;
 
-import com.sqlrec.common.utils.CalciteValueUtils;
-import com.sqlrec.common.utils.DataTypeUtils;
-import com.sqlrec.common.utils.FlinkSchemaUtils;
+import com.sqlrec.common.internal.utils.CalciteValueUtils;
+import com.sqlrec.common.internal.utils.DataTypeUtils;
+import com.sqlrec.common.internal.utils.FlinkSchemaUtils;
 import com.sqlrec.connectors.redis.config.RedisConfig;
 import com.sqlrec.connectors.redis.handler.RedisHandler;
 import org.apache.calcite.sql.type.SqlTypeName;

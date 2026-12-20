@@ -1,6 +1,6 @@
 package com.sqlrec.db;
 
-import com.sqlrec.common.utils.FlinkSchemaUtils;
+import com.sqlrec.common.internal.utils.FlinkSchemaUtils;
 import org.apache.calcite.sql.*;
 import org.apache.flink.sql.parser.ddl.*;
 import org.apache.flink.sql.parser.ddl.constraint.SqlTableConstraint;

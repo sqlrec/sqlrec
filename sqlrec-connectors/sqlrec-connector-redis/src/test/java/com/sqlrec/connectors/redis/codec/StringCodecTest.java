@@ -1,7 +1,7 @@
 package com.sqlrec.connectors.redis.codec;
 
 import com.sqlrec.common.schema.FieldSchema;
-import com.sqlrec.common.utils.HiveTableUtils;
+import com.sqlrec.common.internal.utils.HiveTableUtils;
 import org.apache.hadoop.hive.metastore.api.StorageDescriptor;
 import org.apache.hadoop.hive.metastore.api.Table;
 import org.junit.jupiter.api.Test;

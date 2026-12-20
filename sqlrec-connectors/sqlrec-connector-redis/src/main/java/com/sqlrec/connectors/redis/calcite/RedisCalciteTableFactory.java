@@ -1,13 +1,14 @@
 package com.sqlrec.connectors.redis.calcite;
 
-import com.sqlrec.common.schema.HmsTableFactory;
-import com.sqlrec.common.utils.HiveTableUtils;
+import com.sqlrec.common.schema.ConnectorTableFactory;
+import com.sqlrec.common.schema.ConnectorTableMetadata;
 import com.sqlrec.connectors.redis.config.RedisOptions;
+import org.apache.calcite.schema.Table;
 
-public class RedisCalciteTableFactory implements HmsTableFactory {
+public class RedisCalciteTableFactory implements ConnectorTableFactory {
     @Override
-    public org.apache.calcite.schema.Table getTableFromHmsTable(org.apache.hadoop.hive.metastore.api.Table tableObj) {
-        return new RedisCalciteTable(RedisOptions.fromMetadata(HiveTableUtils.getConnectorTableMetadata(tableObj)));
+    public Table createTable(ConnectorTableMetadata metadata) {
+        return new RedisCalciteTable(RedisOptions.fromMetadata(metadata));
     }
 
     @Override

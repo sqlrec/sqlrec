@@ -1,8 +1,8 @@
 package com.sqlrec.udf.table;
 
 import com.google.gson.JsonParser;
-import com.sqlrec.common.utils.DataTypeUtils;
-import com.sqlrec.common.utils.JsonRows;
+import com.sqlrec.common.internal.utils.DataTypeUtils;
+import com.sqlrec.common.internal.utils.JsonRows;
 import growthbook.sdk.java.evaluators.ConditionEvaluator;
 import org.apache.calcite.sql.type.SqlTypeName;
 import org.junit.jupiter.api.Test;

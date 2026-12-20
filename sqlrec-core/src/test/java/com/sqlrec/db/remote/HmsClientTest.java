@@ -1,6 +1,6 @@
 package com.sqlrec.db.remote;
 
-import com.sqlrec.common.utils.HiveTableUtils;
+import com.sqlrec.common.internal.utils.HiveTableUtils;
 import com.sqlrec.db.remote.HmsClient;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;

@@ -1,7 +1,7 @@
 package com.sqlrec.frontend.cli;
 
-import com.sqlrec.common.utils.JsonRows;
-import com.sqlrec.common.utils.TableTextFormatter;
+import com.sqlrec.common.internal.utils.JsonRows;
+import com.sqlrec.common.internal.utils.TableTextFormatter;
 import com.sqlrec.frontend.utils.ResultValueFormatter;
 import org.apache.calcite.linq4j.Enumerable;
 import org.apache.calcite.linq4j.Linq4j;

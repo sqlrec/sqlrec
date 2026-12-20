@@ -1,6 +1,6 @@
 package com.sqlrec.db.remote;
 
-import com.sqlrec.common.utils.HiveTableUtils;
+import com.sqlrec.common.internal.utils.HiveTableUtils;
 import org.apache.flink.table.api.Schema;
 import org.apache.flink.table.catalog.CatalogTable;
 import org.apache.flink.table.catalog.FunctionLanguage;

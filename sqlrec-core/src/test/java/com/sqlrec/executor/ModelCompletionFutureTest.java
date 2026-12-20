@@ -1,7 +1,7 @@
 package com.sqlrec.executor;
 
 import com.sqlrec.common.config.SqlRecConfigs;
-import com.sqlrec.common.model.CheckpointInfo;
+import com.sqlrec.model.CheckpointInfo;
 import com.sqlrec.model.ModelManager;
 import com.sqlrec.schema.CalciteSchemaFactory;
 import org.apache.calcite.jdbc.CalciteSchema;

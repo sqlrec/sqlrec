@@ -1,16 +1,7 @@
 package com.sqlrec.common.rest;
 
-import com.sqlrec.common.http.JsonHttpTransport;
-import com.sqlrec.common.utils.JsonUtils;
-import okhttp3.OkHttpClient;
-import okhttp3.Credentials;
-
-import java.io.IOException;
-import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.Map;
-import java.util.concurrent.TimeUnit;
-import java.util.function.Supplier;
 
 /**
  * Lightweight client for calling remote sqlrec REST APIs.
@@ -29,20 +20,7 @@ import java.util.function.Supplier;
  * </ul>
  */
 public final class SqlRecApiClient {
-    private static volatile OkHttpClient HTTP_CLIENT = new OkHttpClient.Builder()
-            .connectTimeout(30, TimeUnit.SECONDS)
-            .readTimeout(30, TimeUnit.SECONDS)
-            .writeTimeout(30, TimeUnit.SECONDS)
-            .build();
-
     private SqlRecApiClient() {
-    }
-
-    /**
-     * Test-only: inject a mock OkHttpClient.
-     */
-    static void setHttpClientForTest(OkHttpClient mockClient) {
-        HTTP_CLIENT = mockClient;
     }
 
     /**
@@ -73,8 +51,7 @@ public final class SqlRecApiClient {
                                               String username, String password) {
         RequestData requestData = createRequestData(params);
         requestData.setData(data);
-        return postRequest(url, requestData, ExecuteData.class, ExecuteData::new,
-                authorization(username, password));
+        return RestApiTransport.post(url, requestData, ExecuteData.class, ExecuteData::new, username, password);
     }
 
     /**
@@ -117,8 +94,7 @@ public final class SqlRecApiClient {
                                              String username, String password) {
         RequestData requestData = createRequestData(params);
         requestData.setSqls(sqls);
-        return postRequest(url, requestData, ExecuteDataList.class, ExecuteDataList::new,
-                authorization(username, password));
+        return RestApiTransport.post(url, requestData, ExecuteDataList.class, ExecuteDataList::new, username, password);
     }
 
     /**
@@ -142,40 +118,5 @@ public final class SqlRecApiClient {
         RequestData requestData = new RequestData();
         requestData.setParams(params);
         return requestData;
-    }
-
-    private static <T> T postRequest(
-            String url,
-            RequestData requestData,
-            Class<T> responseType,
-            Supplier<T> emptyResponse,
-            String authorization
-    ) {
-        if (url == null || url.isEmpty()) {
-            throw new IllegalArgumentException("url is null or empty");
-        }
-        T response = JsonUtils.fromJson(
-                doPost(url, JsonUtils.toJson(requestData), authorization),
-                responseType
-        );
-        return response != null ? response : emptyResponse.get();
-    }
-
-    private static String authorization(String username, String password) {
-        if (username == null && password == null) {
-            return null;
-        }
-        if (username == null || password == null) {
-            throw new IllegalArgumentException("both username and password are required");
-        }
-        return Credentials.basic(username, password, StandardCharsets.UTF_8);
-    }
-
-    private static String doPost(String url, String bodyJson, String authorization) {
-        try {
-            return JsonHttpTransport.post(HTTP_CLIENT, url, bodyJson, authorization);
-        } catch (IOException e) {
-            throw new RuntimeException("Failed to call remote sqlrec api: " + e.getMessage(), e);
-        }
     }
 }

@@ -1,18 +1,17 @@
 package com.sqlrec.connectors.filesystem.calcite;
 
-import com.sqlrec.common.schema.HmsTableFactory;
+import com.sqlrec.common.schema.ConnectorTableFactory;
 import com.sqlrec.common.schema.ConnectorTableMetadata;
-import com.sqlrec.common.utils.HiveTableUtils;
 import com.sqlrec.connectors.filesystem.config.FileSystemConfig;
 import com.sqlrec.connectors.filesystem.config.FileSystemOptions;
+import org.apache.calcite.schema.Table;
 
-public class FileSystemCalciteTableFactory implements HmsTableFactory {
+public class FileSystemCalciteTableFactory implements ConnectorTableFactory {
     @Override
-    public org.apache.calcite.schema.Table getTableFromHmsTable(org.apache.hadoop.hive.metastore.api.Table tableObj) {
-        ConnectorTableMetadata metadata = HiveTableUtils.getConnectorTableMetadata(tableObj);
+    public Table createTable(ConnectorTableMetadata metadata) {
         FileSystemConfig fileSystemConfig = FileSystemOptions.getFileSystemConfig(metadata.getOptions());
         fileSystemConfig.fieldSchemas = metadata.getFieldSchemas();
-        fileSystemConfig.primaryKey = metadata.getPrimaryKey();
+        fileSystemConfig.primaryKey = metadata.requireSinglePrimaryKey();
         fileSystemConfig.primaryKeyIndex = metadata.getPrimaryKeyIndex();
 
         return new FileSystemCalciteTable(fileSystemConfig);

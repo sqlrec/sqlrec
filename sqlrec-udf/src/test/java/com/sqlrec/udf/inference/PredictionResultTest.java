@@ -1,6 +1,6 @@
 package com.sqlrec.udf.inference;
 
-import com.sqlrec.common.utils.JsonUtils;
+import com.sqlrec.common.internal.utils.JsonUtils;
 import org.junit.jupiter.api.Test;
 
 import java.util.LinkedHashMap;

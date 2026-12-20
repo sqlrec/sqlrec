@@ -1,23 +1,21 @@
 package com.sqlrec.common.schema;
 
-import com.sqlrec.common.config.Consts;
-import com.sqlrec.common.utils.MetricsUtils;
-import com.sqlrec.common.utils.RowTransformUtils;
+import com.sqlrec.common.internal.Consts;
+import com.sqlrec.common.internal.utils.MetricsUtils;
+import com.sqlrec.common.internal.utils.RowTransformUtils;
 import org.apache.calcite.rel.type.RelDataTypeSystem;
 import org.apache.calcite.rex.RexNode;
 import org.apache.calcite.schema.Table;
 import org.apache.calcite.sql.type.SqlTypeFactoryImpl;
-import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.util.List;
 
 /** A Calcite table with vector lookup support and a name for logging and metrics. */
 public interface VectorSearchable extends Table {
-    Logger log = LoggerFactory.getLogger(VectorSearchable.class);
-
     String getTableName();
 
+    /** Performs the backend lookup. SQLRec converts the returned rows and records metrics. */
     List<VectorSearchResult> searchByEmbeddingImpl(VectorSearchRequest request);
 
     /** Whether this backend can completely evaluate the join predicate during vector search. */
@@ -42,7 +40,8 @@ public interface VectorSearchable extends Table {
             }
             return result;
         } catch (Throwable e) {
-            log.error("searchByEmbedding table {} error", getTableName(), e);
+            LoggerFactory.getLogger(VectorSearchable.class)
+                    .error("searchByEmbedding table {} error", getTableName(), e);
             status = MetricsUtils.outcome(e, false);
             throw e;
         } finally {

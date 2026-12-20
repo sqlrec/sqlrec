@@ -1,9 +1,9 @@
 package com.sqlrec.frontend.thrift;
 
-import com.sqlrec.common.config.Consts;
+import com.sqlrec.common.internal.Consts;
 import com.sqlrec.common.config.SqlRecConfigs;
-import com.sqlrec.common.utils.MetricsUtils;
-import com.sqlrec.common.utils.SilenceLoggers;
+import com.sqlrec.common.internal.utils.MetricsUtils;
+import com.sqlrec.common.internal.utils.SilenceLoggers;
 import com.sqlrec.db.MetadataAccess;
 import com.sqlrec.db.MetadataAccessFactory;
 import com.sqlrec.executor.ModelSqlProcessResult;

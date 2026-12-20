@@ -1,18 +1,17 @@
 package com.sqlrec.connectors.mongodb.calcite;
 
-import com.sqlrec.common.schema.HmsTableFactory;
+import com.sqlrec.common.schema.ConnectorTableFactory;
 import com.sqlrec.common.schema.ConnectorTableMetadata;
-import com.sqlrec.common.utils.HiveTableUtils;
 import com.sqlrec.connectors.mongodb.config.MongoConfig;
 import com.sqlrec.connectors.mongodb.config.MongoOptions;
+import org.apache.calcite.schema.Table;
 
-public class MongoCalciteTableFactory implements HmsTableFactory {
+public class MongoCalciteTableFactory implements ConnectorTableFactory {
     @Override
-    public org.apache.calcite.schema.Table getTableFromHmsTable(org.apache.hadoop.hive.metastore.api.Table tableObj) {
-        ConnectorTableMetadata metadata = HiveTableUtils.getConnectorTableMetadata(tableObj);
+    public Table createTable(ConnectorTableMetadata metadata) {
         MongoConfig mongoConfig = MongoOptions.getMongoConfig(metadata.getOptions());
         mongoConfig.fieldSchemas = metadata.getFieldSchemas();
-        mongoConfig.primaryKey = metadata.getPrimaryKey();
+        mongoConfig.primaryKey = metadata.requireSinglePrimaryKey();
         mongoConfig.primaryKeyIndex = metadata.getPrimaryKeyIndex();
 
         return new MongoCalciteTable(mongoConfig);

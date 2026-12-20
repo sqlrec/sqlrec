@@ -1,9 +1,9 @@
 package com.sqlrec.executor;
 
 import com.sqlrec.common.schema.SqlRecTable;
-import com.sqlrec.common.utils.RowTransformUtils;
-import com.sqlrec.common.utils.DataTypeUtils;
-import com.sqlrec.common.utils.JsonUtils;
+import com.sqlrec.common.internal.utils.RowTransformUtils;
+import com.sqlrec.common.internal.utils.DataTypeUtils;
+import com.sqlrec.common.internal.utils.JsonUtils;
 import com.sqlrec.db.MetadataAccess;
 import com.sqlrec.db.MetadataQueryUtils;
 import com.sqlrec.entity.*;

@@ -288,7 +288,7 @@ SQL 子函数的读写信息映射回调用方，参与外层依赖分析；对�
 ### Connector 如何接入查询计划
 
 ```text
-表元数据 → SPI / HmsTableFactory → Calcite Table
+表元数据 → SPI / ConnectorTableFactory → Calcite Table
                                        ↓ 按能力与查询形态选算子
 KV 主键 Join（INNER / LEFT）
   物化左表、去重关联键（忽略 NULL）
@@ -304,7 +304,7 @@ KV 主键 Join（INNER / LEFT）
 
 | 路径 | 实现与限制 |
 | --- | --- |
-| 工厂 | `TableFactoryUtils` 通过 SPI 查找 `HmsTableFactory`；按 `connector` 选项创建 Table |
+| 工厂 | `TableFactoryUtils` 通过 SPI 查找 `ConnectorTableFactory`；按 `connector` 选项创建 Table |
 | KV 主键 Join | `SqlrecEnumerableKvJoin` → `KvJoinUtils` → `SqlRecKvTable.getByPrimaryKey()`；返回同键多行，LEFT 无匹配补 NULL |
 | KV 非主键 Join | 按不同关联键构造过滤扫描，成本不同于批量主键读取 |
 | 向量 Join | `SqlRecVectorJoinRule` → `SqlrecEnumerableVectorLookupJoin` → `VectorJoinExecutor`；按左行构造向量、字段、过滤及 Top K 请求 |

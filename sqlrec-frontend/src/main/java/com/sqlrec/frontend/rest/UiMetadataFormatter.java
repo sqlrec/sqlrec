@@ -1,8 +1,8 @@
 package com.sqlrec.frontend.rest;
 
 import com.sqlrec.common.schema.FieldSchema;
-import com.sqlrec.common.utils.HiveTableUtils;
-import com.sqlrec.common.utils.JsonUtils;
+import com.sqlrec.common.internal.utils.HiveTableUtils;
+import com.sqlrec.common.internal.utils.JsonUtils;
 import com.sqlrec.entity.Checkpoint;
 import com.sqlrec.entity.Model;
 import com.sqlrec.entity.Service;

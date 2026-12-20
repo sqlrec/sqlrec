@@ -1,9 +1,9 @@
 package com.sqlrec.connectors.filesystem.handler;
 
 import com.google.gson.JsonObject;
-import com.sqlrec.common.utils.DataTypeUtils;
-import com.sqlrec.common.utils.JsonRows;
-import com.sqlrec.common.utils.RowTransformUtils;
+import com.sqlrec.common.internal.utils.DataTypeUtils;
+import com.sqlrec.common.internal.utils.JsonRows;
+import com.sqlrec.common.internal.utils.RowTransformUtils;
 import com.sqlrec.connectors.filesystem.config.FileSystemConfig;
 import org.apache.calcite.sql.type.SqlTypeName;
 import org.apache.commons.csv.CSVFormat;

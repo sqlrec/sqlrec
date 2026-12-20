@@ -1,7 +1,7 @@
 package com.sqlrec.frontend.utils;
 
 import com.google.gson.Gson;
-import com.sqlrec.common.utils.JsonUtils;
+import com.sqlrec.common.internal.utils.JsonUtils;
 import org.apache.calcite.linq4j.Enumerable;
 import org.apache.calcite.linq4j.Enumerator;
 import org.apache.calcite.rel.type.RelDataType;

@@ -1,6 +1,6 @@
 package com.sqlrec.frontend.rest;
 
-import com.sqlrec.common.utils.JsonUtils;
+import com.sqlrec.common.internal.utils.JsonUtils;
 import com.sqlrec.db.MetadataAccess;
 import com.sqlrec.db.local.InMemoryStoreAccess;
 import com.sqlrec.entity.Checkpoint;

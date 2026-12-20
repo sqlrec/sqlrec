@@ -1,8 +1,6 @@
 package com.sqlrec.common.schema;
 
-import com.sqlrec.common.config.Consts;
-import com.sqlrec.common.utils.MetricsUtils;
-import io.micrometer.core.instrument.Tags;
+import com.sqlrec.common.internal.utils.MetricsUtils;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -10,7 +8,6 @@ import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Iterator;
 import java.util.List;
-import java.util.concurrent.TimeUnit;
 
 public abstract class SqlRecCollection implements Collection<Object[]> {
     private static final Logger log = LoggerFactory.getLogger(SqlRecCollection.class);
@@ -95,10 +92,7 @@ public abstract class SqlRecCollection implements Collection<Object[]> {
     }
 
     private void recordDuration(String operation, String batch, String status, long startTime) {
-        Tags tags = Tags.of("table", tableName, "operation", operation, "batch", batch, "outcome", status);
-        MetricsUtils.getCompositeMeterRegistry()
-                .timer(Consts.METRICS_TABLE_WRITE_DURATION, tags)
-                .record(System.nanoTime() - startTime, TimeUnit.NANOSECONDS);
+        MetricsUtils.recordTableWrite(tableName, operation, batch, status, System.nanoTime() - startTime);
     }
 
     private void invalidateCacheIfNeeded(Object[] row) {

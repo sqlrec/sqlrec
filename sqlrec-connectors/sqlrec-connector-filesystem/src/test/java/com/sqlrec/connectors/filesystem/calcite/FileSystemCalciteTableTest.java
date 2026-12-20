@@ -1,7 +1,7 @@
 package com.sqlrec.connectors.filesystem.calcite;
 
 import com.sqlrec.common.schema.SqlRecCollection;
-import com.sqlrec.common.utils.SilenceLoggers;
+import com.sqlrec.common.internal.utils.SilenceLoggers;
 import com.sqlrec.common.schema.FieldSchema;
 import com.sqlrec.connectors.filesystem.config.FileSystemConfig;
 import org.apache.calcite.rel.type.RelDataType;

@@ -1,7 +1,7 @@
 package com.sqlrec.frontend.auth;
 
 import com.sqlrec.common.config.SqlRecConfigs;
-import com.sqlrec.common.utils.SilenceLoggers;
+import com.sqlrec.common.internal.utils.SilenceLoggers;
 import org.apache.thrift.transport.TMemoryBuffer;
 import org.apache.thrift.transport.TSaslServerTransport;
 import org.junit.jupiter.api.Test;

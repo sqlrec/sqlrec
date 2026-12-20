@@ -1,6 +1,6 @@
 package com.sqlrec.runtime;
 
-import com.sqlrec.common.utils.DataTypeUtils;
+import com.sqlrec.common.internal.utils.DataTypeUtils;
 import com.sqlrec.runtime.SqlFunctionBindable.InputTable;
 import org.apache.calcite.rel.type.RelDataTypeField;
 import org.junit.jupiter.api.Test;

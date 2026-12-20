@@ -1,11 +1,9 @@
 package com.sqlrec.common.schema;
 
-import com.github.benmanes.caffeine.cache.Cache;
-import com.github.benmanes.caffeine.cache.Caffeine;
-import com.sqlrec.common.config.Consts;
-import com.sqlrec.common.utils.FilterUtils;
-import com.sqlrec.common.utils.MetricsUtils;
-import com.sqlrec.common.utils.RowTransformUtils;
+import com.sqlrec.common.internal.Consts;
+import com.sqlrec.common.internal.utils.FilterUtils;
+import com.sqlrec.common.internal.utils.MetricsUtils;
+import com.sqlrec.common.internal.utils.RowTransformUtils;
 import org.apache.calcite.DataContext;
 import org.apache.calcite.linq4j.Enumerable;
 import org.apache.calcite.linq4j.Linq4j;
@@ -33,13 +31,15 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.lang.reflect.Type;
-import java.util.*;
-import java.util.concurrent.TimeUnit;
+import java.util.Collections;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
 
 public abstract class SqlRecKvTable extends SqlRecTable implements ModifiableTable, FilterableTable {
     private static final Logger log = LoggerFactory.getLogger(SqlRecKvTable.class);
 
-    private transient Cache<Object, List<Object[]>> cache;
+    private transient KvTableCache cache;
 
     @Override
     public void setTableName(String name) {
@@ -48,8 +48,13 @@ public abstract class SqlRecKvTable extends SqlRecTable implements ModifiableTab
     }
 
     private void registerCacheMetrics() {
-        if (!getTableName().isEmpty()) {
-            MetricsUtils.registerTableCacheMetrics(getTableName(), cache);
+        if (getTableName().isEmpty()) {
+            return;
+        }
+        if (cache == null) {
+            MetricsUtils.unregisterTableCacheMetrics(getTableName());
+        } else {
+            cache.registerMetrics(getTableName());
         }
     }
 
@@ -143,11 +148,7 @@ public abstract class SqlRecKvTable extends SqlRecTable implements ModifiableTab
         if (maxSize <= 0 || expireAfterWrite <= 0) {
             return;
         }
-        cache = Caffeine.newBuilder()
-                .maximumSize(maxSize)
-                .expireAfterWrite(expireAfterWrite, TimeUnit.SECONDS)
-                .recordStats()
-                .build();
+        cache = new KvTableCache(maxSize, expireAfterWrite);
         registerCacheMetrics();
     }
 
@@ -165,16 +166,7 @@ public abstract class SqlRecKvTable extends SqlRecTable implements ModifiableTab
                 return loadRowsByPrimaryKey(convertedKeySet, primaryKeyType);
             }
 
-            Map<Object, List<Object[]>> result = new HashMap<>(cache.getAllPresent(convertedKeySet));
-            if (result.size() < convertedKeySet.size()) {
-                Set<Object> missKeys = new HashSet<>(convertedKeySet);
-                missKeys.removeAll(result.keySet());
-                Map<Object, List<Object[]>> missKeyResult = loadRowsByPrimaryKey(missKeys, primaryKeyType);
-                result.putAll(missKeyResult);
-                cache.putAll(missKeyResult);
-            }
-
-            return result;
+            return cache.getAll(convertedKeySet, keys -> loadRowsByPrimaryKey(keys, primaryKeyType));
         } catch (Throwable e) {
             log.error("getByPrimaryKey table {} error", getTableName(), e);
             status = MetricsUtils.outcome(e, false);
@@ -201,7 +193,7 @@ public abstract class SqlRecKvTable extends SqlRecTable implements ModifiableTab
             return Collections.emptyMap();
         }
         Set<Object> convertedKeys = RowTransformUtils.convertKeySet(keySet, getPrimaryKeyType());
-        return new HashMap<>(cache.getAllPresent(convertedKeys));
+        return cache.getAllPresent(convertedKeys);
     }
 
     public void invalidateCache(Object[] row) {

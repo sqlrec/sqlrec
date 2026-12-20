@@ -52,7 +52,7 @@ public class SqlRecApiClientUnitTest {
     @BeforeEach
     void setUp() {
         // Inject mock OkHttpClient into the class under test
-        SqlRecApiClient.setHttpClientForTest(mockHttpClient);
+        RestApiTransport.setHttpClientForTest(mockHttpClient);
     }
 
     @Test
@@ -95,7 +95,7 @@ public class SqlRecApiClientUnitTest {
     @AfterEach
     void tearDown() {
         // Restore a real OkHttpClient to avoid leaking the mock into other tests
-        SqlRecApiClient.setHttpClientForTest(new OkHttpClient());
+        RestApiTransport.setHttpClientForTest(new OkHttpClient());
     }
 
     /**

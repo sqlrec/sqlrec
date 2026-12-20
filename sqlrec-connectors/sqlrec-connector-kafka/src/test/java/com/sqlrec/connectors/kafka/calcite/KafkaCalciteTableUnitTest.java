@@ -5,7 +5,7 @@ import com.sqlrec.common.schema.FieldSchema;
 import com.sqlrec.common.schema.SqlRecCollection;
 import com.sqlrec.connectors.kafka.config.KafkaConfig;
 import com.sqlrec.connectors.kafka.utils.KafkaProducerUtils;
-import com.sqlrec.common.utils.SilenceLoggers;
+import com.sqlrec.common.internal.utils.SilenceLoggers;
 import org.apache.kafka.clients.producer.Callback;
 import org.apache.kafka.clients.producer.KafkaProducer;
 import org.apache.kafka.clients.producer.ProducerRecord;

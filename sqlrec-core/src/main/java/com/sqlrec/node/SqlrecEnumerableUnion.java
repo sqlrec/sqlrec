@@ -1,6 +1,6 @@
 package com.sqlrec.node;
 
-import com.sqlrec.common.utils.MergeUtils;
+import com.sqlrec.common.internal.utils.MergeUtils;
 import org.apache.calcite.adapter.enumerable.*;
 import org.apache.calcite.linq4j.Ord;
 import org.apache.calcite.linq4j.function.EqualityComparer;

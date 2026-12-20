@@ -2,7 +2,7 @@ package com.sqlrec.demo;
 
 import com.sqlrec.common.config.SqlRecConfigs;
 import com.sqlrec.common.schema.CacheTable;
-import com.sqlrec.common.utils.DataTypeUtils;
+import com.sqlrec.common.internal.utils.DataTypeUtils;
 import com.sqlrec.db.local.SqlFileParser;
 import com.sqlrec.db.FlinkTableDdl;
 import org.apache.flink.table.catalog.ResolvedCatalogTable;

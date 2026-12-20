@@ -1,7 +1,7 @@
 package com.sqlrec.flink.connectors.milvus;
 
 import com.sqlrec.common.config.SqlRecConfigs;
-import com.sqlrec.common.utils.FlinkSchemaUtils;
+import com.sqlrec.common.internal.utils.FlinkSchemaUtils;
 import com.sqlrec.connectors.milvus.config.MilvusConfig;
 import com.sqlrec.connectors.milvus.config.MilvusOptions;
 import com.sqlrec.connectors.milvus.handler.MilvusHandler;

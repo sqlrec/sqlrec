@@ -1,8 +1,8 @@
 package com.sqlrec.utils;
 
-import com.sqlrec.common.schema.HmsTableFactory;
+import com.sqlrec.common.schema.ConnectorTableFactory;
 import com.sqlrec.common.schema.SqlRecTable;
-import com.sqlrec.common.utils.HiveTableUtils;
+import com.sqlrec.common.internal.utils.HiveTableUtils;
 import org.apache.calcite.schema.Table;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -22,9 +22,9 @@ public class TableFactoryUtils {
                 log.info("Table {} has null connector, skip", tableObj.getTableName());
                 return null;
             }
-            HmsTableFactory tableFactory = getTableFactory(connector);
+            ConnectorTableFactory tableFactory = getTableFactory(connector);
             if (tableFactory != null) {
-                Table table = tableFactory.getTableFromHmsTable(tableObj);
+                Table table = tableFactory.createTable(HiveTableUtils.getConnectorTableMetadata(tableObj));
                 if (table instanceof SqlRecTable sqlRecTable) {
                     sqlRecTable.setTableName(
                             SchemaUtils.getRuntimeTableName(tableObj.getDbName(), tableObj.getTableName()));
@@ -39,16 +39,16 @@ public class TableFactoryUtils {
         return null;
     }
 
-    public static HmsTableFactory getTableFactory(String connector) {
+    public static ConnectorTableFactory getTableFactory(String connector) {
         return FactoryHolder.FACTORIES.get(connector);
     }
 
     private static final class FactoryHolder {
-        private static final Map<String, HmsTableFactory> FACTORIES = loadFactories();
+        private static final Map<String, ConnectorTableFactory> FACTORIES = loadFactories();
 
-        private static Map<String, HmsTableFactory> loadFactories() {
-            Map<String, HmsTableFactory> factories = new HashMap<>();
-            for (HmsTableFactory tableFactory : ServiceLoader.load(HmsTableFactory.class)) {
+        private static Map<String, ConnectorTableFactory> loadFactories() {
+            Map<String, ConnectorTableFactory> factories = new HashMap<>();
+            for (ConnectorTableFactory tableFactory : ServiceLoader.load(ConnectorTableFactory.class)) {
                 factories.put(tableFactory.getConnectorName(), tableFactory);
             }
             return Collections.unmodifiableMap(factories);

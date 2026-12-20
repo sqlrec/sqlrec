@@ -1,10 +1,11 @@
 package com.sqlrec.schema;
 
-import com.sqlrec.common.config.Consts;
+import com.sqlrec.common.internal.Consts;
 import com.sqlrec.common.schema.CacheTable;
-import com.sqlrec.common.schema.HmsTableFactory;
-import com.sqlrec.common.utils.DataTypeUtils;
-import com.sqlrec.common.utils.SilenceLoggers;
+import com.sqlrec.common.schema.ConnectorTableFactory;
+import com.sqlrec.common.schema.ConnectorTableMetadata;
+import com.sqlrec.common.internal.utils.DataTypeUtils;
+import com.sqlrec.common.internal.utils.SilenceLoggers;
 import com.sqlrec.compiler.CompileManager;
 import com.sqlrec.compiler.SqlFunctionCache;
 import com.sqlrec.db.MetadataAccess;
@@ -240,10 +241,15 @@ class MetadataSchemaTest {
         var unsupported = table("unsupported");
         var supported = table("supported");
         when(metadata.getTables("db")).thenReturn(List.of(unsupported, supported));
-        HmsTableFactory connector = mock(HmsTableFactory.class);
+        ConnectorTableFactory connector = mock(ConnectorTableFactory.class);
         Table loaded = mock(Table.class);
-        when(connector.getTableFromHmsTable(unsupported)).thenThrow(new UnsupportedOperationException("unsupported table definition"));
-        when(connector.getTableFromHmsTable(supported)).thenReturn(loaded);
+        when(connector.createTable(any())).thenAnswer(invocation -> {
+            ConnectorTableMetadata definition = invocation.getArgument(0);
+            if ("unsupported".equals(definition.getTableName())) {
+                throw new UnsupportedOperationException("unsupported table definition");
+            }
+            return loaded;
+        });
         try (var factories = mockStatic(TableFactoryUtils.class)) {
             factories.when(() -> TableFactoryUtils.getTableFactory("review")).thenReturn(connector);
             factories.when(() -> TableFactoryUtils.getTableFromHmsTable(unsupported)).thenCallRealMethod();
@@ -277,6 +283,9 @@ class MetadataSchemaTest {
         table.setTableName(name);
         table.setDbName("db");
         table.putToParameters("flink.connector", "review");
+        var storage = new org.apache.hadoop.hive.metastore.api.StorageDescriptor();
+        storage.setCols(List.of(new org.apache.hadoop.hive.metastore.api.FieldSchema("id", "bigint", "")));
+        table.setSd(storage);
         return table;
     }
 

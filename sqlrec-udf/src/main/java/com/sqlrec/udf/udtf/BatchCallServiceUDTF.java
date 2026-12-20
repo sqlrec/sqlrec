@@ -1,6 +1,6 @@
 package com.sqlrec.udf.udtf;
 
-import com.sqlrec.common.utils.JsonRows;
+import com.sqlrec.common.internal.utils.JsonRows;
 import com.sqlrec.udf.inference.PredictionClient;
 import com.sqlrec.udf.inference.PredictionResult;
 import org.apache.flink.table.api.DataTypes;

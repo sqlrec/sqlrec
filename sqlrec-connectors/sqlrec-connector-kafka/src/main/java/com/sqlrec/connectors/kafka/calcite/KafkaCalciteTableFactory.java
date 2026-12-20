@@ -1,19 +1,16 @@
 package com.sqlrec.connectors.kafka.calcite;
 
-import com.sqlrec.common.schema.HmsTableFactory;
-import com.sqlrec.common.utils.HiveTableUtils;
+import com.sqlrec.common.schema.ConnectorTableFactory;
+import com.sqlrec.common.schema.ConnectorTableMetadata;
 import com.sqlrec.connectors.kafka.config.KafkaConfig;
 import com.sqlrec.connectors.kafka.config.KafkaOptions;
 import org.apache.calcite.schema.Table;
 
-import java.util.Map;
-
-public class KafkaCalciteTableFactory implements HmsTableFactory {
+public class KafkaCalciteTableFactory implements ConnectorTableFactory {
     @Override
-    public Table getTableFromHmsTable(org.apache.hadoop.hive.metastore.api.Table tableObj) {
-        Map<String, String> flinkTableOptions = HiveTableUtils.getFlinkTableOptions(tableObj);
-        KafkaConfig kafkaConfig = KafkaOptions.getKafkaConfig(flinkTableOptions);
-        kafkaConfig.fieldSchemas = HiveTableUtils.parse(tableObj);
+    public Table createTable(ConnectorTableMetadata metadata) {
+        KafkaConfig kafkaConfig = KafkaOptions.getKafkaConfig(metadata.getOptions());
+        kafkaConfig.fieldSchemas = metadata.getFieldSchemas();
         return new KafkaCalciteTable(kafkaConfig);
     }
 

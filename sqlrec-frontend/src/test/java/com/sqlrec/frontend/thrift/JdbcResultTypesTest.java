@@ -2,9 +2,9 @@ package com.sqlrec.frontend.thrift;
 
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
-import com.sqlrec.common.config.Consts;
+import com.sqlrec.common.internal.Consts;
 import com.sqlrec.common.schema.FieldSchema;
-import com.sqlrec.common.utils.JsonUtils;
+import com.sqlrec.common.internal.utils.JsonUtils;
 import com.sqlrec.compiler.CompileManager;
 import com.sqlrec.compiler.SqlApiCache;
 import com.sqlrec.compiler.SqlFunctionCache;

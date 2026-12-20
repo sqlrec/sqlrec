@@ -1,13 +1,13 @@
 package com.sqlrec.compiler;
 
-import com.sqlrec.common.utils.SilenceLoggers;
+import com.sqlrec.common.internal.utils.SilenceLoggers;
 import com.sqlrec.utils.CacheUtils;
 import com.github.benmanes.caffeine.cache.Cache;
 import com.github.benmanes.caffeine.cache.LoadingCache;
 import com.github.benmanes.caffeine.cache.Ticker;
-import com.sqlrec.common.config.Consts;
-import com.sqlrec.common.utils.JsonUtils;
-import com.sqlrec.common.utils.MetricsUtils;
+import com.sqlrec.common.internal.Consts;
+import com.sqlrec.common.internal.utils.JsonUtils;
+import com.sqlrec.common.internal.utils.MetricsUtils;
 import com.sqlrec.db.MetadataAccess;
 import com.sqlrec.db.MetadataAccessFactory;
 import com.sqlrec.db.local.InMemoryStoreAccess;

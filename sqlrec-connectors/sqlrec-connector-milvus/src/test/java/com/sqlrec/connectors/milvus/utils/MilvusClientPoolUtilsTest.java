@@ -1,6 +1,6 @@
 package com.sqlrec.connectors.milvus.utils;
 
-import com.sqlrec.common.utils.SilenceLoggers;
+import com.sqlrec.common.internal.utils.SilenceLoggers;
 import com.sqlrec.connectors.milvus.config.MilvusConfig;
 import io.grpc.Status;
 import io.milvus.pool.MilvusClientV2Pool;

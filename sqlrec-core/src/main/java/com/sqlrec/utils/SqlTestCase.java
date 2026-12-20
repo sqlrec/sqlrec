@@ -1,7 +1,7 @@
 package com.sqlrec.utils;
 
-import com.sqlrec.common.config.Consts;
-import com.sqlrec.common.utils.DataCheckUtils;
+import com.sqlrec.common.internal.Consts;
+import com.sqlrec.common.internal.utils.DataCheckUtils;
 import com.sqlrec.compiler.CompileManager;
 import com.sqlrec.sql.parser.SqlRecSqlParser;
 import com.sqlrec.runtime.BindableInterface;

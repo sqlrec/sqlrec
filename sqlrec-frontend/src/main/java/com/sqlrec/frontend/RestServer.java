@@ -1,7 +1,7 @@
 package com.sqlrec.frontend;
 
 import com.sqlrec.common.config.SqlRecConfigs;
-import com.sqlrec.common.utils.MetricsUtils;
+import com.sqlrec.common.internal.utils.MetricsUtils;
 import com.sqlrec.frontend.rest.HttpServerHandler;
 import com.sqlrec.frontend.auth.Authentication;
 import com.sqlrec.frontend.utils.PrometheusMetricsUtils;

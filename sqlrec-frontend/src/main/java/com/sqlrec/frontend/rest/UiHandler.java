@@ -1,6 +1,6 @@
 package com.sqlrec.frontend.rest;
 
-import com.sqlrec.common.utils.JsonUtils;
+import com.sqlrec.common.internal.utils.JsonUtils;
 import com.sqlrec.db.MetadataAccess;
 import com.sqlrec.frontend.utils.RestUtils;
 import io.netty.handler.codec.http.FullHttpResponse;

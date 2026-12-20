@@ -1,6 +1,6 @@
 package com.sqlrec.entity;
 
-import com.sqlrec.common.utils.ResourceNames;
+import com.sqlrec.common.internal.utils.ResourceNames;
 
 public class SqlApi {
     private String name;

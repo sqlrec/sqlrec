@@ -1,6 +1,6 @@
 package com.sqlrec.entity;
 
-import com.sqlrec.common.utils.JsonUtils;
+import com.sqlrec.common.internal.utils.JsonUtils;
 
 import java.util.List;
 

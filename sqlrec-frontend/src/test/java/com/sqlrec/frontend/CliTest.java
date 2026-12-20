@@ -1,7 +1,7 @@
 package com.sqlrec.frontend;
 
 import com.sqlrec.common.schema.CacheTable;
-import com.sqlrec.common.utils.DataTypeUtils;
+import com.sqlrec.common.internal.utils.DataTypeUtils;
 import com.sqlrec.executor.SqlExecutor;
 import org.apache.calcite.linq4j.Linq4j;
 import org.jline.reader.EndOfFileException;

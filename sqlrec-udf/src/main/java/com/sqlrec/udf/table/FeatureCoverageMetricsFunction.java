@@ -1,9 +1,9 @@
 package com.sqlrec.udf.table;
 
 import com.sqlrec.common.runtime.ReadonlyContext;
-import com.sqlrec.common.config.Consts;
+import com.sqlrec.common.internal.Consts;
 import com.sqlrec.common.schema.CacheTable;
-import com.sqlrec.common.utils.MetricsUtils;
+import com.sqlrec.common.internal.utils.MetricsUtils;
 import io.micrometer.core.instrument.Tags;
 import org.apache.calcite.linq4j.Enumerable;
 import org.apache.calcite.rel.type.RelDataTypeField;

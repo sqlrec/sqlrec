@@ -1,6 +1,6 @@
 package com.sqlrec.udf.table;
 
-import com.sqlrec.common.runtime.SqlRecDataContext;
+import com.sqlrec.common.internal.SqlRecDataContext;
 import com.sqlrec.runtime.ExecuteContextImpl;
 import com.sqlrec.runtime.SqlRecDataContextImpl;
 import com.sqlrec.udf.scalar.GetFunction;

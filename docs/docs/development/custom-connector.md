@@ -5,7 +5,7 @@
 1. 配置项和解析后的配置对象；
 2. 对外部系统进行读写的 Handler/Client；
 3. Calcite Table 实现；
-4. `HmsTableFactory` 工厂；
+4. `ConnectorTableFactory` 工厂；
 5. Java SPI 注册文件。
 
 本页介绍当前接口约定和实现顺序。最稳妥的做法是复制一个能力接近的内置模块，再用自己的客户端和配置替换数据访问部分。
@@ -110,9 +110,11 @@ public Integer primaryKeyIndex;
 
 ### 3. 实现 Table
 
-以 Filesystem Connector 的结构为例：
+下面以内置 Filesystem Connector 为例。示例中的 `DataTypeUtils` 是 SQLRec 内部工具，第三方 Connector 可以使用 Calcite 的 `typeFactory.builder()` 构造行类型。
 
 ```java
+import com.sqlrec.common.internal.utils.DataTypeUtils;
+
 public final class ExampleCalciteTable extends SqlRecKvTable {
     private final ExampleConfig config;
     private final ExampleHandler handler;
@@ -155,14 +157,12 @@ public final class ExampleCalciteTable extends SqlRecKvTable {
 ### 4. 实现工厂
 
 ```java
-public final class ExampleCalciteTableFactory implements HmsTableFactory {
+public final class ExampleCalciteTableFactory implements ConnectorTableFactory {
     @Override
-    public Table getTableFromHmsTable(
-            org.apache.hadoop.hive.metastore.api.Table tableObj) {
-        var metadata = HiveTableUtils.getConnectorTableMetadata(tableObj);
+    public Table createTable(ConnectorTableMetadata metadata) {
         ExampleConfig config = ExampleOptions.getConfig(metadata.getOptions());
         config.fieldSchemas = metadata.getFieldSchemas();
-        config.primaryKey = metadata.getPrimaryKey();
+        config.primaryKey = metadata.requireSinglePrimaryKey();
         config.primaryKeyIndex = metadata.getPrimaryKeyIndex();
         return new ExampleCalciteTable(config);
     }
@@ -174,14 +174,14 @@ public final class ExampleCalciteTableFactory implements HmsTableFactory {
 }
 ```
 
-对于需要单列主键的 Connector，`HiveTableUtils.getConnectorTableMetadata()` 一次读取 `WITH` 属性、字段和主键，并按字段顺序计算主键下标。
+SQLRec 将目录中的表定义转换为 `ConnectorTableMetadata`，包含库名、表名、`WITH` 属性、字段和主键列。需要单列主键的 Connector 使用 `requireSinglePrimaryKey()` 和 `getPrimaryKeyIndex()`。无需主键的 Connector 可以直接使用属性与字段。
 
 ### 5. 注册 SPI
 
 创建文件：
 
 ```text
-src/main/resources/META-INF/services/com.sqlrec.common.schema.HmsTableFactory
+src/main/resources/META-INF/services/com.sqlrec.common.schema.ConnectorTableFactory
 ```
 
 内容为工厂实现类的全限定名：
@@ -215,7 +215,7 @@ sqlrec-connector-example/
     │   ├── ExampleCalciteTable.java
     │   └── ExampleCalciteTableFactory.java
     └── resources/META-INF/services/
-        └── com.sqlrec.common.schema.HmsTableFactory
+        └── com.sqlrec.common.schema.ConnectorTableFactory
 ```
 
 ## 发布前检查

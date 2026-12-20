@@ -1,6 +1,6 @@
 package com.sqlrec.frontend.rest;
 
-import com.sqlrec.common.utils.MetricsUtils;
+import com.sqlrec.common.internal.utils.MetricsUtils;
 import com.sqlrec.runtime.BindableInterface;
 import com.sqlrec.runtime.CacheTableBindable;
 import com.sqlrec.runtime.CalciteBindable;

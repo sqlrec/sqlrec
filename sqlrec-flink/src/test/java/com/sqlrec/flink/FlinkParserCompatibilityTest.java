@@ -1,7 +1,7 @@
 package com.sqlrec.flink;
 
 import com.sqlrec.common.schema.FieldSchema;
-import com.sqlrec.common.utils.JsonRows;
+import com.sqlrec.common.internal.utils.JsonRows;
 import org.apache.calcite.sql.parser.SqlParser;
 import org.apache.flink.sql.parser.ddl.SqlCreateFunction;
 import org.apache.flink.sql.parser.impl.FlinkSqlParserImpl;

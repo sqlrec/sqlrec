@@ -1,8 +1,8 @@
 package com.sqlrec.frontend.thrift;
 
-import com.sqlrec.common.config.Consts;
-import com.sqlrec.common.utils.DataTypeUtils;
-import com.sqlrec.common.utils.MetricsUtils;
+import com.sqlrec.common.internal.Consts;
+import com.sqlrec.common.internal.utils.DataTypeUtils;
+import com.sqlrec.common.internal.utils.MetricsUtils;
 import com.sqlrec.executor.SqlExecutor;
 import com.sqlrec.executor.SqlProcessResult;
 import com.sqlrec.frontend.auth.Authentication;

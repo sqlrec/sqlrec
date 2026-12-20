@@ -5,7 +5,7 @@ A custom connector integrates another storage system with SQLRec. A complete imp
 1. option definitions and a parsed configuration object;
 2. a Handler or Client for the external system;
 3. a Calcite Table implementation;
-4. an `HmsTableFactory`;
+4. a `ConnectorTableFactory`;
 5. a Java SPI registration file.
 
 This page describes the current contracts and a practical implementation order. The safest starting point is a built-in module with similar capabilities; replace its client and configuration while retaining the established integration pattern.
@@ -110,9 +110,11 @@ Keep SDK usage, pooling, serialization, and retry behavior in a Handler or Clien
 
 ### 3. Implement the Table
 
-The following sketch shows the boundary between the Table and Handler:
+The example follows the built-in Filesystem connector. Its `DataTypeUtils` helper is internal to SQLRec. Third-party connectors can build the row type with Calcite’s `typeFactory.builder()`.
 
 ```java
+import com.sqlrec.common.internal.utils.DataTypeUtils;
+
 public final class ExampleCalciteTable extends SqlRecKvTable {
     private final ExampleConfig config;
     private final ExampleHandler handler;
@@ -155,14 +157,12 @@ This is not a standalone connector. `ExampleCollection` must extend `SqlRecColle
 ### 4. Implement the Factory
 
 ```java
-public final class ExampleCalciteTableFactory implements HmsTableFactory {
+public final class ExampleCalciteTableFactory implements ConnectorTableFactory {
     @Override
-    public Table getTableFromHmsTable(
-            org.apache.hadoop.hive.metastore.api.Table tableObj) {
-        var metadata = HiveTableUtils.getConnectorTableMetadata(tableObj);
+    public Table createTable(ConnectorTableMetadata metadata) {
         ExampleConfig config = ExampleOptions.getConfig(metadata.getOptions());
         config.fieldSchemas = metadata.getFieldSchemas();
-        config.primaryKey = metadata.getPrimaryKey();
+        config.primaryKey = metadata.requireSinglePrimaryKey();
         config.primaryKeyIndex = metadata.getPrimaryKeyIndex();
         return new ExampleCalciteTable(config);
     }
@@ -174,14 +174,14 @@ public final class ExampleCalciteTableFactory implements HmsTableFactory {
 }
 ```
 
-For connectors that require a single-column primary key, `HiveTableUtils.getConnectorTableMetadata()` reads the `WITH` options, fields, and primary key together and derives the key index from the field order.
+SQLRec supplies the database, table name, `WITH` options, fields and primary key columns in `ConnectorTableMetadata`. Use `requireSinglePrimaryKey()` and `getPrimaryKeyIndex()` for connectors that require a single key column. Connectors without a key can use just the options and fields.
 
 ### 5. Register the SPI
 
 Create:
 
 ```text
-src/main/resources/META-INF/services/com.sqlrec.common.schema.HmsTableFactory
+src/main/resources/META-INF/services/com.sqlrec.common.schema.ConnectorTableFactory
 ```
 
 Its content is the fully qualified factory class:
@@ -215,7 +215,7 @@ sqlrec-connector-example/
     │   ├── ExampleCalciteTable.java
     │   └── ExampleCalciteTableFactory.java
     └── resources/META-INF/services/
-        └── com.sqlrec.common.schema.HmsTableFactory
+        └── com.sqlrec.common.schema.ConnectorTableFactory
 ```
 
 ## Release Checklist
