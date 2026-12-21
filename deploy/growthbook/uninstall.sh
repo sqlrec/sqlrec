@@ -6,8 +6,7 @@ source "${dir}/../env.sh"
 export GROWTHBOOK_NAME=growthbook
 export GROWTHBOOK_MONGODB_NAME="${GROWTHBOOK_NAME}-mongodb"
 
-bash "${dir}/../mongodb/uninstall.sh" "${GROWTHBOOK_MONGODB_NAME}" \
-  "${GROWTHBOOK_MONGODB_PORT}" "${GROWTHBOOK_MONGODB_USER}" "${GROWTHBOOK_MONGODB_PASSWORD}"
+bash "${dir}/../mongodb/uninstall.sh" "${GROWTHBOOK_MONGODB_NAME}"
 
 render_config "${dir}/growthbook.yaml"
-kubectl delete -f "${dir}/growthbook.yaml.tmp" -n ${NAMESPACE} --ignore-not-found
+kubectl delete -f "${dir}/growthbook.yaml.tmp" -n "${NAMESPACE}" --ignore-not-found

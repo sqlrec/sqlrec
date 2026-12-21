@@ -3,4 +3,4 @@ set -exo pipefail
 dir="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd -P)"
 source "${dir}/../env.sh"
 
-helm uninstall valkey -n ${NAMESPACE}
+helm uninstall valkey -n "${NAMESPACE}"

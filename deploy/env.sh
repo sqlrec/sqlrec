@@ -1,18 +1,16 @@
-export SQLREC_VERSION="${SQLREC_VERSION:-0.2.0}"
-
 # Bootstrap
 # Resolve the sourced file without changing directories in zsh. An interactive
 # zsh may have a chpwd hook that writes to stdout; doing this via `cd` inside a
 # command substitution would capture that output and corrupt SCRIPT_DIR.
 if [ -n "${ZSH_VERSION:-}" ]; then
-    script_path="${(%):-%x}"
-    export SCRIPT_DIR="${script_path:A:h}"
-    unset script_path
+  script_path="${(%):-%x}"
+  export SCRIPT_DIR="${script_path:A:h}"
+  unset script_path
 elif [ -n "${BASH_VERSION:-}" ]; then
-    export SCRIPT_DIR="$(CDPATH= cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
+  export SCRIPT_DIR="$(CDPATH= cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
 else
-    echo "ERROR: deploy/env.sh must be sourced from Bash or zsh." >&2
-    return 1 2>/dev/null || exit 1
+  echo "ERROR: deploy/env.sh must be sourced from Bash or zsh." >&2
+  return 1 2>/dev/null || exit 1
 fi
 
 source "${SCRIPT_DIR}/functions.sh"
@@ -27,83 +25,54 @@ export LIB_DIR="${DATA_DIR}/lib"
 export CLIENT_DIR="${DATA_DIR}/client"
 export IMAGE_CACHE_DIR="${DATA_DIR}/image-cache"
 
-# Kubernetes and Minikube defaults
+# Kubernetes
+export NAMESPACE="${NAMESPACE:-sqlrec}"
+export KUBERNETES_SERVICE_DNS_DOMAIN="${KUBERNETES_SERVICE_DNS_DOMAIN:-cluster.local}"
+# Unified timeout for all deployment waits, in seconds.
+export DEPLOY_TIMEOUT="${DEPLOY_TIMEOUT:-3600}"
+export DEBIAN_IMAGE_VERSION="${DEBIAN_IMAGE_VERSION:-12-slim}"
+export BUSYBOX_VERSION="${BUSYBOX_VERSION:-1.37.0}"
+
+# Client and library storage
 export LIB_PV_NAME="${LIB_PV_NAME:-sqlrec-lib-pv}"
 export LIB_PVC_NAME="${LIB_PVC_NAME:-sqlrec-lib-pvc}"
 export CLIENT_PV_NAME="${CLIENT_PV_NAME:-sqlrec-client-pv}"
 export CLIENT_PVC_NAME="${CLIENT_PVC_NAME:-sqlrec-client-pvc}"
-export NAMESPACE="${NAMESPACE:-sqlrec}"
 # Preserve mapped host directories for the default Minikube context. Other
 # clusters must explicitly supply a StorageClass that supports ReadWriteMany.
 if [ -z "${STORAGE_MODE:-}" ]; then
-    if command -v kubectl >/dev/null 2>&1 && [ "$(kubectl config current-context 2>/dev/null)" = minikube ]; then
-        STORAGE_MODE=hostpath
-    else
-        STORAGE_MODE=shared
-    fi
+  if command -v kubectl >/dev/null 2>&1 && [ "$(kubectl config current-context 2>/dev/null)" = minikube ]; then
+    STORAGE_MODE=hostpath
+  else
+    STORAGE_MODE=shared
+  fi
 fi
 export STORAGE_MODE
 export STORAGE_CLASS="${STORAGE_CLASS:-}"
 export CLIENT_STORAGE_SIZE="${CLIENT_STORAGE_SIZE:-128Gi}"
 export LIB_STORAGE_SIZE="${LIB_STORAGE_SIZE:-128Gi}"
-# Unified timeout for all deployment waits, in seconds.
-export DEPLOY_TIMEOUT="${DEPLOY_TIMEOUT:-3600}"
-
+export RESOURCE_SYNC_IMAGE="${RESOURCE_SYNC_IMAGE:-debian:${DEBIAN_IMAGE_VERSION}}"
+export RESOURCE_SYNC_POD_NAME="${RESOURCE_SYNC_POD_NAME:-sqlrec-resource-sync}"
 configure_cluster_address
 
+# Minikube
 export MINIKUBE_ARCH_NAME="minikube-linux-${DEPLOY_ARCH}"
 export MINIKUBE_URL="https://storage.googleapis.com/minikube/releases/latest/${MINIKUBE_ARCH_NAME}"
 export MINIKUBE_DISK_SIZE="${MINIKUBE_DISK_SIZE:-256gb}"
 export LOCAL_PATH_PROVISIONER_DATA_DIR="${LOCAL_PATH_PROVISIONER_DATA_DIR:-/data/local-path-provisioner}"
 export LOCAL_PATH_PROVISIONER_CHART="${LOCAL_PATH_PROVISIONER_CHART:-oci://ghcr.io/rancher/local-path-provisioner/charts/local-path-provisioner}"
 export LOCAL_PATH_PROVISIONER_VERSION="${LOCAL_PATH_PROVISIONER_VERSION:-0.0.37}"
-
-export DEBIAN_IMAGE_VERSION="${DEBIAN_IMAGE_VERSION:-12-slim}"
-export BUSYBOX_VERSION="${BUSYBOX_VERSION:-1.37.0}"
-export RESOURCE_SYNC_IMAGE="${RESOURCE_SYNC_IMAGE:-debian:${DEBIAN_IMAGE_VERSION}}"
-export RESOURCE_SYNC_POD_NAME="${RESOURCE_SYNC_POD_NAME:-sqlrec-resource-sync}"
-
-# Component versions, ports, and credentials
 # Service ports are allocated from this range; Minikube maps it as a unit.
 export PORT_RANGE_START="${PORT_RANGE_START:-30000}"
 export PORT_RANGE_END="${PORT_RANGE_END:-30099}"
 
-# Hadoop and HDFS
-export HADOOP_VERSION="${HADOOP_VERSION:-3.4.3}"
-export HDFS_NAMENODE_PORT="${HDFS_NAMENODE_PORT:-30010}"
-export HDFS_DATANODE_PORT="${HDFS_DATANODE_PORT:-30011}"
-export HDFS_NAMENODE_HTTP_PORT="${HDFS_NAMENODE_HTTP_PORT:-30012}"
-export HDFS_DATANODE_HTTP_PORT="${HDFS_DATANODE_HTTP_PORT:-30013}"
-export HDFS_NAMENODE_DATA_DIR="${HDFS_NAMENODE_DATA_DIR:-${DATA_DIR}/hdfs/namenode}"
-export HDFS_DATANODE_DATA_DIR="${HDFS_DATANODE_DATA_DIR:-${DATA_DIR}/hdfs/datanode}"
-export HDFS_NAMENODE_PV_NAME="${HDFS_NAMENODE_PV_NAME:-sqlrec-hdfs-namenode-pv}"
-export HDFS_NAMENODE_PVC_NAME="${HDFS_NAMENODE_PVC_NAME:-sqlrec-hdfs-namenode-pvc}"
-export HDFS_DATANODE_PV_NAME="${HDFS_DATANODE_PV_NAME:-sqlrec-hdfs-datanode-pv}"
-export HDFS_DATANODE_PVC_NAME="${HDFS_DATANODE_PVC_NAME:-sqlrec-hdfs-datanode-pvc}"
+# Java distribution (also initializes and validates CONTAINER_ARCH).
+export JAVA_VERSION="${JAVA_VERSION:-8.472.08.1}"
+configure_java_distribution || { return 1 2>/dev/null || exit 1; }
+export JAVA_HOME="${CLIENT_DIR}/${JAVA_CLIENT_DIR_NAME}"
+export CONTAINER_JAVA_HOME="${CLIENT_DIR}/${CONTAINER_JAVA_DIR_NAME}"
 
-# Hive, HMS, and Kyuubi
-export HIVE_VERSION="${HIVE_VERSION:-3.1.3}"
-export HMS_POSTGRESQL_PORT="${HMS_POSTGRESQL_PORT:-30007}"
-export HMS_POSTGRESQL_USER="${HMS_POSTGRESQL_USER:-metastore}"
-export HMS_POSTGRESQL_PASSWORD="${HMS_POSTGRESQL_PASSWORD:-abc123456}"
-export HMS_PORT="${HMS_PORT:-30008}"
-
-export KYUUBI_VERSION="${KYUUBI_VERSION:-1.9.0}"
-export KYUUBI_PORT="${KYUUBI_PORT:-30009}"
-
-# Flink and Spark
-export FLINK_VERSION="${FLINK_VERSION:-1.19}"
-export FLINK_API_VERSION="${FLINK_API_VERSION:-v1_19}"
-export FLINK_OPERATOR_VERSION="${FLINK_OPERATOR_VERSION:-1.12.1}"
-export FLINK_OPERATOR_HELM_REPOSITORY="${FLINK_OPERATOR_HELM_REPOSITORY:-https://archive.apache.org/dist/flink/flink-kubernetes-operator-${FLINK_OPERATOR_VERSION}/}"
-# Default to the deployed Gateway; an explicitly blank address disables SQLRec forwarding.
-export FLINK_SQL_GATEWAY_ADDRESS="${FLINK_SQL_GATEWAY_ADDRESS-${NODE_IP}}"
-export FLINK_SQL_GATEWAY_PORT="${FLINK_SQL_GATEWAY_PORT:-30018}"
-export FLINK_JOBMANAGER_PORT="${FLINK_JOBMANAGER_PORT:-30019}"
-export SPARK_VERSION="${SPARK_VERSION:-3.5.1}"
-
-# Storage
-export JUICEFS_REDIS_PORT="${JUICEFS_REDIS_PORT:-30016}"
+# RustFS
 export RUSTFS_VERSION="${RUSTFS_VERSION:-1.0.4}"
 export RUSTFS_RC_VERSION="${RUSTFS_RC_VERSION:-v0.1.27}"
 export RUSTFS_SERVICE_NAME="${RUSTFS_SERVICE_NAME:-rustfs-svc}"
@@ -118,39 +87,93 @@ export RUSTFS_JUICEFS_BUCKET="${RUSTFS_JUICEFS_BUCKET:-bucket1}"
 export RUSTFS_MILVUS_BUCKET="${RUSTFS_MILVUS_BUCKET:-milvus-bucket}"
 export RUSTFS_MILVUS_ROOT_PATH="${RUSTFS_MILVUS_ROOT_PATH:-file}"
 
-# Kafka and Redis
-export STRIMZI_VERSION="${STRIMZI_VERSION:-1.2.0}"
-export KUBERNETES_SERVICE_DNS_DOMAIN="${KUBERNETES_SERVICE_DNS_DOMAIN:-cluster.local}"
-export KAFKA_VERSION="${KAFKA_VERSION:-4.3.0}"
-export KAFKA_METADATA_VERSION="${KAFKA_METADATA_VERSION:-4.3-IV0}"
-export KAFKA_PORT="${KAFKA_PORT:-30021}"
+# JuiceFS
+export JUICEFS_REDIS_PORT="${JUICEFS_REDIS_PORT:-30016}"
+export JFS_LATEST_TAG="${JFS_LATEST_TAG:-1.3.4}"
+export JUICEFS_PLATFORM="${DEPLOY_OS}"
+export JUICEFS_ARCH_NAME="juicefs-${JFS_LATEST_TAG}-${JUICEFS_PLATFORM}-${DEPLOY_ARCH}.tar.gz"
+export JUICEFS_URL="https://github.com/juicedata/juicefs/releases/download/v${JFS_LATEST_TAG}/${JUICEFS_ARCH_NAME}"
+export JUICEFS_HADOOP_JAR_NAME="juicefs-hadoop-${JFS_LATEST_TAG}.jar"
+export JUICEFS_HADOOP_JAR_URL="https://github.com/juicedata/juicefs/releases/download/v${JFS_LATEST_TAG}/${JUICEFS_HADOOP_JAR_NAME}"
 
-export VALKEY_VERSION="${VALKEY_VERSION:-9.0.7}"
-export VALKEY_CHART_VERSION="${VALKEY_CHART_VERSION:-0.12.1}"
-export REDIS_PORT="${REDIS_PORT:-30017}"
+# Hadoop and HDFS
+export HADOOP_VERSION="${HADOOP_VERSION:-3.4.3}"
+export HADOOP_CLIENT_DIR_NAME="hadoop-${HADOOP_VERSION}"
+case "${CONTAINER_ARCH}" in
+  amd64) export HADOOP_CLIENT_ARCH_NAME="${HADOOP_CLIENT_DIR_NAME}.tar.gz" ;;
+  arm64) export HADOOP_CLIENT_ARCH_NAME="${HADOOP_CLIENT_DIR_NAME}-aarch64.tar.gz" ;;
+  *) echo 'ERROR: CONTAINER_ARCH must be amd64 or arm64.' >&2; return 1 2>/dev/null || exit 1 ;;
+esac
+export HADOOP_CLIENT_URL="https://archive.apache.org/dist/hadoop/common/${HADOOP_CLIENT_DIR_NAME}/${HADOOP_CLIENT_ARCH_NAME}"
+export HADOOP_HOME="${CLIENT_DIR}/${HADOOP_CLIENT_DIR_NAME}"
+export HDFS_NAMENODE_PORT="${HDFS_NAMENODE_PORT:-30010}"
+export HDFS_DATANODE_PORT="${HDFS_DATANODE_PORT:-30011}"
+export HDFS_NAMENODE_HTTP_PORT="${HDFS_NAMENODE_HTTP_PORT:-30012}"
+export HDFS_DATANODE_HTTP_PORT="${HDFS_DATANODE_HTTP_PORT:-30013}"
+export HDFS_NAMENODE_DATA_DIR="${HDFS_NAMENODE_DATA_DIR:-${DATA_DIR}/hdfs/namenode}"
+export HDFS_DATANODE_DATA_DIR="${HDFS_DATANODE_DATA_DIR:-${DATA_DIR}/hdfs/datanode}"
+export HDFS_NAMENODE_PV_NAME="${HDFS_NAMENODE_PV_NAME:-sqlrec-hdfs-namenode-pv}"
+export HDFS_NAMENODE_PVC_NAME="${HDFS_NAMENODE_PVC_NAME:-sqlrec-hdfs-namenode-pvc}"
+export HDFS_DATANODE_PV_NAME="${HDFS_DATANODE_PV_NAME:-sqlrec-hdfs-datanode-pv}"
+export HDFS_DATANODE_PVC_NAME="${HDFS_DATANODE_PVC_NAME:-sqlrec-hdfs-datanode-pvc}"
 
-# Redis cluster mode deployment
-# Each node binds to BASE_PORT + ordinal (e.g. 30040, 30041, ... 30055)
-# Bus port is automatically PORT + 10000 (e.g. 40040, 40041, ... 40055)
-export REDIS_CLUSTER_BASE_PORT="${REDIS_CLUSTER_BASE_PORT:-30040}"
-export REDIS_CLUSTER_NODES="${REDIS_CLUSTER_NODES:-3}"
-# bus port range for minikube --ports mapping
-export REDIS_CLUSTER_BUS_PORT_RANGE_START=$((REDIS_CLUSTER_BASE_PORT + 10000))
-export REDIS_CLUSTER_BUS_PORT_RANGE_END=$((REDIS_CLUSTER_BASE_PORT + REDIS_CLUSTER_NODES - 1 + 10000))
+# Hive and HMS
+export HIVE_VERSION="${HIVE_VERSION:-3.1.3}"
+export HMS_POSTGRESQL_PORT="${HMS_POSTGRESQL_PORT:-30007}"
+export HMS_POSTGRESQL_USER="${HMS_POSTGRESQL_USER:-metastore}"
+export HMS_POSTGRESQL_PASSWORD="${HMS_POSTGRESQL_PASSWORD:-abc123456}"
+export HMS_PORT="${HMS_PORT:-30008}"
+export HIVE_CLIENT_DIR_NAME="apache-hive-${HIVE_VERSION}-bin"
+export HIVE_CLIENT_ARCH_NAME="${HIVE_CLIENT_DIR_NAME}.tar.gz"
+export HIVE_CLIENT_URL="https://archive.apache.org/dist/hive/hive-${HIVE_VERSION}/${HIVE_CLIENT_ARCH_NAME}"
+export HIVE_HOME="${CLIENT_DIR}/${HIVE_CLIENT_DIR_NAME}"
+# Hive 3 still needs Collections 3.x, which Hadoop 3.4.3 no longer bundles.
+export HIVE_COMMONS_COLLECTIONS_VERSION="${HIVE_COMMONS_COLLECTIONS_VERSION:-3.2.2}"
+export HIVE_COMMONS_COLLECTIONS_JAR_NAME="commons-collections-${HIVE_COMMONS_COLLECTIONS_VERSION}.jar"
+export HIVE_COMMONS_COLLECTIONS_JAR_URL="https://repo.maven.apache.org/maven2/commons-collections/commons-collections/${HIVE_COMMONS_COLLECTIONS_VERSION}/${HIVE_COMMONS_COLLECTIONS_JAR_NAME}"
 
-# Databases and SQLRec
-export MILVUS_VERSION="${MILVUS_VERSION:-v2.6.26}"
-# Keep the chart on the Milvus 2.6 line; its appVersion is 2.6.21.
-export MILVUS_CHART_VERSION="${MILVUS_CHART_VERSION:-5.0.25}"
-export MILVUS_PORT="${MILVUS_PORT:-30022}"
+# Spark
+export SPARK_VERSION="${SPARK_VERSION:-3.5.1}"
+export SPARK_IMAGE="${SPARK_IMAGE:-apache/spark:${SPARK_VERSION}-scala2.12-java17-python3-r-ubuntu}"
+export SPARK_CLIENT_DIR_NAME="spark-${SPARK_VERSION}-bin-hadoop3"
+export SPARK_CLIENT_ARCH_NAME="${SPARK_CLIENT_DIR_NAME}.tgz"
+export SPARK_CLIENT_URL="https://archive.apache.org/dist/spark/spark-${SPARK_VERSION}/${SPARK_CLIENT_ARCH_NAME}"
+export SPARK_HOME="${CLIENT_DIR}/${SPARK_CLIENT_DIR_NAME}"
 
+# Kyuubi
+export KYUUBI_VERSION="${KYUUBI_VERSION:-1.9.0}"
+export KYUUBI_PORT="${KYUUBI_PORT:-30009}"
+export KYUUBI_CLIENT_DIR_NAME="apache-kyuubi-${KYUUBI_VERSION}-bin"
+export KYUUBI_CLIENT_ARCH_NAME="${KYUUBI_CLIENT_DIR_NAME}.tgz"
+export KYUUBI_CLIENT_URL="https://archive.apache.org/dist/kyuubi/kyuubi-${KYUUBI_VERSION}/${KYUUBI_CLIENT_ARCH_NAME}"
+export KYUUBI_HOME="${CLIENT_DIR}/${KYUUBI_CLIENT_DIR_NAME}"
+
+# Flink
+export FLINK_VERSION="${FLINK_VERSION:-1.19}"
+export FLINK_API_VERSION="${FLINK_API_VERSION:-v1_19}"
+export FLINK_OPERATOR_VERSION="${FLINK_OPERATOR_VERSION:-1.12.1}"
+export FLINK_OPERATOR_HELM_REPOSITORY="${FLINK_OPERATOR_HELM_REPOSITORY:-https://archive.apache.org/dist/flink/flink-kubernetes-operator-${FLINK_OPERATOR_VERSION}/}"
+# Default to the deployed Gateway; an explicitly blank address disables SQLRec forwarding.
+export FLINK_SQL_GATEWAY_ADDRESS="${FLINK_SQL_GATEWAY_ADDRESS-${NODE_IP}}"
+export FLINK_SQL_GATEWAY_PORT="${FLINK_SQL_GATEWAY_PORT:-30018}"
+export FLINK_JOBMANAGER_PORT="${FLINK_JOBMANAGER_PORT:-30019}"
+export FLINK_HADOOP_JAR_NAME="flink-shaded-hadoop-2-uber-2.8.3-10.0.jar"
+export FLINK_HADOOP_JAR_URL="https://repo.maven.apache.org/maven2/org/apache/flink/flink-shaded-hadoop-2-uber/2.8.3-10.0/${FLINK_HADOOP_JAR_NAME}"
+export FLINK_SQL_CONNECTOR_HIVE_JAR_NAME="flink-sql-connector-hive-2.3.9_2.12-1.19.0.jar"
+export FLINK_SQL_CONNECTOR_HIVE_JAR_URL="https://repo.maven.apache.org/maven2/org/apache/flink/flink-sql-connector-hive-2.3.9_2.12/1.19.0/${FLINK_SQL_CONNECTOR_HIVE_JAR_NAME}"
+
+# PostgreSQL
 export CNPG_VERSION="${CNPG_VERSION:-1.30.1}"
 export POSTGRESQL_IMAGE="${POSTGRESQL_IMAGE:-ghcr.io/cloudnative-pg/postgresql:18.6-system-trixie}"
-
+export POSTGRESQL_CONNECTOR_VERSION="${POSTGRESQL_CONNECTOR_VERSION:-42.7.14}"
+export POSTGRESQL_CONNECTOR_JAR_NAME="postgresql-${POSTGRESQL_CONNECTOR_VERSION}.jar"
+export POSTGRESQL_CONNECTOR_JAR_URL="https://repo1.maven.org/maven2/org/postgresql/postgresql/${POSTGRESQL_CONNECTOR_VERSION}/${POSTGRESQL_CONNECTOR_JAR_NAME}"
 export TEST_POSTGRESQL_PORT="${TEST_POSTGRESQL_PORT:-30006}"
 export TEST_POSTGRESQL_USER="${TEST_POSTGRESQL_USER:-test}"
 export TEST_POSTGRESQL_PASSWORD="${TEST_POSTGRESQL_PASSWORD:-abc123456}"
 
+# SQLRec
+export SQLREC_VERSION="${SQLREC_VERSION:-0.2.0}"
 export SQLREC_POSTGRESQL_PORT="${SQLREC_POSTGRESQL_PORT:-30005}"
 export SQLREC_POSTGRESQL_USER="${SQLREC_POSTGRESQL_USER:-sqlrec}"
 export SQLREC_POSTGRESQL_PASSWORD="${SQLREC_POSTGRESQL_PASSWORD:-abc123456}"
@@ -160,6 +183,30 @@ export AUTH_PASSWORD="${AUTH_PASSWORD:-abc123456}"
 export SQLREC_THRIFT_PORT="${SQLREC_THRIFT_PORT:-30000}"
 export SQLREC_REST_PORT="${SQLREC_REST_PORT:-30001}"
 export SQLREC_DEBUG_PORT="${SQLREC_DEBUG_PORT:-30002}"
+export SQLREC_FLINK_JAR_NAME="sqlrec-flink-${SQLREC_VERSION}.jar"
+export SQLREC_FLINK_JAR_URL="https://github.com/sqlrec/sqlrec/releases/download/v${SQLREC_VERSION}/${SQLREC_FLINK_JAR_NAME}"
+
+# Kafka
+export STRIMZI_VERSION="${STRIMZI_VERSION:-1.2.0}"
+export KAFKA_VERSION="${KAFKA_VERSION:-4.3.0}"
+export KAFKA_METADATA_VERSION="${KAFKA_METADATA_VERSION:-4.3-IV0}"
+export KAFKA_PORT="${KAFKA_PORT:-30021}"
+
+# Redis
+export VALKEY_VERSION="${VALKEY_VERSION:-9.0.7}"
+export VALKEY_CHART_VERSION="${VALKEY_CHART_VERSION:-0.12.1}"
+export REDIS_PORT="${REDIS_PORT:-30017}"
+# Cluster nodes use consecutive ports. Each bus port is the node port plus 10000.
+export REDIS_CLUSTER_BASE_PORT="${REDIS_CLUSTER_BASE_PORT:-30040}"
+export REDIS_CLUSTER_NODES="${REDIS_CLUSTER_NODES:-3}"
+export REDIS_CLUSTER_BUS_PORT_RANGE_START=$((REDIS_CLUSTER_BASE_PORT + 10000))
+export REDIS_CLUSTER_BUS_PORT_RANGE_END=$((REDIS_CLUSTER_BASE_PORT + REDIS_CLUSTER_NODES - 1 + 10000))
+
+# Milvus
+export MILVUS_VERSION="${MILVUS_VERSION:-v2.6.26}"
+# Keep the chart on the Milvus 2.6 line; its appVersion is 2.6.21.
+export MILVUS_CHART_VERSION="${MILVUS_CHART_VERSION:-5.0.25}"
+export MILVUS_PORT="${MILVUS_PORT:-30022}"
 
 # Optional services
 export JUPYTERHUB_VERSION="${JUPYTERHUB_VERSION:-4.3.1}"
@@ -218,65 +265,7 @@ export OPENSEARCH_HTTP_PORT="${OPENSEARCH_HTTP_PORT:-30026}"
 export OPENSEARCH_PASSWORD="${OPENSEARCH_PASSWORD:-Sqlrec_123456}"
 export OPENSEARCH_DASHBOARDS_PORT="${OPENSEARCH_DASHBOARDS_PORT:-30027}"
 
-# Downloadable clients and libraries
-# Java distribution (also initializes and validates CONTAINER_ARCH).
-export JAVA_VERSION="${JAVA_VERSION:-8.472.08.1}"
-configure_java_distribution || { return 1 2>/dev/null || exit 1; }
-
-# JuiceFS
-export JFS_LATEST_TAG="${JFS_LATEST_TAG:-1.3.4}"
-export JUICEFS_PLATFORM="${DEPLOY_OS}"
-export JUICEFS_URL="https://github.com/juicedata/juicefs/releases/download/v${JFS_LATEST_TAG}/juicefs-${JFS_LATEST_TAG}-${JUICEFS_PLATFORM}-${DEPLOY_ARCH}.tar.gz"
-export JUICEFS_ARCH_NAME="juicefs-${JFS_LATEST_TAG}-${JUICEFS_PLATFORM}-${DEPLOY_ARCH}.tar.gz"
-export JUICEFS_HADOOP_JAR_URL="https://github.com/juicedata/juicefs/releases/download/v${JFS_LATEST_TAG}/juicefs-hadoop-${JFS_LATEST_TAG}.jar"
-export JUICEFS_HADOOP_JAR_NAME="juicefs-hadoop-${JFS_LATEST_TAG}.jar"
-
-# Hadoop, Hive, Spark, and Kyuubi distributions
-export HADOOP_CLIENT_DIR_NAME="hadoop-${HADOOP_VERSION}"
-case "${CONTAINER_ARCH}" in
-    amd64) export HADOOP_CLIENT_ARCH_NAME="${HADOOP_CLIENT_DIR_NAME}.tar.gz" ;;
-    arm64) export HADOOP_CLIENT_ARCH_NAME="${HADOOP_CLIENT_DIR_NAME}-aarch64.tar.gz" ;;
-    *) echo 'ERROR: CONTAINER_ARCH must be amd64 or arm64.' >&2; return 1 2>/dev/null || exit 1 ;;
-esac
-export HADOOP_CLIENT_URL="https://archive.apache.org/dist/hadoop/common/${HADOOP_CLIENT_DIR_NAME}/${HADOOP_CLIENT_ARCH_NAME}"
-
-export HIVE_CLIENT_DIR_NAME="apache-hive-${HIVE_VERSION}-bin"
-export HIVE_CLIENT_ARCH_NAME="${HIVE_CLIENT_DIR_NAME}.tar.gz"
-export HIVE_CLIENT_URL="https://archive.apache.org/dist/hive/hive-${HIVE_VERSION}/${HIVE_CLIENT_ARCH_NAME}"
-
-export SPARK_CLIENT_DIR_NAME="spark-${SPARK_VERSION}-bin-hadoop3"
-export SPARK_CLIENT_ARCH_NAME="${SPARK_CLIENT_DIR_NAME}.tgz"
-export SPARK_CLIENT_URL="https://archive.apache.org/dist/spark/spark-${SPARK_VERSION}/${SPARK_CLIENT_ARCH_NAME}"
-export SPARK_IMAGE="${SPARK_IMAGE:-apache/spark:${SPARK_VERSION}-scala2.12-java17-python3-r-ubuntu}"
-
-export KYUUBI_CLIENT_DIR_NAME="apache-kyuubi-${KYUUBI_VERSION}-bin"
-export KYUUBI_CLIENT_ARCH_NAME="${KYUUBI_CLIENT_DIR_NAME}.tgz"
-export KYUUBI_CLIENT_URL="https://archive.apache.org/dist/kyuubi/kyuubi-${KYUUBI_VERSION}/${KYUUBI_CLIENT_ARCH_NAME}"
-
-# Library artifacts
-# Hive 3 still needs Collections 3.x, which Hadoop 3.4.3 no longer bundles.
-export HIVE_COMMONS_COLLECTIONS_VERSION="${HIVE_COMMONS_COLLECTIONS_VERSION:-3.2.2}"
-export HIVE_COMMONS_COLLECTIONS_JAR_NAME="commons-collections-${HIVE_COMMONS_COLLECTIONS_VERSION}.jar"
-export HIVE_COMMONS_COLLECTIONS_JAR_URL="https://repo.maven.apache.org/maven2/commons-collections/commons-collections/${HIVE_COMMONS_COLLECTIONS_VERSION}/${HIVE_COMMONS_COLLECTIONS_JAR_NAME}"
-export FLINK_HADOOP_JAR_URL="https://repo.maven.apache.org/maven2/org/apache/flink/flink-shaded-hadoop-2-uber/2.8.3-10.0/flink-shaded-hadoop-2-uber-2.8.3-10.0.jar"
-export FLINK_HADOOP_JAR_NAME="flink-shaded-hadoop-2-uber-2.8.3-10.0.jar"
-export FLINK_SQL_CONNECTOR_HIVE_JAR_URL="https://repo.maven.apache.org/maven2/org/apache/flink/flink-sql-connector-hive-2.3.9_2.12/1.19.0/flink-sql-connector-hive-2.3.9_2.12-1.19.0.jar"
-export FLINK_SQL_CONNECTOR_HIVE_JAR_NAME="flink-sql-connector-hive-2.3.9_2.12-1.19.0.jar"
-
-export SQLREC_FLINK_JAR_URL="https://github.com/sqlrec/sqlrec/releases/download/v${SQLREC_VERSION}/sqlrec-flink-${SQLREC_VERSION}.jar"
-export SQLREC_FLINK_JAR_NAME="sqlrec-flink-${SQLREC_VERSION}.jar"
-
-export POSTGRESQL_CONNECTOR_VERSION="${POSTGRESQL_CONNECTOR_VERSION:-42.7.14}"
-export POSTGRESQL_CONNECTOR_JAR_NAME="postgresql-${POSTGRESQL_CONNECTOR_VERSION}.jar"
-export POSTGRESQL_CONNECTOR_JAR_URL="https://repo1.maven.org/maven2/org/postgresql/postgresql/${POSTGRESQL_CONNECTOR_VERSION}/${POSTGRESQL_CONNECTOR_JAR_NAME}"
-
-# Runtime locations
-export HADOOP_HOME="${CLIENT_DIR}/${HADOOP_CLIENT_DIR_NAME}"
-export HIVE_HOME="${CLIENT_DIR}/${HIVE_CLIENT_DIR_NAME}"
-export SPARK_HOME="${CLIENT_DIR}/${SPARK_CLIENT_DIR_NAME}"
-export KYUUBI_HOME="${CLIENT_DIR}/${KYUUBI_CLIENT_DIR_NAME}"
-export JAVA_HOME="${CLIENT_DIR}/${JAVA_CLIENT_DIR_NAME}"
-export CONTAINER_JAVA_HOME="${CLIENT_DIR}/${CONTAINER_JAVA_DIR_NAME}"
+# Client tools
 append_path "${CLIENT_DIR}"
 append_path "${HADOOP_HOME}/bin"
 append_path "${SPARK_HOME}/bin"

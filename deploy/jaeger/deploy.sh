@@ -4,5 +4,5 @@ dir="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd -P)"
 source "${dir}/../env.sh"
 
 render_config "${dir}/jaeger.yaml"
-kubectl apply -f "${dir}/jaeger.yaml.tmp" -n ${NAMESPACE}
-kubectl wait --for=condition=Available deployment/jaeger --timeout=${DEPLOY_TIMEOUT}s -n ${NAMESPACE}
+kubectl apply -f "${dir}/jaeger.yaml.tmp" -n "${NAMESPACE}"
+kubectl wait --for=condition=Available deployment/jaeger --timeout="${DEPLOY_TIMEOUT}s" -n "${NAMESPACE}"

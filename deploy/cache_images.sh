@@ -1,6 +1,5 @@
 #!/bin/bash
-set -eo pipefail
-
+set -exo pipefail
 dir="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd -P)"
 source "${dir}/env.sh"
 

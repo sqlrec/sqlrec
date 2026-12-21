@@ -4,4 +4,4 @@ dir="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd -P)"
 source "${dir}/../env.sh"
 
 render_config "${dir}/mysql.yaml"
-kubectl delete -f "${dir}/mysql.yaml.tmp" -n ${NAMESPACE} --ignore-not-found
+kubectl delete -f "${dir}/mysql.yaml.tmp" -n "${NAMESPACE}" --ignore-not-found

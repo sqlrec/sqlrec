@@ -6,14 +6,14 @@ source "${dir}/../env.sh"
 helm upgrade --install milvus \
   --version "${MILVUS_CHART_VERSION}" \
   --namespace "${NAMESPACE}-milvus" \
-  --set image.all.tag=${MILVUS_VERSION} \
+  --set image.all.tag="${MILVUS_VERSION}" \
   --set cluster.enabled=false \
   --set pulsarv3.enabled=false \
   --set standalone.messageQueue=woodpecker \
   --set woodpecker.enabled=true \
   --set streaming.enabled=true \
   --set service.type=NodePort \
-  --set service.nodePort=${MILVUS_PORT} \
+  --set service.nodePort="${MILVUS_PORT}" \
   --set minio.enabled=false \
   --set externalS3.enabled=true \
   --set-string externalS3.host="${RUSTFS_SERVICE_NAME}.${NAMESPACE}.svc.cluster.local" \

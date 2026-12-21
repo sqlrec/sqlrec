@@ -16,10 +16,10 @@ helm upgrade --install juicefs-valkey valkey/valkey \
   --timeout "${DEPLOY_TIMEOUT}s"
 
 AWS_REGION="${RUSTFS_REGION}" AWS_DEFAULT_REGION="${RUSTFS_REGION}" "${CLIENT_DIR}/juicefs" format \
-    --no-update \
-    --storage s3 \
-    --bucket "http://${NODE_IP}:${RUSTFS_PORT}/${RUSTFS_JUICEFS_BUCKET}" \
-    --access-key "${RUSTFS_ACCESS_KEY}" \
-    --secret-key "${RUSTFS_SECRET_KEY}" \
-    "redis://${NODE_IP}:${JUICEFS_REDIS_PORT}/0" \
-    myjfs
+  --no-update \
+  --storage s3 \
+  --bucket "http://${NODE_IP}:${RUSTFS_PORT}/${RUSTFS_JUICEFS_BUCKET}" \
+  --access-key "${RUSTFS_ACCESS_KEY}" \
+  --secret-key "${RUSTFS_SECRET_KEY}" \
+  "redis://${NODE_IP}:${JUICEFS_REDIS_PORT}/0" \
+  myjfs

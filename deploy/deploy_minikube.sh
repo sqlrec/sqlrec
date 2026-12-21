@@ -1,6 +1,5 @@
 #!/bin/bash
 set -exo pipefail
-
 dir="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd -P)"
 export STORAGE_MODE=hostpath
 source "${dir}/env.sh"
@@ -119,9 +118,7 @@ install_linux_dependencies() {
   if command -v minikube >/dev/null 2>&1; then
     echo 'skip install minikube'
   else
-    if [ ! -f "${CLIENT_DIR}/${MINIKUBE_ARCH_NAME}" ]; then
-      download_file "${MINIKUBE_URL}" "${CLIENT_DIR}/${MINIKUBE_ARCH_NAME}"
-    fi
+    download_if_missing "${MINIKUBE_URL}" "${CLIENT_DIR}/${MINIKUBE_ARCH_NAME}"
     run_privileged install "${CLIENT_DIR}/${MINIKUBE_ARCH_NAME}" /usr/local/bin/minikube
   fi
 
