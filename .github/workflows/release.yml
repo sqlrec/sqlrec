@@ -14,6 +14,15 @@ jobs:
     with:
       release: true
 
+  publish-maven:
+    needs: build-test-release
+    if: vars.MAVEN_CENTRAL_MODE == 'stage' || vars.MAVEN_CENTRAL_MODE == 'publish'
+    permissions:
+      contents: read
+    uses: ./.github/workflows/publish-maven.yml
+    with:
+      mode: ${{ vars.MAVEN_CENTRAL_MODE }}
+
   publish-images:
     needs: build-test-release
     # Version-series and latest tags are shared by releases. Keep complete

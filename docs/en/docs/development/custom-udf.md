@@ -8,7 +8,7 @@ The custom UDF JAR must be on SQLRec's runtime classpath. A table-function proje
 
 ```xml
 <dependency>
-  <groupId>org.sqlrec</groupId>
+  <groupId>io.github.sqlrec</groupId>
   <artifactId>sqlrec-common</artifactId>
   <version>${sqlrec.version}</version>
 </dependency>

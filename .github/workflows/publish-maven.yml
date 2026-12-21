@@ -1,0 +1,84 @@
+name: Maven Central
+
+on:
+  workflow_call:
+    inputs:
+      mode:
+        type: string
+        required: true
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: 'Build only, upload for Portal approval, or publish immediately'
+        type: choice
+        default: dry-run
+        options: [dry-run, stage, publish]
+
+permissions:
+  contents: read
+
+jobs:
+  central:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    environment: maven-central
+    concurrency:
+      group: maven-central-${{ github.ref }}
+      cancel-in-progress: false
+    env:
+      MODE: ${{ inputs.mode }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: maven
+          server-id: central
+          server-username: CENTRAL_USERNAME
+          server-password: CENTRAL_PASSWORD
+
+      - name: Require a matching release tag for uploads
+        if: inputs.mode != 'dry-run'
+        run: |
+          version="$(mvn -B -N -q help:evaluate -Dexpression=project.version -DforceStdout)"
+          if [[ "$GITHUB_REF" != "refs/tags/v$version" || "$version" == *-SNAPSHOT ]]; then
+            echo "::error::Select the matching release tag v$version for Maven Central."
+            exit 1
+          fi
+
+      # The Release workflow already ran the full test suite on this commit.
+      - name: Run Java library tests for manual builds
+        if: github.event_name == 'workflow_dispatch'
+        run: mvn -B -ntp -pl sqlrec-core -am -DskipPythonTests=true test
+
+      - name: Sign and bundle sqlrec-core and its dependencies
+        env:
+          MAVEN_GPG_KEY: ${{ secrets.MAVEN_GPG_KEY }}
+          MAVEN_GPG_PASSPHRASE: ${{ secrets.MAVEN_GPG_PASSPHRASE }}
+          CENTRAL_USERNAME: ${{ inputs.mode != 'dry-run' && secrets.CENTRAL_USERNAME || '' }}
+          CENTRAL_PASSWORD: ${{ inputs.mode != 'dry-run' && secrets.CENTRAL_PASSWORD || '' }}
+        run: |
+          : "${MAVEN_GPG_KEY:?Missing signing key}" "${MAVEN_GPG_PASSPHRASE:?Missing signing passphrase}"
+          if [[ "$MODE" != dry-run ]]; then
+            : "${CENTRAL_USERNAME:?Missing Central token username}" "${CENTRAL_PASSWORD:?Missing Central token password}"
+          fi
+          case "$MODE" in
+            dry-run) flags=(-DskipUpload=true) ;;
+            stage)   flags=(-DskipUpload=false -DautoPublish=false -DwaitUntil=VALIDATED) ;;
+            publish) flags=(-DskipUpload=false -DautoPublish=true -DwaitUntil=PUBLISHED) ;;
+            *) echo "::error::Unknown Maven Central mode"; exit 1 ;;
+          esac
+          mvn -B -ntp -Pcentral -pl sqlrec-core -am -DskipTests -Dmaven.install.skip=true "${flags[@]}" clean deploy
+
+      - name: Save the signed bundle for inspection
+        if: inputs.mode == 'dry-run'
+        uses: actions/upload-artifact@v6
+        with:
+          name: central-bundle
+          path: target/central-publishing/central-bundle.zip
+          if-no-files-found: error
+          retention-days: 7

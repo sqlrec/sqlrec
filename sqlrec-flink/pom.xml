@@ -4,7 +4,7 @@
          xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 http://maven.apache.org/xsd/maven-4.0.0.xsd">
     <modelVersion>4.0.0</modelVersion>
     <parent>
-        <groupId>org.sqlrec</groupId>
+        <groupId>io.github.sqlrec</groupId>
         <artifactId>sqlrec-parent</artifactId>
         <version>${revision}</version>
     </parent>
@@ -54,20 +54,20 @@
         </dependency>
         <!-- Flink connectors with DynamicTableFactory SPI -->
         <dependency>
-            <groupId>org.sqlrec</groupId>
+            <groupId>io.github.sqlrec</groupId>
             <artifactId>sqlrec-connector-milvus</artifactId>
             <version>${sqlrec.version}</version>
         </dependency>
         <!-- Redis connector (Flink DynamicTableFactory SPI) -->
         <dependency>
-            <groupId>org.sqlrec</groupId>
+            <groupId>io.github.sqlrec</groupId>
             <artifactId>sqlrec-connector-redis</artifactId>
             <version>${sqlrec.version}</version>
         </dependency>
 
         <!-- UDF module (includes the Flink BatchCallServiceUDTF) -->
         <dependency>
-            <groupId>org.sqlrec</groupId>
+            <groupId>io.github.sqlrec</groupId>
             <artifactId>sqlrec-udf</artifactId>
             <version>${sqlrec.version}</version>
             <exclusions>
@@ -94,7 +94,7 @@
         <!-- Shared runtime utils used by connectors and UDFs. Keep Calcite and the
              SQL parser for schema decoding; Flink isolates its own copies in planner-loader. -->
         <dependency>
-            <groupId>org.sqlrec</groupId>
+            <groupId>io.github.sqlrec</groupId>
             <artifactId>sqlrec-common</artifactId>
             <version>${sqlrec.version}</version>
             <exclusions>
@@ -141,7 +141,7 @@
         </dependency>
 
         <dependency>
-            <groupId>org.sqlrec</groupId>
+            <groupId>io.github.sqlrec</groupId>
             <artifactId>sqlrec-core</artifactId>
             <version>${sqlrec.version}</version>
             <scope>test</scope>

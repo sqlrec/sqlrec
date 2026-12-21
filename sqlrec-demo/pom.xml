@@ -4,7 +4,7 @@
          xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 http://maven.apache.org/xsd/maven-4.0.0.xsd">
     <modelVersion>4.0.0</modelVersion>
     <parent>
-        <groupId>org.sqlrec</groupId>
+        <groupId>io.github.sqlrec</groupId>
         <artifactId>sqlrec-parent</artifactId>
         <version>${revision}</version>
     </parent>
@@ -19,36 +19,36 @@
 
     <dependencies>
         <dependency>
-            <groupId>org.sqlrec</groupId>
+            <groupId>io.github.sqlrec</groupId>
             <artifactId>sqlrec-common</artifactId>
             <version>${sqlrec.version}</version>
         </dependency>
         <dependency>
-            <groupId>org.sqlrec</groupId>
+            <groupId>io.github.sqlrec</groupId>
             <artifactId>sqlrec-core</artifactId>
             <version>${sqlrec.version}</version>
             <scope>test</scope>
         </dependency>
         <dependency>
-            <groupId>org.sqlrec</groupId>
+            <groupId>io.github.sqlrec</groupId>
             <artifactId>sqlrec-connector-redis</artifactId>
             <version>${sqlrec.version}</version>
             <scope>test</scope>
         </dependency>
         <dependency>
-            <groupId>org.sqlrec</groupId>
+            <groupId>io.github.sqlrec</groupId>
             <artifactId>sqlrec-connector-milvus</artifactId>
             <version>${sqlrec.version}</version>
             <scope>test</scope>
         </dependency>
         <dependency>
-            <groupId>org.sqlrec</groupId>
+            <groupId>io.github.sqlrec</groupId>
             <artifactId>sqlrec-connector-kafka</artifactId>
             <version>${sqlrec.version}</version>
             <scope>test</scope>
         </dependency>
         <dependency>
-            <groupId>org.sqlrec</groupId>
+            <groupId>io.github.sqlrec</groupId>
             <artifactId>sqlrec-connector-filesystem</artifactId>
             <version>${sqlrec.version}</version>
             <scope>test</scope>

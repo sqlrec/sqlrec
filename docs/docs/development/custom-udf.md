@@ -8,7 +8,7 @@
 
 ```xml
 <dependency>
-  <groupId>org.sqlrec</groupId>
+  <groupId>io.github.sqlrec</groupId>
   <artifactId>sqlrec-common</artifactId>
   <version>${sqlrec.version}</version>
 </dependency>

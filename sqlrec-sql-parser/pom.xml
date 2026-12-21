@@ -4,12 +4,14 @@
          xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 http://maven.apache.org/xsd/maven-4.0.0.xsd">
     <modelVersion>4.0.0</modelVersion>
     <parent>
-        <groupId>org.sqlrec</groupId>
+        <groupId>io.github.sqlrec</groupId>
         <artifactId>sqlrec-parent</artifactId>
         <version>${revision}</version>
     </parent>
 
     <artifactId>sqlrec-sql-parser</artifactId>
+    <name>SQLRec SQL Parser</name>
+    <url>https://github.com/sqlrec/sqlrec/tree/master/sqlrec-sql-parser</url>
 
     <properties>
         <maven.compiler.release>21</maven.compiler.release>

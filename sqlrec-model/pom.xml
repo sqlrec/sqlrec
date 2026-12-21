@@ -4,12 +4,14 @@
          xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 http://maven.apache.org/xsd/maven-4.0.0.xsd">
     <parent>
         <artifactId>sqlrec-parent</artifactId>
-        <groupId>org.sqlrec</groupId>
+        <groupId>io.github.sqlrec</groupId>
         <version>${revision}</version>
     </parent>
     <modelVersion>4.0.0</modelVersion>
 
     <artifactId>sqlrec-model</artifactId>
+    <name>SQLRec Model</name>
+    <url>https://github.com/sqlrec/sqlrec/tree/master/sqlrec-model</url>
 
     <properties>
         <maven.compiler.source>21</maven.compiler.source>
@@ -23,7 +25,7 @@
 
     <dependencies>
         <dependency>
-            <groupId>org.sqlrec</groupId>
+            <groupId>io.github.sqlrec</groupId>
             <artifactId>sqlrec-common</artifactId>
             <version>${sqlrec.version}</version>
         </dependency>
