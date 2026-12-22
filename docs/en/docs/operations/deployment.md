@@ -45,9 +45,9 @@ A successful `SHOW TABLES;` in Beeline confirms that the core SQLRec service is 
 
 Minikube configuration:
 
-- The script mounts the host's `data` directory into Minikube at the same path. Clients and JARs use the host files directly, without uploading a second copy to PVCs.
+- The script mounts the host's `data` directory into Minikube at the same path. Clients and JARs use the host files directly, without uploading a second copy to the PVC.
 - On macOS, defaults are the host's physical core count, 80% of total memory, and a 256GB disk. Override them with `MINIKUBE_CPUS`, `MINIKUBE_MEMORY_PERCENT`, `MINIKUBE_MEMORY`, or `MINIKUBE_DISK_SIZE`; an explicit `MINIKUBE_MEMORY` takes precedence. Actual resource needs depend on enabled components and data volume.
-- Dynamic volumes use the project-installed `local-path` StorageClass by default, with data at `/data/local-path-provisioner` on the node. Set `LOCAL_PATH_PROVISIONER_DATA_DIR` before startup to use another absolute path. These dynamic volumes are separate from the hostPath PVs mounting host client directories.
+- Dynamic volumes use the project-installed `local-path` StorageClass by default, with data at `/data/local-path-provisioner` on the node. Set `LOCAL_PATH_PROVISIONER_DATA_DIR` before startup to use another absolute path. These dynamic volumes are separate from the hostPath PV that mounts the local resource directory.
 - NodePorts use the Minikube node address. Access through the host's physical IP from other LAN machines is not guaranteed.
 
 ::: details Save Image Caches Manually
@@ -111,18 +111,13 @@ HDFS uses one NameNode and one DataNode on the selected `NODE_IP` node. The depl
 | Item | `hostpath` (Minikube) | `shared` (existing cluster) |
 |------|----------------------|----------------------------|
 | Template | `deploy/storage/hostpath_pvc.yaml` | `deploy/storage/shared_pvc.yaml` |
-| Resources | Static hostPath PVs + PVCs, ReadWriteOnce | PVCs provisioned by the specified StorageClass, ReadWriteMany |
-| File source | Host directories mounted into Minikube | Deployment machine files uploaded to shared PVCs |
-| Upload behavior | Copy local configuration only; skip upload | A temporary pod mounts the PVCs and uploads changed files |
+| Resources | Static hostPath PV + PVC, ReadWriteOnce | PVC provisioned by the specified StorageClass, ReadWriteMany |
+| File source | Host directories mounted into Minikube | Deployment machine files uploaded to the shared PVC |
+| Upload behavior | Copy local configuration only; skip upload | A temporary pod mounts the PVC and uploads changed files |
 
 If `STORAGE_MODE` is unset, a context named `minikube` selects `hostpath`; all other contexts select `shared`. `deploy_minikube.sh` itself always uses `hostpath`. Remote clusters should use `shared`: local deployment directories do not automatically exist on remote nodes.
 
-| Default PVC name | Contents | Capacity setting |
-|------------------|----------|------------------|
-| `sqlrec-lib-pvc` | Dependency JARs | `LIB_STORAGE_SIZE`, default `128Gi` |
-| `sqlrec-client-pvc` | Hadoop, Hive, Spark, container Java clients and configuration | `CLIENT_STORAGE_SIZE`, default `128Gi` |
-
-Override PVC names with `LIB_PVC_NAME` and `CLIENT_PVC_NAME`. Existing PVC storage classes and access modes cannot be switched in place; the script stops on a mismatch. Use new PVC names and plan file migration when changing storage backends. hostPath PVs use the `Retain` reclaim policy; override their names with `LIB_PV_NAME` and `CLIENT_PV_NAME`.
+Clients and dependency JARs share one PVC. `RESOURCE_PVC_NAME` defaults to `sqlrec-resource-pvc` and `RESOURCE_STORAGE_SIZE` defaults to `128Gi`. The script reuses a compatible PVC without resizing it. It stops if the access mode or specified StorageClass does not match. The hostPath PV uses `Retain` and defaults to `RESOURCE_PV_NAME=sqlrec-resource-pv`.
 
 RustFS provides S3 storage in standalone mode, and the deployment creates the buckets required by JuiceFS and Milvus. Data volumes always use the cluster's default StorageClass; `STORAGE_CLASS` for clients/JARs does not affect RustFS. Set capacities with `RUSTFS_DATA_STORAGE_SIZE` and `RUSTFS_LOG_STORAGE_SIZE`, defaulting to `128Gi` and `1Gi` respectively.
 
@@ -130,7 +125,9 @@ RustFS provides S3 storage in standalone mode, and the deployment creates the bu
 
 Deployment scripts prepare clients, JARs, and configuration automatically. No manual PV/PVC template application or separate HMS configuration step is needed. After updating prepared resources, run `bash ./deploy/storage/sync.sh` from the repository root. Synchronization does not remove extra remote files; do not run it concurrently in one namespace.
 
-Local resources are under `deploy/data` by default, or `${BASE_DIR}/data` when configured: `conf/` contains generated configuration, `lib/` contains JARs, and `client/` contains clients and Java. Shared-mode synchronization uploads runtime files and skips unchanged ones.
+The local `deploy/data/resource/` directory maps to the PVC root. With a custom `BASE_DIR`, use `${BASE_DIR}/data/resource/`. Client directories and dependency JARs sit side by side. Generated configuration stays in `data/conf/` and is copied into the clients before synchronization. Shared mode skips downloaded archives and unchanged files.
+
+When upgrading from two PVCs, rerun `download_resource.sh`, copy any custom JARs into `data/resource/`, then run `deploy_components.sh`. The scripts leave old directories and PVCs in place.
 
 ```bash
 bash ./deploy/storage/sync.sh

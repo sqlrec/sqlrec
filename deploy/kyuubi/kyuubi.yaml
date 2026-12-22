@@ -24,13 +24,13 @@ spec:
             - name: JAVA_HOME
               value: ${CONTAINER_JAVA_HOME}
             - name: KYUUBI_HOME
-              value: ${CLIENT_DIR}/${KYUUBI_CLIENT_DIR_NAME}
+              value: ${KYUUBI_HOME}
             - name: SPARK_HOME
-              value: ${CLIENT_DIR}/${SPARK_CLIENT_DIR_NAME}
+              value: ${SPARK_HOME}
             - name: HADOOP_CONF_DIR
-              value: ${CLIENT_DIR}/${SPARK_CLIENT_DIR_NAME}/conf
+              value: ${SPARK_HOME}/conf
           command:
-            - ${CLIENT_DIR}/${KYUUBI_CLIENT_DIR_NAME}/bin/kyuubi
+            - ${KYUUBI_HOME}/bin/kyuubi
             - run
           ports:
             - containerPort: 10009
@@ -50,18 +50,18 @@ spec:
             periodSeconds: 10
             failureThreshold: 3
           volumeMounts:
-            - mountPath: ${CLIENT_DIR}
-              name: client-pv
-            - mountPath: ${CLIENT_DIR}/${KYUUBI_CLIENT_DIR_NAME}/logs
+            - mountPath: ${RESOURCE_DIR}
+              name: resources
+            - mountPath: ${KYUUBI_HOME}/logs
               name: kyuubi-logs
-            - mountPath: ${CLIENT_DIR}/${KYUUBI_CLIENT_DIR_NAME}/pid
+            - mountPath: ${KYUUBI_HOME}/pid
               name: kyuubi-pid
-            - mountPath: ${CLIENT_DIR}/${KYUUBI_CLIENT_DIR_NAME}/work
+            - mountPath: ${KYUUBI_HOME}/work
               name: kyuubi-work
       volumes:
-        - name: client-pv
+        - name: resources
           persistentVolumeClaim:
-            claimName: ${CLIENT_PVC_NAME}
+            claimName: ${RESOURCE_PVC_NAME}
         - name: kyuubi-logs
           emptyDir: {}
         - name: kyuubi-pid

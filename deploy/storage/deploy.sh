@@ -3,47 +3,30 @@ set -exo pipefail
 dir="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd -P)"
 source "${dir}/../env.sh"
 
-require_commands kubectl envsubst || exit 1
-
+require_commands kubectl envsubst
 case "${STORAGE_MODE}" in
-  hostpath)
-    template="${dir}/hostpath_pvc.yaml"
-    access_mode=ReadWriteOnce
-    storage_class=""
-    ;;
-  shared)
-    if [ -z "${STORAGE_CLASS}" ]; then
-      echo 'ERROR: shared storage requires STORAGE_CLASS (must support ReadWriteMany).' >&2
-      exit 1
-    fi
-    kubectl get storageclass "${STORAGE_CLASS}" >/dev/null
-    template="${dir}/shared_pvc.yaml"
-    access_mode=ReadWriteMany
-    storage_class="${STORAGE_CLASS}"
-    ;;
-  *)
-    echo "ERROR: unsupported STORAGE_MODE '${STORAGE_MODE}'; use hostpath or shared." >&2
-    exit 1
-    ;;
+  hostpath) access_mode=ReadWriteOnce; storage_class="" ;;
+  shared) access_mode=ReadWriteMany; storage_class="${STORAGE_CLASS}" ;;
+  *) echo "ERROR: unsupported STORAGE_MODE '${STORAGE_MODE}'." >&2; exit 1 ;;
 esac
 
-if [ "${LIB_PVC_NAME}" = "${CLIENT_PVC_NAME}" ]; then
-  echo 'ERROR: LIB_PVC_NAME and CLIENT_PVC_NAME must be different.' >&2
-  exit 1
+if [ "${STORAGE_MODE}" = shared ]; then
+  : "${STORAGE_CLASS:?shared storage requires a StorageClass supporting ReadWriteMany}"
+  kubectl get storageclass "${STORAGE_CLASS}" >/dev/null
 fi
 
-# PVC storage classes and access modes cannot be changed in place. Fail before
-# applying resources when a previous deployment used another storage backend.
-for claim in "${LIB_PVC_NAME}" "${CLIENT_PVC_NAME}"; do
-  existing="$(kubectl get pvc "${claim}" -n "${NAMESPACE}" --ignore-not-found \
-    -o jsonpath='{.spec.accessModes[*]}|{.spec.storageClassName}')"
-  if [ -n "${existing}" ] && [ "${existing}" != "${access_mode}|${storage_class}" ]; then
-    echo "ERROR: PVC ${claim} uses '${existing}', expected '${access_mode}|${storage_class}'. Use different PVC names to change storage backends." >&2
+# Reuse compatible claims without changing their capacity or storage class.
+existing="$(kubectl get pvc "${RESOURCE_PVC_NAME}" -n "${NAMESPACE}" --ignore-not-found \
+  -o jsonpath='{.spec.accessModes[*]}|{.spec.storageClassName}')"
+if [ -n "${existing}" ]; then
+  IFS='|' read -r modes class <<< "${existing}"
+  if [[ " ${modes} " != *" ${access_mode} "* || "${class}" != "${storage_class}" ]]; then
+    echo "ERROR: PVC ${RESOURCE_PVC_NAME} uses '${existing}', expected '${access_mode}|${storage_class}'." >&2
     exit 1
   fi
-done
+  echo "Reusing PVC ${RESOURCE_PVC_NAME}."
+  exit 0
+fi
 
-render_config "${template}"
-kubectl apply -f "${template}.tmp" -n "${NAMESPACE}"
-# Shared classes may use WaitForFirstConsumer. The sync Pod mounts both claims
-# before waiting for readiness, allowing those volumes to be provisioned.
+# The sync Pod is the first consumer for classes that defer volume binding.
+envsubst < "${dir}/${STORAGE_MODE}_pvc.yaml" | kubectl apply -f - -n "${NAMESPACE}"

@@ -1,55 +1,27 @@
 apiVersion: v1
 kind: PersistentVolume
 metadata:
-  name: ${LIB_PV_NAME}
+  name: ${RESOURCE_PV_NAME}
 spec:
   storageClassName: ""
   capacity:
-    storage: ${LIB_STORAGE_SIZE}
+    storage: ${RESOURCE_STORAGE_SIZE}
   accessModes:
     - ReadWriteOnce
   hostPath:
-    path: ${LIB_DIR}
+    path: ${RESOURCE_DIR}
     type: DirectoryOrCreate
   persistentVolumeReclaimPolicy: Retain
 ---
 apiVersion: v1
 kind: PersistentVolumeClaim
 metadata:
-  name: ${LIB_PVC_NAME}
+  name: ${RESOURCE_PVC_NAME}
 spec:
   storageClassName: ""
   accessModes:
     - ReadWriteOnce
   resources:
     requests:
-      storage: ${LIB_STORAGE_SIZE}
-  volumeName: ${LIB_PV_NAME}
----
-apiVersion: v1
-kind: PersistentVolume
-metadata:
-  name: ${CLIENT_PV_NAME}
-spec:
-  storageClassName: ""
-  capacity:
-    storage: ${CLIENT_STORAGE_SIZE}
-  accessModes:
-    - ReadWriteOnce
-  hostPath:
-    path: ${CLIENT_DIR}
-    type: DirectoryOrCreate
-  persistentVolumeReclaimPolicy: Retain
----
-apiVersion: v1
-kind: PersistentVolumeClaim
-metadata:
-  name: ${CLIENT_PVC_NAME}
-spec:
-  storageClassName: ""
-  accessModes:
-    - ReadWriteOnce
-  resources:
-    requests:
-      storage: ${CLIENT_STORAGE_SIZE}
-  volumeName: ${CLIENT_PV_NAME}
+      storage: ${RESOURCE_STORAGE_SIZE}
+  volumeName: ${RESOURCE_PV_NAME}

@@ -4,7 +4,7 @@ dir="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd -P)"
 source "${dir}/../env.sh"
 
 mkdir -p "${CONF_DIR}"
-cp "${LIB_DIR}/${JUICEFS_HADOOP_JAR_NAME}" "${SPARK_HOME}/jars/"
+cp "${RESOURCE_DIR}/${JUICEFS_HADOOP_JAR_NAME}" "${SPARK_HOME}/jars/"
 
 kubectl create serviceaccount spark -n "${NAMESPACE}" \
   --dry-run=client -o yaml | kubectl apply -f -

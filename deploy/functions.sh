@@ -18,7 +18,7 @@ append_path() {
 }
 
 prepare_resource_directories() {
-  mkdir -p "${CONF_DIR}" "${LIB_DIR}" "${CLIENT_DIR}"
+  mkdir -p "${CONF_DIR}" "${RESOURCE_DIR}"
 }
 
 download_file() {
@@ -78,7 +78,7 @@ validate_runtime_resources() {
     *) echo 'ERROR: unknown runtime resource scope.' >&2; return 1 ;;
   esac
   for name in "${libraries[@]}"; do
-    resource_path="${LIB_DIR}/${name}"
+    resource_path="${RESOURCE_DIR}/${name}"
     if [ ! -f "${resource_path}" ] || [ ! -s "${resource_path}" ]; then
       echo "ERROR: missing or empty dependency ${resource_path}; run download_resource.sh first." >&2
       return 1

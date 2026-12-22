@@ -47,7 +47,7 @@ Minikube 的配置说明：
 
 - 脚本将本机 `data` 目录挂载到 Minikube 中的相同路径；客户端和 JAR 直接使用本机文件，不再上传一份到 PVC。
 - macOS 默认使用宿主机物理核心数、总内存的 80% 和 256GB 磁盘。可通过 `MINIKUBE_CPUS`、`MINIKUBE_MEMORY_PERCENT`、`MINIKUBE_MEMORY`、`MINIKUBE_DISK_SIZE` 覆盖；显式设置 `MINIKUBE_MEMORY` 时优先使用该值。实际资源需求取决于启用的组件和数据量。
-- 动态卷默认使用项目安装的 `local-path` StorageClass，数据位于节点的 `/data/local-path-provisioner`；启动前可用 `LOCAL_PATH_PROVISIONER_DATA_DIR` 指定其他绝对路径。这些动态卷与挂载本机客户端目录的 hostPath PV 不同。
+- 动态卷默认使用项目安装的 `local-path` StorageClass，数据位于节点的 `/data/local-path-provisioner`；启动前可用 `LOCAL_PATH_PROVISIONER_DATA_DIR` 指定其他绝对路径。这些动态卷与挂载本机资源目录的 hostPath PV 不同。
 - NodePort 使用 Minikube 节点地址，不保证局域网其他机器可通过宿主机物理 IP 访问。
 
 ::: details 手动保存镜像缓存
@@ -117,12 +117,7 @@ HDFS 使用单 NameNode、单 DataNode，部署到 `NODE_IP` 对应节点；重�
 
 未指定 `STORAGE_MODE` 时，context 名为 `minikube` 使用 `hostpath`，其他 context 使用 `shared`。`deploy_minikube.sh` 自身始终使用 `hostpath`。远程集群应使用 `shared`，部署机器的本机目录不会自动出现在远程节点上。
 
-| PVC 默认名称 | 内容 | 容量配置 |
-|--------------|------|----------|
-| `sqlrec-lib-pvc` | 依赖 JAR | `LIB_STORAGE_SIZE`，默认 `128Gi` |
-| `sqlrec-client-pvc` | Hadoop、Hive、Spark、容器 Java 客户端及配置 | `CLIENT_STORAGE_SIZE`，默认 `128Gi` |
-
-PVC 名称可通过 `LIB_PVC_NAME`、`CLIENT_PVC_NAME` 设置。已有 PVC 的 StorageClass 和访问模式不能原地切换，脚本遇到不匹配会停止；切换存储方案时使用新的 PVC 名称并安排文件迁移。hostPath PV 使用 `Retain` 回收策略，名称可通过 `LIB_PV_NAME`、`CLIENT_PV_NAME` 设置。
+客户端和依赖 JAR 共用一个资源 PVC，`RESOURCE_PVC_NAME` 默认值为 `sqlrec-resource-pvc`，`RESOURCE_STORAGE_SIZE` 默认为 `128Gi`。脚本复用已有 PVC，保留原容量。若访问模式或指定的 StorageClass 不匹配，脚本会停止。hostPath PV 使用 `Retain` 回收策略，`RESOURCE_PV_NAME` 默认为 `sqlrec-resource-pv`。
 
 RustFS 以单节点模式提供 S3 存储，部署脚本创建 JuiceFS 和 Milvus 所需的 bucket。数据卷统一使用集群默认 StorageClass，客户端/JAR 的 `STORAGE_CLASS` 不影响 RustFS。容量通过 `RUSTFS_DATA_STORAGE_SIZE`、`RUSTFS_LOG_STORAGE_SIZE` 设置，默认分别为 `128Gi`、`1Gi`。
 
@@ -130,7 +125,9 @@ RustFS 以单节点模式提供 S3 存储，部署脚本创建 JuiceFS 和 Milvu
 
 部署脚本会自动准备客户端、JAR 和配置；无需手动应用 PV/PVC 模板或单独准备 HMS 配置。已有资源更新后，可在项目根目录执行 `bash ./deploy/storage/sync.sh`。同步不会删除远端多余文件，同一命名空间内不要并发执行。
 
-本地资源默认位于 `deploy/data`，配置 `BASE_DIR` 后位于 `${BASE_DIR}/data`：`conf/` 保存生成的配置，`lib/` 保存 JAR，`client/` 保存客户端及 Java。共享模式同步运行所需文件，跳过未变化的文件。
+本地 `deploy/data/resource/` 对应 PVC 根目录，设置 `BASE_DIR` 后路径为 `${BASE_DIR}/data/resource/`。各客户端目录和依赖 JAR 直接放在这一层。生成的配置保存在 `data/conf/`，同步前复制到各客户端目录。共享模式跳过下载的压缩包和未变化的文件。
+
+从双 PVC 升级时，重新运行 `download_resource.sh`，将自定义 JAR 复制到 `data/resource/`，再执行 `deploy_components.sh`。脚本不会迁移或删除原目录和旧 PVC。
 
 ```bash
 bash ./deploy/storage/sync.sh

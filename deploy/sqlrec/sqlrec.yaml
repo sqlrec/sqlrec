@@ -45,12 +45,13 @@ spec:
               value: ${HADOOP_HOME}
             - name: CLASSPATH
               value: "${CLASSPATH}"
+            # These environment names are read by the model Pod launcher.
             - name: CLIENT_DIR
-              value: ${CLIENT_DIR}
+              value: ${RESOURCE_DIR}
             - name: CLIENT_PV_NAME
-              value: ${CLIENT_PV_NAME}
+              value: ${RESOURCE_PV_NAME}
             - name: CLIENT_PVC_NAME
-              value: ${CLIENT_PVC_NAME}
+              value: ${RESOURCE_PVC_NAME}
             - name: LOG_DIR
               value: /var/log/sqlrec
             - name: SQLREC_DEBUG_PORT
@@ -98,14 +99,14 @@ spec:
             timeoutSeconds: 3
             failureThreshold: 3
           volumeMounts:
-            - mountPath: ${CLIENT_DIR}
-              name: client-dir
+            - mountPath: ${RESOURCE_DIR}
+              name: resources
             - mountPath: /var/log/sqlrec
               name: log-dir
       volumes:
-        - name: client-dir
+        - name: resources
           persistentVolumeClaim:
-            claimName: ${CLIENT_PVC_NAME}
+            claimName: ${RESOURCE_PVC_NAME}
         - name: log-dir
           emptyDir: {}
 ---

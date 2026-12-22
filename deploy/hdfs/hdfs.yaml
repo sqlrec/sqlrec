@@ -26,7 +26,7 @@ spec:
       containers:
       - name: namenode
         image: debian:${DEBIAN_IMAGE_VERSION}
-        command: ["${CLIENT_DIR}/${HADOOP_CLIENT_DIR_NAME}/bin/hdfs", "namenode"]
+        command: ["${HADOOP_HOME}/bin/hdfs", "namenode"]
         readinessProbe:
           tcpSocket:
             port: ${HDFS_NAMENODE_PORT}
@@ -35,14 +35,14 @@ spec:
         - name: JAVA_HOME
           value: ${CONTAINER_JAVA_HOME}
         volumeMounts:
-        - name: client-pv
-          mountPath: ${CLIENT_DIR}
+        - name: resources
+          mountPath: ${RESOURCE_DIR}
         - name: namenode-data
           mountPath: ${HDFS_NAMENODE_DATA_DIR}
       volumes:
-      - name: client-pv
+      - name: resources
         persistentVolumeClaim:
-          claimName: ${CLIENT_PVC_NAME}
+          claimName: ${RESOURCE_PVC_NAME}
       - name: namenode-data
         persistentVolumeClaim:
           claimName: ${HDFS_NAMENODE_PVC_NAME}
@@ -75,7 +75,7 @@ spec:
       containers:
       - name: datanode
         image: debian:${DEBIAN_IMAGE_VERSION}
-        command: ["${CLIENT_DIR}/${HADOOP_CLIENT_DIR_NAME}/bin/hdfs", "datanode"]
+        command: ["${HADOOP_HOME}/bin/hdfs", "datanode"]
         readinessProbe:
           tcpSocket:
             port: ${HDFS_DATANODE_PORT}
@@ -84,14 +84,14 @@ spec:
         - name: JAVA_HOME
           value: ${CONTAINER_JAVA_HOME}
         volumeMounts:
-        - name: client-pv
-          mountPath: ${CLIENT_DIR}
+        - name: resources
+          mountPath: ${RESOURCE_DIR}
         - name: datanode-data
           mountPath: ${HDFS_DATANODE_DATA_DIR}
       volumes:
-      - name: client-pv
+      - name: resources
         persistentVolumeClaim:
-          claimName: ${CLIENT_PVC_NAME}
+          claimName: ${RESOURCE_PVC_NAME}
       - name: datanode-data
         persistentVolumeClaim:
           claimName: ${HDFS_DATANODE_PVC_NAME}

@@ -38,16 +38,16 @@ spec:
               value: /opt/hadoop/conf
           volumeMounts:
             - mountPath: /opt/flink/lib/${JUICEFS_HADOOP_JAR_NAME}
-              name: ${LIB_PV_NAME}
+              name: resources
               subPath: ${JUICEFS_HADOOP_JAR_NAME}
             - mountPath: /opt/flink/lib/${FLINK_HADOOP_JAR_NAME}
-              name: ${LIB_PV_NAME}
+              name: resources
               subPath: ${FLINK_HADOOP_JAR_NAME}
             - mountPath: /opt/flink/lib/${FLINK_SQL_CONNECTOR_HIVE_JAR_NAME}
-              name: ${LIB_PV_NAME}
+              name: resources
               subPath: ${FLINK_SQL_CONNECTOR_HIVE_JAR_NAME}
             - mountPath: /opt/flink/lib/${SQLREC_FLINK_JAR_NAME}
-              name: ${LIB_PV_NAME}
+              name: resources
               subPath: ${SQLREC_FLINK_JAR_NAME}
             - mountPath: /opt/hadoop/conf/hive-site.xml
               name: hive-site
@@ -59,9 +59,9 @@ spec:
               name: hdfs-site
               subPath: hdfs-site.xml
       volumes:
-        - name: ${LIB_PV_NAME}
+        - name: resources
           persistentVolumeClaim:
-            claimName: ${LIB_PVC_NAME}
+            claimName: ${RESOURCE_PVC_NAME}
         - name: core-site
           configMap:
             name: core-site
@@ -111,16 +111,16 @@ spec:
             - containerPort: 10000
           volumeMounts:
             - mountPath: /opt/flink/lib/${JUICEFS_HADOOP_JAR_NAME}
-              name: ${LIB_PV_NAME}
+              name: resources
               subPath: ${JUICEFS_HADOOP_JAR_NAME}
             - mountPath: /opt/flink/lib/${FLINK_HADOOP_JAR_NAME}
-              name: ${LIB_PV_NAME}
+              name: resources
               subPath: ${FLINK_HADOOP_JAR_NAME}
             - mountPath: /opt/flink/lib/${FLINK_SQL_CONNECTOR_HIVE_JAR_NAME}
-              name: ${LIB_PV_NAME}
+              name: resources
               subPath: ${FLINK_SQL_CONNECTOR_HIVE_JAR_NAME}
             - mountPath: /opt/flink/lib/${SQLREC_FLINK_JAR_NAME}
-              name: ${LIB_PV_NAME}
+              name: resources
               subPath: ${SQLREC_FLINK_JAR_NAME}
             - mountPath: /opt/flink/conf/hive-site.xml
               name: hive-site
@@ -132,9 +132,9 @@ spec:
               name: hdfs-site
               subPath: hdfs-site.xml
       volumes:
-        - name: ${LIB_PV_NAME}
+        - name: resources
           persistentVolumeClaim:
-            claimName: ${LIB_PVC_NAME}
+            claimName: ${RESOURCE_PVC_NAME}
         - name: core-site
           configMap:
             name: core-site

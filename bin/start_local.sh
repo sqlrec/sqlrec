@@ -54,7 +54,7 @@ if [ -n "${DEFAULT_TEST_IP}" ]; then
 fi
 export META_DB_USER="${META_DB_USER-${SQLREC_POSTGRESQL_USER:-sqlrec}}"
 export META_DB_PASSWORD="${META_DB_PASSWORD-${SQLREC_POSTGRESQL_PASSWORD:-abc123456}}"
-export HADOOP_CONF_DIR="${HADOOP_CONF_DIR:-${BASE_DIR:-${PROJECT_DIR}/deploy}/data/client/hadoop-${HADOOP_VERSION:-3.4.3}/etc/hadoop}"
+export HADOOP_CONF_DIR="${HADOOP_CONF_DIR:-${BASE_DIR:-${PROJECT_DIR}/deploy}/data/resource/hadoop-${HADOOP_VERSION:-3.4.3}/etc/hadoop}"
 export LOG_DIR="${LOG_DIR:-${PROJECT_DIR}/sqlrec-frontend/target/logs}"
 
 # Use the shaded JAR explicitly so original-*.jar is excluded from the classpath.

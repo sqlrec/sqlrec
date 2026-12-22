@@ -7,7 +7,7 @@ require_commands kubectl envsubst
 mkdir -p "${CONF_DIR}"
 
 # Prepare the local client before accessing JuiceFS, including standalone runs.
-cp "${LIB_DIR}/${JUICEFS_HADOOP_JAR_NAME}" "${HADOOP_HOME}/share/hadoop/common/lib/"
+cp "${RESOURCE_DIR}/${JUICEFS_HADOOP_JAR_NAME}" "${HADOOP_HOME}/share/hadoop/common/lib/"
 
 for config in core-site hdfs-site; do
   render_config "${dir}/${config}.xml"

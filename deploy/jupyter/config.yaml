@@ -3,14 +3,14 @@ singleuser:
   storage:
     capacity: 256Gi
     extraVolumeMounts:
-      - mountPath: ${CLIENT_DIR}
-        name: ${CLIENT_PV_NAME}
+      - mountPath: ${RESOURCE_DIR}
+        name: resources
     extraVolumes:
-      - name: ${CLIENT_PV_NAME}
+      - name: resources
         persistentVolumeClaim:
-          claimName: ${CLIENT_PVC_NAME}
+          claimName: ${RESOURCE_PVC_NAME}
   extraEnv:
-    SPARK_HOME: "${CLIENT_DIR}/${SPARK_CLIENT_DIR_NAME}"
+    SPARK_HOME: "${SPARK_HOME}"
     JAVA_HOME: "${CONTAINER_JAVA_HOME}"
 
 

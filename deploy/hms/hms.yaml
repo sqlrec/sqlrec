@@ -21,13 +21,13 @@ spec:
             - name: JAVA_HOME
               value: ${CONTAINER_JAVA_HOME}
             - name: HADOOP_HOME
-              value: ${CLIENT_DIR}/${HADOOP_CLIENT_DIR_NAME}
+              value: ${HADOOP_HOME}
             - name: HIVE_HOME
-              value: ${CLIENT_DIR}/${HIVE_CLIENT_DIR_NAME}
+              value: ${HIVE_HOME}
             - name: HIVE_CONF_DIR
               value: /etc/sqlrec/hms-conf
           command:
-            - ${CLIENT_DIR}/${HIVE_CLIENT_DIR_NAME}/bin/hive
+            - ${HIVE_HOME}/bin/hive
             - --skiphadoopversion
             - --skiphbasecp
             - --service
@@ -45,24 +45,21 @@ spec:
             periodSeconds: 5
             timeoutSeconds: 3
           volumeMounts:
-            - mountPath: ${CLIENT_DIR}
-              name: client-pv
-            - mountPath: ${CLIENT_DIR}/${HIVE_CLIENT_DIR_NAME}/lib/${POSTGRESQL_CONNECTOR_JAR_NAME}
-              name: ${LIB_PV_NAME}
+            - mountPath: ${RESOURCE_DIR}
+              name: resources
+            - mountPath: ${HIVE_HOME}/lib/${POSTGRESQL_CONNECTOR_JAR_NAME}
+              name: resources
               subPath: ${POSTGRESQL_CONNECTOR_JAR_NAME}
-            - mountPath: ${CLIENT_DIR}/${HIVE_CLIENT_DIR_NAME}/lib/${JUICEFS_HADOOP_JAR_NAME}
-              name: ${LIB_PV_NAME}
+            - mountPath: ${HIVE_HOME}/lib/${JUICEFS_HADOOP_JAR_NAME}
+              name: resources
               subPath: ${JUICEFS_HADOOP_JAR_NAME}
             - mountPath: /etc/sqlrec/hms-conf
               name: hms-conf
               readOnly: true
       volumes:
-        - name: client-pv
+        - name: resources
           persistentVolumeClaim:
-            claimName: ${CLIENT_PVC_NAME}
-        - name: ${LIB_PV_NAME}
-          persistentVolumeClaim:
-            claimName: ${LIB_PVC_NAME}
+            claimName: ${RESOURCE_PVC_NAME}
         - name: hms-conf
           projected:
             sources:

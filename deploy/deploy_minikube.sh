@@ -61,7 +61,7 @@ install_linux_kubectl() {
   [[ "${version}" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] ||
     die "unexpected kubectl version: ${version}"
 
-  binary="${CLIENT_DIR}/kubectl-${version}-linux-${DEPLOY_ARCH}"
+  binary="${RESOURCE_DIR}/kubectl-${version}-linux-${DEPLOY_ARCH}"
   checksum="${binary}.sha256"
   url="https://dl.k8s.io/release/${version}/bin/linux/${DEPLOY_ARCH}/kubectl"
   download_file "${url}" "${binary}"
@@ -103,8 +103,8 @@ install_linux_dependencies() {
   if command -v docker >/dev/null 2>&1; then
     echo 'skip install docker'
   else
-    download_file https://get.docker.com "${CLIENT_DIR}/get-docker.sh"
-    run_privileged sh "${CLIENT_DIR}/get-docker.sh"
+    download_file https://get.docker.com "${RESOURCE_DIR}/get-docker.sh"
+    run_privileged sh "${RESOURCE_DIR}/get-docker.sh"
     docker_user="${SUDO_USER:-${USER:-}}"
     if [ -n "${docker_user}" ] && [ "${docker_user}" != root ]; then
       run_privileged usermod -aG docker "${docker_user}"
@@ -118,15 +118,15 @@ install_linux_dependencies() {
   if command -v minikube >/dev/null 2>&1; then
     echo 'skip install minikube'
   else
-    download_if_missing "${MINIKUBE_URL}" "${CLIENT_DIR}/${MINIKUBE_ARCH_NAME}"
-    run_privileged install "${CLIENT_DIR}/${MINIKUBE_ARCH_NAME}" /usr/local/bin/minikube
+    download_if_missing "${MINIKUBE_URL}" "${RESOURCE_DIR}/${MINIKUBE_ARCH_NAME}"
+    run_privileged install "${RESOURCE_DIR}/${MINIKUBE_ARCH_NAME}" /usr/local/bin/minikube
   fi
 
   if command -v helm >/dev/null 2>&1; then
     echo 'skip install helm'
   else
-    download_file https://raw.githubusercontent.com/helm/helm/main/scripts/get-helm-3 "${CLIENT_DIR}/get-helm-3.sh"
-    bash "${CLIENT_DIR}/get-helm-3.sh"
+    download_file https://raw.githubusercontent.com/helm/helm/main/scripts/get-helm-3 "${RESOURCE_DIR}/get-helm-3.sh"
+    bash "${RESOURCE_DIR}/get-helm-3.sh"
   fi
 
   require_commands docker minikube helm ||
@@ -189,8 +189,8 @@ install_macos_dependencies() {
     else
       download_file \
         https://github.com/minikube-machine/vmnet-helper/releases/latest/download/install.sh \
-        "${CLIENT_DIR}/install-vmnet-helper.sh"
-      bash "${CLIENT_DIR}/install-vmnet-helper.sh"
+        "${RESOURCE_DIR}/install-vmnet-helper.sh"
+      bash "${RESOURCE_DIR}/install-vmnet-helper.sh"
     fi
   fi
   local vmnet_helper

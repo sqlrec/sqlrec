@@ -54,8 +54,8 @@ spec:
         - name: JAVA_HOME
           value: "${CONTAINER_JAVA_HOME}"
         volumeMounts:
-        - mountPath: ${CLIENT_DIR}
-          name: client-dir
+        - mountPath: ${RESOURCE_DIR}
+          name: resources
         - mountPath: /tmp/dolphinscheduler
           name: dolphinscheduler-data
         - mountPath: /opt/dolphinscheduler/conf/plugins_config
@@ -73,9 +73,9 @@ spec:
           name: dolphinscheduler-env
           subPath: dolphinscheduler_env.sh
       volumes:
-      - name: client-dir
+      - name: resources
         persistentVolumeClaim:
-          claimName: ${CLIENT_PVC_NAME}
+          claimName: ${RESOURCE_PVC_NAME}
       - name: dolphinscheduler-data
         persistentVolumeClaim:
           claimName: dolphinscheduler-data-pvc

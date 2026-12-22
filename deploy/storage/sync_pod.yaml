@@ -10,20 +10,15 @@ spec:
       image: ${RESOURCE_SYNC_IMAGE}
       command: ["sh", "-c", "sleep infinity"]
       volumeMounts:
-        - name: client
-          mountPath: /sync/client
-        - name: lib
-          mountPath: /sync/lib
+        - name: resources
+          mountPath: /sync
         - name: script
           mountPath: /scripts
           readOnly: true
   volumes:
-    - name: client
+    - name: resources
       persistentVolumeClaim:
-        claimName: ${CLIENT_PVC_NAME}
-    - name: lib
-      persistentVolumeClaim:
-        claimName: ${LIB_PVC_NAME}
+        claimName: ${RESOURCE_PVC_NAME}
     - name: script
       configMap:
         name: ${RESOURCE_SYNC_CONFIGMAP_NAME}

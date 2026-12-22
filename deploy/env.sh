@@ -21,8 +21,7 @@ detect_deploy_platform || { return 1 2>/dev/null || exit 1; }
 export BASE_DIR="${BASE_DIR:-${SCRIPT_DIR}}"
 export DATA_DIR="${BASE_DIR}/data"
 export CONF_DIR="${DATA_DIR}/conf"
-export LIB_DIR="${DATA_DIR}/lib"
-export CLIENT_DIR="${DATA_DIR}/client"
+export RESOURCE_DIR="${DATA_DIR}/resource"
 export IMAGE_CACHE_DIR="${DATA_DIR}/image-cache"
 
 # Kubernetes
@@ -33,11 +32,9 @@ export DEPLOY_TIMEOUT="${DEPLOY_TIMEOUT:-3600}"
 export DEBIAN_IMAGE_VERSION="${DEBIAN_IMAGE_VERSION:-12-slim}"
 export BUSYBOX_VERSION="${BUSYBOX_VERSION:-1.37.0}"
 
-# Client and library storage
-export LIB_PV_NAME="${LIB_PV_NAME:-sqlrec-lib-pv}"
-export LIB_PVC_NAME="${LIB_PVC_NAME:-sqlrec-lib-pvc}"
-export CLIENT_PV_NAME="${CLIENT_PV_NAME:-sqlrec-client-pv}"
-export CLIENT_PVC_NAME="${CLIENT_PVC_NAME:-sqlrec-client-pvc}"
+# Shared runtime resources
+export RESOURCE_PV_NAME="${RESOURCE_PV_NAME:-sqlrec-resource-pv}"
+export RESOURCE_PVC_NAME="${RESOURCE_PVC_NAME:-sqlrec-resource-pvc}"
 # Preserve mapped host directories for the default Minikube context. Other
 # clusters must explicitly supply a StorageClass that supports ReadWriteMany.
 if [ -z "${STORAGE_MODE:-}" ]; then
@@ -49,8 +46,7 @@ if [ -z "${STORAGE_MODE:-}" ]; then
 fi
 export STORAGE_MODE
 export STORAGE_CLASS="${STORAGE_CLASS:-}"
-export CLIENT_STORAGE_SIZE="${CLIENT_STORAGE_SIZE:-128Gi}"
-export LIB_STORAGE_SIZE="${LIB_STORAGE_SIZE:-128Gi}"
+export RESOURCE_STORAGE_SIZE="${RESOURCE_STORAGE_SIZE:-128Gi}"
 export RESOURCE_SYNC_IMAGE="${RESOURCE_SYNC_IMAGE:-debian:${DEBIAN_IMAGE_VERSION}}"
 export RESOURCE_SYNC_POD_NAME="${RESOURCE_SYNC_POD_NAME:-sqlrec-resource-sync}"
 configure_cluster_address
@@ -69,8 +65,8 @@ export PORT_RANGE_END="${PORT_RANGE_END:-30099}"
 # Java distribution (also initializes and validates CONTAINER_ARCH).
 export JAVA_VERSION="${JAVA_VERSION:-8.472.08.1}"
 configure_java_distribution || { return 1 2>/dev/null || exit 1; }
-export JAVA_HOME="${CLIENT_DIR}/${JAVA_CLIENT_DIR_NAME}"
-export CONTAINER_JAVA_HOME="${CLIENT_DIR}/${CONTAINER_JAVA_DIR_NAME}"
+export JAVA_HOME="${RESOURCE_DIR}/${JAVA_CLIENT_DIR_NAME}"
+export CONTAINER_JAVA_HOME="${RESOURCE_DIR}/${CONTAINER_JAVA_DIR_NAME}"
 
 # RustFS
 export RUSTFS_VERSION="${RUSTFS_VERSION:-1.0.4}"
@@ -105,7 +101,7 @@ case "${CONTAINER_ARCH}" in
   *) echo 'ERROR: CONTAINER_ARCH must be amd64 or arm64.' >&2; return 1 2>/dev/null || exit 1 ;;
 esac
 export HADOOP_CLIENT_URL="https://archive.apache.org/dist/hadoop/common/${HADOOP_CLIENT_DIR_NAME}/${HADOOP_CLIENT_ARCH_NAME}"
-export HADOOP_HOME="${CLIENT_DIR}/${HADOOP_CLIENT_DIR_NAME}"
+export HADOOP_HOME="${RESOURCE_DIR}/${HADOOP_CLIENT_DIR_NAME}"
 export HDFS_NAMENODE_PORT="${HDFS_NAMENODE_PORT:-30010}"
 export HDFS_DATANODE_PORT="${HDFS_DATANODE_PORT:-30011}"
 export HDFS_NAMENODE_HTTP_PORT="${HDFS_NAMENODE_HTTP_PORT:-30012}"
@@ -126,7 +122,7 @@ export HMS_PORT="${HMS_PORT:-30008}"
 export HIVE_CLIENT_DIR_NAME="apache-hive-${HIVE_VERSION}-bin"
 export HIVE_CLIENT_ARCH_NAME="${HIVE_CLIENT_DIR_NAME}.tar.gz"
 export HIVE_CLIENT_URL="https://archive.apache.org/dist/hive/hive-${HIVE_VERSION}/${HIVE_CLIENT_ARCH_NAME}"
-export HIVE_HOME="${CLIENT_DIR}/${HIVE_CLIENT_DIR_NAME}"
+export HIVE_HOME="${RESOURCE_DIR}/${HIVE_CLIENT_DIR_NAME}"
 # Hive 3 still needs Collections 3.x, which Hadoop 3.4.3 no longer bundles.
 export HIVE_COMMONS_COLLECTIONS_VERSION="${HIVE_COMMONS_COLLECTIONS_VERSION:-3.2.2}"
 export HIVE_COMMONS_COLLECTIONS_JAR_NAME="commons-collections-${HIVE_COMMONS_COLLECTIONS_VERSION}.jar"
@@ -138,7 +134,7 @@ export SPARK_IMAGE="${SPARK_IMAGE:-apache/spark:${SPARK_VERSION}-scala2.12-java1
 export SPARK_CLIENT_DIR_NAME="spark-${SPARK_VERSION}-bin-hadoop3"
 export SPARK_CLIENT_ARCH_NAME="${SPARK_CLIENT_DIR_NAME}.tgz"
 export SPARK_CLIENT_URL="https://archive.apache.org/dist/spark/spark-${SPARK_VERSION}/${SPARK_CLIENT_ARCH_NAME}"
-export SPARK_HOME="${CLIENT_DIR}/${SPARK_CLIENT_DIR_NAME}"
+export SPARK_HOME="${RESOURCE_DIR}/${SPARK_CLIENT_DIR_NAME}"
 
 # Kyuubi
 export KYUUBI_VERSION="${KYUUBI_VERSION:-1.9.0}"
@@ -146,7 +142,7 @@ export KYUUBI_PORT="${KYUUBI_PORT:-30009}"
 export KYUUBI_CLIENT_DIR_NAME="apache-kyuubi-${KYUUBI_VERSION}-bin"
 export KYUUBI_CLIENT_ARCH_NAME="${KYUUBI_CLIENT_DIR_NAME}.tgz"
 export KYUUBI_CLIENT_URL="https://archive.apache.org/dist/kyuubi/kyuubi-${KYUUBI_VERSION}/${KYUUBI_CLIENT_ARCH_NAME}"
-export KYUUBI_HOME="${CLIENT_DIR}/${KYUUBI_CLIENT_DIR_NAME}"
+export KYUUBI_HOME="${RESOURCE_DIR}/${KYUUBI_CLIENT_DIR_NAME}"
 
 # Flink
 export FLINK_VERSION="${FLINK_VERSION:-1.19}"
@@ -266,7 +262,7 @@ export OPENSEARCH_PASSWORD="${OPENSEARCH_PASSWORD:-Sqlrec_123456}"
 export OPENSEARCH_DASHBOARDS_PORT="${OPENSEARCH_DASHBOARDS_PORT:-30027}"
 
 # Client tools
-append_path "${CLIENT_DIR}"
+append_path "${RESOURCE_DIR}"
 append_path "${HADOOP_HOME}/bin"
 append_path "${SPARK_HOME}/bin"
 append_path "${HIVE_HOME}/bin"
