@@ -14,7 +14,7 @@ spec:
       labels:
         app: sqlrec
     spec:
-      serviceAccountName: sqlrec
+      serviceAccountName: "${SQLREC_SERVICE_ACCOUNT}"
       containers:
         - name: sqlrec
           image: sqlrec/sqlrec:${SQLREC_VERSION}
@@ -22,9 +22,11 @@ spec:
             - name: AUTH_ENABLED
               value: "${AUTH_ENABLED}"
             - name: AUTH_USERNAME
-              value: "${AUTH_USERNAME}"
+              value: |2-
+                ${AUTH_USERNAME}
             - name: AUTH_PASSWORD
-              value: "${AUTH_PASSWORD}"
+              value: |2-
+                ${AUTH_PASSWORD}
             - name: SERVICE_NAME
               value: sqlrec
             - name: METRICS_TAG_KEYS
@@ -38,7 +40,7 @@ spec:
             - name: NAMESPACE
               value: ${NAMESPACE}
             - name: MODEL_BASE_PATH
-              value: /user/sqlrec/models
+              value: "${MODEL_BASE_PATH}"
             - name: JAVA_HOME
               value: ${CONTAINER_JAVA_HOME}
             - name: HADOOP_HOME
@@ -63,15 +65,17 @@ spec:
             - name: JAVA_TOOL_OPTIONS
               value: "${JAVA_TOOL_OPTIONS}"
             - name: META_DB_URL
-              value: jdbc:postgresql://${NODE_IP}:${SQLREC_POSTGRESQL_PORT}/sqlrec?sslmode=disable
+              value: "${META_DB_URL}"
             - name: META_DB_USER
-              value: "${SQLREC_POSTGRESQL_USER}"
+              value: |2-
+                ${META_DB_USER}
             - name: META_DB_PASSWORD
-              value: "${SQLREC_POSTGRESQL_PASSWORD}"
+              value: |2-
+                ${META_DB_PASSWORD}
             - name: META_DB_DRIVER
               value: org.postgresql.Driver
             - name: HIVE_METASTORE_URI
-              value: thrift://${NODE_IP}:${HMS_PORT}
+              value: "${HIVE_METASTORE_URI}"
             - name: FLINK_SQL_GATEWAY_ADDRESS
               value: "${FLINK_SQL_GATEWAY_ADDRESS}"
             - name: FLINK_SQL_GATEWAY_PORT

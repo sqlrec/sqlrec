@@ -19,8 +19,7 @@ mkdir -p "${CONF_DIR}"
 cp "${dir}/hive-site-hms.xml.tmp" "${CONF_DIR}/hive-site-hms.xml"
 cp "${dir}/hive-site.xml.tmp" "${CONF_DIR}/hive-site.xml"
 
-# The init Job needs the client files on the PVC. This is a local configuration
-# copy for Minikube, or an incremental upload for a remote cluster.
+# The init Job needs the clients and configuration on the resource PVC.
 bash "${dir}/../storage/sync.sh"
 
 # re-run the init job when it does not exist or did not complete successfully

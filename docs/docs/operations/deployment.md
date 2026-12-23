@@ -9,7 +9,7 @@
 | 部署方式 | 准备工作 |
 |----------|----------|
 | Minikube 开发环境 | Linux 使用 Docker driver；macOS 使用 vfkit、vmnet-shared 网络和 VirtioFS 挂载。`deploy_minikube.sh` 安装缺少的工具并启动集群 |
-| 已有 Kubernetes 集群 | 配置 kubeconfig，安装 `kubectl`、`helm`、`curl`、`tar`、`gzip`、`envsubst`、`psql`，以及 `sha256sum` 或 `shasum`；无需安装 Minikube |
+| 已有 Kubernetes 集群 | 配置 kubeconfig，安装 `kubectl`、`helm`、`curl`、`tar`、`gzip`、`envsubst`、`psql`；无需安装 Minikube |
 
 macOS 的 Minikube 部署需要 macOS 14 或更高版本，以及预先安装 Homebrew。脚本安装的主要依赖等效于：
 
@@ -100,9 +100,19 @@ bash ./bin/beeline.sh
 
 `K8S_APISERVER_ADDR` 默认从当前 kubeconfig 中读取，格式为 `k8s://https://...`；它用于访问 Kubernetes API，与 NodePort 使用的 `NODE_IP` 不同。
 
-`deploy_components.sh` 默认部署 PostgreSQL、RustFS/JuiceFS、Hadoop 配置、HDFS、Spark 配置、HMS、Flink SQL Gateway、SQLRec，以及 Kafka、Redis、Milvus。Milvus 位于 `${NAMESPACE}-milvus` 命名空间。MongoDB、Kyuubi、Jupyter、监控等组件通过各自脚本单独启用。默认文件系统仍为 `jfs://myjfs`，HDFS 使用 `hdfs://myhdfs` 显式访问。
+`deploy_components.sh` 默认部署 PostgreSQL、RustFS/JuiceFS、Hadoop 配置、Spark 配置、HMS、HDFS、Flink SQL Gateway、Kafka、Redis 和 Milvus，最后调用 `sqlrec/deploy.sh` 部署 SQLRec。Milvus 位于 `${NAMESPACE}-milvus` 命名空间。MongoDB、Kyuubi、Jupyter、监控等组件通过各自脚本单独启用。默认文件系统仍为 `jfs://myjfs`，HDFS 使用 `hdfs://myhdfs` 显式访问。
 
 HDFS 使用单 NameNode、单 DataNode，部署到 `NODE_IP` 对应节点；重复部署保留已有元数据。需要更高容量或可用性时，应单独规划 HDFS 集群。
+
+### 全量部署后单独更新 SQLRec
+
+在项目根目录执行 `deploy/sqlrec/deploy.sh` 即可应用 SQLRec 配置变更。请沿用原部署的命名空间、路径、客户端版本、架构和数据库配置。例如，开启 Trace 后单独部署 SQLRec 可执行以下命令。
+
+```bash
+DEBUG_TRACE=true bash deploy/sqlrec/deploy.sh
+```
+
+脚本读取 `deploy/env.sh`，设置 PostgreSQL、HMS 和 Trace 地址，再调用 `deploy_core.sh --reuse-resources`。它会复用已有数据库和资源 PVC，检查连接、补建缺失的表并等待 SQLRec 就绪，跳过依赖组件安装和客户端上传。
 
 ## 存储与资源同步
 
@@ -113,7 +123,7 @@ HDFS 使用单 NameNode、单 DataNode，部署到 `NODE_IP` 对应节点；重�
 | 模板 | `deploy/storage/hostpath_pvc.yaml` | `deploy/storage/shared_pvc.yaml` |
 | 资源 | 静态 hostPath PV + PVC，ReadWriteOnce | 由指定 StorageClass 提供 PVC，ReadWriteMany |
 | 文件来源 | Minikube 挂载的本机目录 | 从部署机器上传到共享 PVC |
-| 上传行为 | 只复制本机配置，跳过上传 | 临时 Pod 挂载 PVC，按文件内容增量上传 |
+| 上传行为 | 只复制本机配置，跳过上传 | 通过 `kubectl cp` 将选中的资源全量复制到临时 Pod 挂载的 PVC |
 
 未指定 `STORAGE_MODE` 时，context 名为 `minikube` 使用 `hostpath`，其他 context 使用 `shared`。`deploy_minikube.sh` 自身始终使用 `hostpath`。远程集群应使用 `shared`，部署机器的本机目录不会自动出现在远程节点上。
 
@@ -123,9 +133,9 @@ RustFS 以单节点模式提供 S3 存储，部署脚本创建 JuiceFS 和 Milvu
 
 ### 资源同步
 
-部署脚本会自动准备客户端、JAR 和配置；无需手动应用 PV/PVC 模板或单独准备 HMS 配置。已有资源更新后，可在项目根目录执行 `bash ./deploy/storage/sync.sh`。同步不会删除远端多余文件，同一命名空间内不要并发执行。
+部署脚本会自动准备客户端、JAR 和配置；无需手动应用 PV/PVC 模板或单独准备 HMS 配置。已有资源更新后，可在项目根目录执行 `bash ./deploy/storage/sync.sh`。全量部署时，HMS 和 HDFS 各调用一次同步脚本。`hostpath` 模式只复制本地配置，`shared` 模式会全量上传两次。SQLRec 直接复用已有资源。同步会覆盖同名文件，保留 PVC 中的其他文件。同一命名空间内不要并发执行。传输中断可能留下不完整的文件，需重新执行同步。
 
-本地 `deploy/data/resource/` 对应 PVC 根目录，设置 `BASE_DIR` 后路径为 `${BASE_DIR}/data/resource/`。各客户端目录和依赖 JAR 直接放在这一层。生成的配置保存在 `data/conf/`，同步前复制到各客户端目录。共享模式跳过下载的压缩包和未变化的文件。
+本地 `deploy/data/resource/` 对应 PVC 根目录，设置 `BASE_DIR` 后路径为 `${BASE_DIR}/data/resource/`。各客户端目录和依赖 JAR 直接放在这一层。生成的配置保存在 `data/conf/`，同步前复制到各客户端目录。共享模式每次都会复制选中的客户端目录和根目录下的 JAR，跳过下载的压缩包和宿主机工具。同步 Pod 的镜像需要包含 `tar`。
 
 从双 PVC 升级时，重新运行 `download_resource.sh`，将自定义 JAR 复制到 `data/resource/`，再执行 `deploy_components.sh`。脚本不会迁移或删除原目录和旧 PVC。
 
@@ -136,6 +146,35 @@ bash ./deploy/storage/sync.sh
 ## 生产环境配置
 
 已有集群部署流程可以复用，但生产环境仍需由 SRE 审查组件容量、持久化存储、网络、凭据和权限。当前默认部署包含单实例服务和 NodePort，应按实际运维方案调整。
+
+### 独立部署 SQLRec
+
+已有 Kubernetes、PostgreSQL、Hive Metastore 和 HDFS 时，在项目根目录直接执行 `deploy/sqlrec/deploy_core.sh`。跳过 `download_resource.sh` 和 `deploy_components.sh`。脚本使用当前 kubectl context，保留 SQLRec 模板的 NodePort 端口。Milvus、Redis 和 Kafka 通过建表 SQL 的 Connector 参数接入。
+
+预先创建 SQLRec 专用数据库，确保部署机和 Pod 均能连接。部署机需要 kubectl、psql、curl、tar 和 envsubst。通过部署系统向环境注入 `META_DB_PASSWORD` 和 `AUTH_PASSWORD`，替换以下示例地址和名称。
+
+```bash
+export NAMESPACE=sqlrec-prod
+export CONTAINER_ARCH=amd64
+export STORAGE_CLASS=nfs-rwx
+export RESOURCE_PVC_NAME=sqlrec-resource-pvc
+export POSTGRESQL_HOST=pg.example.com
+export POSTGRESQL_PORT=5432
+export POSTGRESQL_DB=sqlrec
+export META_DB_USER=sqlrec
+export HIVE_METASTORE_URI=thrift://hms.example.com:9083
+export HADOOP_CONFIG_DIR=/etc/hadoop/conf
+export MODEL_BASE_PATH=hdfs://production/user/sqlrec/models
+export AUTH_USERNAME=sqlrec
+bash deploy/sqlrec/deploy_core.sh
+```
+
+- `HADOOP_CONFIG_DIR` 是部署机上的目录，需包含客户的 `core-site.xml` 和 `hdfs-site.xml`，可另放 `hive-site.xml`。确认 Pod 能访问 HDFS，且模型目录可读写。容器架构默认 amd64，ARM 节点设为 arm64。
+- 脚本复用同名 ReadWriteMany PVC，此时可省略 `STORAGE_CLASS`。新建时需指定支持 ReadWriteMany 的 StorageClass，`RESOURCE_STORAGE_SIZE` 默认 20Gi。只同步 Hadoop、容器 Java 和配置。
+- 仅修改 SQLRec 配置时，沿用原来的环境变量，执行 `bash deploy/sqlrec/deploy_core.sh --reuse-resources` 可跳过客户端和 Hadoop 配置上传。
+- 仅修改 Hadoop XML 时，先执行 `bash deploy/sqlrec/deploy_core.sh` 同步配置，再执行 `kubectl rollout restart deployment/sqlrec -n "${NAMESPACE:-sqlrec}"` 让 SQLRec 重新加载配置。
+- 脚本用本机 psql 在事务内执行 `deploy/sql/master.sql`，只建缺失的表，不创建数据库或升级已有表。指定 `SQLREC_SERVICE_ACCOUNT` 时复用已有账号并保留其权限，否则创建 `sqlrec` 服务账号并授予集群级 `edit` 权限。
+- Flink 转发默认关闭。需要时设置 `FLINK_SQL_GATEWAY_ADDRESS` 和 `FLINK_SQL_GATEWAY_PORT`（默认 10000）。脚本等待 SQLRec Deployment 就绪。现有 `sqlrec/uninstall.sh` 仅用于开发环境。
 
 ### 依赖服务
 
@@ -176,15 +215,16 @@ bash ./deploy/deploy_components.sh
 | `RUSTFS_ACCESS_KEY` / `RUSTFS_SECRET_KEY` | 共享 S3 凭据 |
 | `DEPLOY_TIMEOUT` | 部署等待超时，默认 `3600` 秒 |
 
-SQLRec 容器的 `META_DB_URL` 和 `HIVE_METASTORE_URI` 由 `deploy/sqlrec/sqlrec.yaml` 根据 `NODE_IP` 和对应端口生成；`MODEL_BASE_PATH` 在模板中固定为 `/user/sqlrec/models`。
+两种部署方式共用 `deploy/sqlrec/deploy_core.sh` 完成建表、授权和发布。脚本根据 `POSTGRESQL_HOST`、`POSTGRESQL_PORT` 和 `POSTGRESQL_DB` 生成 `META_DB_URL`。设置 `PGSSLMODE` 时，psql 和 JDBC 使用相同的 SSL 模式。`MODEL_BASE_PATH` 默认为 `/user/sqlrec/models`。
+
+- 全量部署时，`deploy_components.sh` 创建 SQLRec 数据库，再调用 `sqlrec/deploy.sh`。后者用 `NODE_IP` 和对应端口设置 PostgreSQL、HMS 地址，复用 HMS 部署时已同步的资源。
+- 独立部署时，按上例提供连接参数和 `HADOOP_CONFIG_DIR`。脚本在独立的本地目录准备 Hadoop、Java 并同步到共享 PVC。再次部署时沿用相同的环境变量。
 
 直接启动 SQLRec 时，远程元数据模式需设置 `META_DB_URL`、`HIVE_METASTORE_URI`；`FLINK_SQL_GATEWAY_ADDRESS`、`TRACE_ENDPOINT` 默认空值，分别关闭转发和 Trace。文件模式改用 `SQL_SCHEMA_DIR`。
 
 客户端连接见 [CLI、Beeline 与 Python](../guides/clients.md)，源码环境和测试见[开发与测试](../development/testing.md)。
 
-使用 SRE 运维的已有依赖时，需要调整对应部署步骤和 YAML 中的连接配置。当前脚本没有“设置外部组件地址就自动跳过部署”的机制；仅导出 `META_DB_URL` 或 `HIVE_METASTORE_URI` 不会替换模板中的地址。单独运行 `deploy/sqlrec/deploy.sh` 也会先部署 PostgreSQL。
-
-SQLRec 和 Spark 部署脚本会创建各自的 ServiceAccount，并通过 ClusterRoleBinding 授予集群级 `edit` 权限。生产环境应按所需资源和命名空间调整为受限 Role/RoleBinding。
+SQLRec 和 Spark 默认通过 ClusterRoleBinding 授予服务账号跨命名空间的 `edit` 权限。SQLRec 的绑定名固定为 `sqlrec-role`。在同一集群的多个命名空间部署时，可通过 `SQLREC_SERVICE_ACCOUNT` 指定各自已授权的账号，避免覆盖同名绑定。
 
 ### 执行变量与结果参数
 
@@ -199,7 +239,7 @@ SQLRec 和 Spark 部署脚本会创建各自的 ServiceAccount，并通过 Clust
 
 ### 入口认证
 
-直接启动服务默认关闭认证；仓库部署脚本默认开启，开发凭证为 `sqlrec` / `abc123456`。部署前用环境变量覆盖：
+直接启动服务默认关闭认证；全量部署默认开启，开发凭证为 `sqlrec` / `abc123456`。独立部署启用认证时需显式设置账号和密码。以下示例适用于全量部署后的开发环境。
 
 | 环境变量 | 服务默认值 | 说明 |
 | --- | --- | --- |
@@ -214,7 +254,7 @@ AUTH_ENABLED=true AUTH_USERNAME=alice AUTH_PASSWORD='replace-with-your-password'
 
 多个账号可设置 `AUTH_USERNAME=alice,bob`、`AUTH_PASSWORD=alice-secret,bob-secret`。两份列表长度须一致，每项非空白，用户名不能重复或包含冒号。逗号不能转义，空格属于凭证，控制字符不允许；不合法的配置会导致启动失败。
 
-配置可直接写入容器环境，也可放入由 `bin/server.sh` 通过 `SQLREC_ENV_CONF` 加载的环境文件。修改后重启或重新部署，SQL `SET` 和请求 `params` 不能覆盖。部署模板将凭证写入容器环境变量，渲染后的 YAML 也包含凭证。
+配置可直接写入容器环境，也可放入由 `bin/server.sh` 通过 `SQLREC_ENV_CONF` 加载的环境文件。修改后重启或重新部署，SQL `SET` 和请求 `params` 不能覆盖。容器环境变量和渲染后的 YAML 都包含凭证。脚本开启了命令跟踪，部署日志也可能记录凭证。
 
 - HTTP 和 UI 使用 Basic 认证，缺少或错误凭证返回 `401`。`GET /health` 和 `GET /metrics` 允许匿名访问。
 - 所有认证客户端拥有相同能力，尚无角色或资源级权限控制。
@@ -228,9 +268,9 @@ SQLRec 主部署通过就绪探针请求 REST 端口的 `GET /health`。该接�
 
 ### Gateway 转发配置
 
-部署脚本默认安装 Flink SQL Gateway，并配置 SQLRec 的连接地址。Gateway 仅供需要 Flink 执行的请求使用；本地 SQL、[元数据查询](../reference/sql.md#元数据查询)（如 `SHOW CREATE TABLE`、`DESCRIBE`）、JDBC 元数据和持久表、库、UDF 的纯元数据 DDL 不依赖 Gateway。
+`deploy_components.sh` 默认安装 Flink SQL Gateway，并配置 SQLRec 的连接地址。Gateway 仅供需要 Flink 执行的请求使用；本地 SQL、[元数据查询](../reference/sql.md#元数据查询)（如 `SHOW CREATE TABLE`、`DESCRIBE`）、JDBC 元数据和持久表、库、UDF 的纯元数据 DDL 不依赖 Gateway。
 
-默认配置无需调整。连接外部 Gateway 时，设置上表中的地址和端口，使用该服务的 HiveServer2/Thrift 接口。将地址设为空并重新部署 SQLRec，可关闭远程转发；这不会跳过默认 Flink 组件部署或删除已有组件。
+默认配置无需调整。连接外部 Gateway 时，设置上表中的地址和端口，使用该服务的 HiveServer2/Thrift 接口。全量部署后，将地址设为空并重新部署 SQLRec，可关闭远程转发；这不会跳过默认 Flink 组件部署或删除已有组件。
 
 ```bash
 export FLINK_SQL_GATEWAY_ADDRESS=""
@@ -250,7 +290,7 @@ SQL 执行范围见[架构说明](../reference/architecture.md#gateway-转发边
 
 ### SQL 初始化
 
-`deploy/sqlrec/deploy.sh` 等待 PostgreSQL 可连接后，执行 `deploy/sql/master.sql`，再部署 SQLRec。无需手动导入 SQL。已有表会被复用，该文件不负责已有表的结构迁移。
+`deploy/sqlrec/deploy_core.sh` 等待 PostgreSQL 可连接后，执行 `deploy/sql/master.sql`，再部署 SQLRec。无需手动导入 SQL。已有表会被复用，该文件不负责已有表的结构迁移。
 
 连接等待不足时可调整 `PSQL_MAX_ATTEMPTS`（默认 30）、`PSQL_RETRY_INTERVAL`（默认 5 秒）、`PGCONNECT_TIMEOUT`（默认 10 秒）。SQL 初始化错误会停止部署并回滚本次初始化事务，修正报错后再重试。
 

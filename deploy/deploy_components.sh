@@ -25,14 +25,11 @@ mkdir -p "${CONF_DIR}"
 bash "${dir}/storage/deploy.sh"
 bash "${dir}/rustfs/deploy.sh"
 bash "${dir}/juicefs/deploy.sh"
-# Hadoop and HDFS
 bash "${dir}/hadoop/deploy.sh"
-bash "${dir}/hdfs/deploy.sh"
-# Compute engines, metastore and SQLRec
 bash "${dir}/spark/deploy.sh"
 bash "${dir}/hms/deploy.sh"
+bash "${dir}/hdfs/deploy.sh"
 bash "${dir}/flink/deploy.sh"
-bash "${dir}/sqlrec/deploy.sh"
 
 # Additional services
 bash "${dir}/kafka/deploy.sh"
@@ -45,6 +42,9 @@ bash "${dir}/milvus/deploy.sh"
 #bash "${dir}/growthbook/deploy.sh"
 #bash "${dir}/prometheus/deploy.sh"
 #bash "${dir}/jaeger/deploy.sh"
+
+# SQLRec
+bash "${dir}/sqlrec/deploy.sh"
 
 echo "deploy components done"
 echo "For Minikube image caching, run: bash ${dir}/cache_images.sh save"

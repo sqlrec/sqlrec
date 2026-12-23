@@ -11,7 +11,6 @@ if [ -z "${HDFS_NODE_HOSTNAME}" ]; then
   exit 1
 fi
 
-# HDFS also needs these files before HMS is deployed, especially on shared PVCs.
 bash "${dir}/../storage/sync.sh"
 render_config "${dir}/hdfs-pvc.yaml"
 if ! kubectl get pvc "${HDFS_NAMENODE_PVC_NAME}" -n "${NAMESPACE}" >/dev/null 2>&1; then

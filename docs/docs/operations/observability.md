@@ -93,7 +93,7 @@ cd deploy
 bash ./jaeger/deploy.sh
 ```
 
-`deploy/sqlrec/deploy.sh` 配置的默认 `TRACE_ENDPOINT` 指向 Jaeger 的 OTLP gRPC NodePort。Jaeger UI 默认地址为 `http://<minikube ip>:30037`；若覆盖了端点或端口，以实际配置为准。Trace 使用批量导出，数据可能在请求结束后稍晚出现。
+`deploy/sqlrec/deploy.sh` 配置的默认 `TRACE_ENDPOINT` 指向 Jaeger 的 OTLP gRPC NodePort。直接运行 `deploy/sqlrec/deploy_core.sh` 时，需显式设置 `TRACE_ENDPOINT` 才能上报 Trace。Jaeger UI 默认地址为 `http://<minikube ip>:30037`；若覆盖了端点或端口，以实际配置为准。Trace 使用批量导出，数据可能在请求结束后稍晚出现。
 
 每个节点 span 记录 `log.id`、`duration.ms`、`data.count`、`status`，失败时还会记录错误。当前实现不提取上游 HTTP Trace 上下文，也不向外部数据源或模型服务传播，因此看到的是 SQLRec 内部节点链。
 

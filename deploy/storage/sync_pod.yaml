@@ -4,21 +4,20 @@ metadata:
   name: ${RESOURCE_SYNC_POD_NAME}
 spec:
   restartPolicy: Never
+  terminationGracePeriodSeconds: 1
   automountServiceAccountToken: false
   containers:
     - name: sync
       image: ${RESOURCE_SYNC_IMAGE}
       command: ["sh", "-c", "sleep infinity"]
+      env:
+        # Keep the Pod's ownership when kubectl cp extracts files on shared storage.
+        - name: TAR_OPTIONS
+          value: --no-same-owner
       volumeMounts:
         - name: resources
           mountPath: /sync
-        - name: script
-          mountPath: /scripts
-          readOnly: true
   volumes:
     - name: resources
       persistentVolumeClaim:
         claimName: ${RESOURCE_PVC_NAME}
-    - name: script
-      configMap:
-        name: ${RESOURCE_SYNC_CONFIGMAP_NAME}

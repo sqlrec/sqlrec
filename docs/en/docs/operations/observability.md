@@ -93,7 +93,7 @@ cd deploy
 bash ./jaeger/deploy.sh
 ```
 
-The default `TRACE_ENDPOINT` set by `deploy/sqlrec/deploy.sh` points to Jaeger's OTLP gRPC NodePort. The Jaeger UI is at `http://<minikube ip>:30037` by default. Use the actual endpoint and port if you changed them. Spans are exported in batches, so they may appear shortly after the request finishes.
+The default `TRACE_ENDPOINT` set by `deploy/sqlrec/deploy.sh` points to Jaeger's OTLP gRPC NodePort. Set `TRACE_ENDPOINT` explicitly to export traces when running `deploy/sqlrec/deploy_core.sh` directly. The Jaeger UI is at `http://<minikube ip>:30037` by default. Use the actual endpoint and port if you changed them. Spans are exported in batches, so they may appear shortly after the request finishes.
 
 Each node span records `log.id`, `duration.ms`, `data.count`, and `status`, plus error details when a node fails. The current implementation does not extract upstream HTTP trace context or propagate context to external data sources or model services. The trace therefore covers SQLRec's internal node chain.
 
