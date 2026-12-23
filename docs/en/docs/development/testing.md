@@ -37,7 +37,7 @@ mvn -pl sqlrec-flink -am verify
 bash bin/test.sh -all
 ```
 
-`--all` and `-all` are equivalent. This mode needs an accessible existing Minikube environment to save an image cache, then **deletes and rebuilds the cluster named `minikube`, including its node-local dynamic volume data**. Host-side image caches and client directories remain; failed image caching prevents cluster deletion.
+`--all` and `-all` are equivalent. If Minikube is not installed or the `minikube` profile is missing, the script skips image caching and cluster deletion and prepares a new environment. For an existing profile, it caches images first, then **deletes and rebuilds the cluster named `minikube`, erasing its node-local dynamic volume data**. Host-side image caches and client directories remain. If the cache stage fails, the script stops before deleting the cluster.
 
 Stages include dependency deployment, readiness checks, regular and integration tests in Maven, and SQL performance, GrowthBook, Hugging Face, and model quality benchmarks. Any failed stage stops the run. The script uses configured release images without building local source images; build and select your images before testing source changes. The run requires network access, deployment permissions, and sufficient compute and storage.
 

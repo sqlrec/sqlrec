@@ -318,7 +318,10 @@ def initialize(project, maven_args):
 def update(root, action, arguments):
     state = read_json(root / 'results.json')
     now = time.time()
-    if action in ('start', 'finish'):
+    if action == 'skip':
+        key, reason = arguments
+        state['stages'][key].update(status='SKIPPED', reason=reason)
+    elif action in ('start', 'finish'):
         key = arguments[0]
         stage = state['stages'][key]
         if action == 'start':
@@ -378,8 +381,8 @@ def main():
     if action == 'init':
         print(initialize(Path(directory).resolve(), arguments))
         return 0
-    if action not in ('start', 'finish', 'finalize'):
-        raise ValueError('Expected init, start, finish or finalize')
+    if action not in ('start', 'finish', 'skip', 'finalize'):
+        raise ValueError('Expected init, start, finish, skip or finalize')
     root = Path(directory)
     code = update(root, action, arguments)
     if action == 'finalize':

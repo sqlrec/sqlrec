@@ -8,11 +8,12 @@ bash bin/test.sh -all
 bash bin/test.sh --all -pl sqlrec-core -am
 ```
 
-The command retains its existing test scope and execution order: cache images,
-recreate Minikube, deploy dependencies, run Maven tests, then run SQL performance,
-GrowthBook, Hugging Face and full model quality benchmarks. It stops at the first
-failure. It does not add the separate local Python contract tests or change the
-Maven lifecycle from `test` to `verify`.
+The command caches images and deletes the existing `minikube` profile before
+preparing Minikube. If the CLI or profile is missing, the report marks both
+steps as `SKIPPED` and explains why. The command then deploys dependencies and
+runs Maven tests and the SQL performance, GrowthBook, Hugging Face and full
+model quality benchmarks. It stops at the first failure. The local Python
+contract tests run separately. Maven uses the `test` phase.
 
 Each invocation creates `benchmark/runs/<timestamp>_<id>/`. The terminal prints
 the report path at startup and on exit. Set `TEST_REPORT_ROOT` to change the

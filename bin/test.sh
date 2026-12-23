@@ -15,8 +15,8 @@ For an existing environment, deploy MySQL with bash deploy/mysql/deploy.sh.
 Override the MySQL test connection with
 SQLREC_TEST_MYSQL_URL, SQLREC_TEST_MYSQL_USER and SQLREC_TEST_MYSQL_PASSWORD.
 Set SQLREC_TEST_MYSQL_URL to an empty string to skip the MySQL test.
-With -all, cache images from the existing Minikube environment, delete it,
-rebuild Minikube, download resources, and deploy all test dependencies.
+With -all, cache images and delete the minikube profile if it exists.
+Then prepare Minikube, download resources, and deploy all test dependencies.
 Run Maven tests, then SQL performance, GrowthBook, Hugging Face and model quality benchmarks.
 Remaining arguments are passed to Maven unchanged.
 With -all, a complete report and stage logs are saved under benchmark/runs/.
@@ -58,6 +58,32 @@ finish_report() {
     if [ "${status}" -eq 0 ]; then status="${report_status}"; fi
     printf '\n[test] Full report: %s/summary.md\n' "${REPORT_DIR}"
     exit "${status}"
+}
+
+reset_minikube() {
+    local status=0 reason="" stage
+    if ! command -v minikube >/dev/null 2>&1; then
+        reason="Minikube is not installed."
+    else
+        minikube -p minikube status >/dev/null 2>&1 || status=$?
+        # Only exit 85 means the profile is missing. A stopped or unhealthy
+        # cluster may still have images that must be saved before deletion.
+        if [ "${status}" -eq 85 ]; then
+            reason="Minikube profile 'minikube' does not exist."
+        fi
+    fi
+    if [ -n "${reason}" ]; then
+        for stage in cache-images delete-minikube; do
+            printf '[test] Skipping %s. %s\n' "${stage}" "${reason}"
+            "${REPORT_PYTHON}" "${REPORT_SCRIPT}" skip "${REPORT_DIR}" "${stage}" "${reason}"
+        done
+        return 0
+    fi
+
+    # Delete only after image caching succeeds. The rebuilt cluster reloads the
+    # host-side cache through deploy_minikube.sh.
+    run_stage cache-images bash "${PROJECT_DIR}/deploy/cache_images.sh" save
+    run_stage delete-minikube minikube -p minikube delete
 }
 
 discover_cluster_address() {
@@ -137,10 +163,7 @@ if [ "${RUN_ALL}" = true ]; then
     trap 'exit 130' INT
     trap 'exit 143' TERM
     printf '[test] Report directory: %s\n' "${REPORT_DIR}"
-    run_stage cache-images bash "${PROJECT_DIR}/deploy/cache_images.sh" save
-    # Delete only after image caching succeeds. The rebuilt cluster reloads the
-    # host-side cache through deploy_minikube.sh.
-    run_stage delete-minikube minikube -p minikube delete
+    reset_minikube
     run_stage prepare-minikube bash "${PROJECT_DIR}/deploy/deploy_minikube.sh"
     # Discover addresses after cluster startup, including on a first deployment.
     run_stage cluster-address discover_cluster_address
