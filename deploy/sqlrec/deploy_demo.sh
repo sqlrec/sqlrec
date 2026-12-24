@@ -13,5 +13,7 @@ export DEBUG_TRACE="${DEBUG_TRACE:-false}"
 export TRACE_ENDPOINT="${TRACE_ENDPOINT:-http://${NODE_IP}:${JAEGER_OTLP_GRPC_PORT}}"
 export TRACE_SERVICE_NAME="${TRACE_SERVICE_NAME:-sqlrec}"
 
-render_config "${dir}/demo.yaml"
-kubectl apply -f "${dir}/demo.yaml.tmp" -n "${NAMESPACE}"
+if [ "${AUTH_ENABLED}" = false ]; then
+  unset AUTH_USERNAME AUTH_PASSWORD
+fi
+envsubst < "${dir}/demo.yaml" | kubectl apply -n "${NAMESPACE}" -f -

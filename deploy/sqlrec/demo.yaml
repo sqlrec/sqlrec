@@ -1,3 +1,13 @@
+apiVersion: v1
+kind: Secret
+metadata:
+  name: sqlrec-env
+stringData:
+  env.sh: |
+    export AUTH_ENABLED='${AUTH_ENABLED}'
+    export AUTH_USERNAME='${AUTH_USERNAME}'
+    export AUTH_PASSWORD='${AUTH_PASSWORD}'
+---
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -18,12 +28,8 @@ spec:
         - name: sqlrec
           image: sqlrec/sqlrec-demo:${SQLREC_VERSION}
           env:
-            - name: AUTH_ENABLED
-              value: "${AUTH_ENABLED}"
-            - name: AUTH_USERNAME
-              value: "${AUTH_USERNAME}"
-            - name: AUTH_PASSWORD
-              value: "${AUTH_PASSWORD}"
+            - name: SQLREC_ENV_CONF
+              value: /etc/sqlrec/secret/env.sh
             - name: SERVICE_NAME
               value: sqlrec
             - name: METRICS_TAG_KEYS
@@ -68,9 +74,16 @@ spec:
             - containerPort: ${SQLREC_DEBUG_PORT}
               name: debug
           volumeMounts:
+            - mountPath: /etc/sqlrec/secret
+              name: sqlrec-env
+              readOnly: true
             - mountPath: /var/log/sqlrec
               name: log-dir
       volumes:
+        - name: sqlrec-env
+          secret:
+            secretName: sqlrec-env
+            defaultMode: 0400
         - name: log-dir
           emptyDir: {}
 ---

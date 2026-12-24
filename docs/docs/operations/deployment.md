@@ -249,7 +249,9 @@ AUTH_ENABLED=true AUTH_USERNAME=alice AUTH_PASSWORD='replace-with-your-password'
 
 多个账号可设置 `AUTH_USERNAME=alice,bob`、`AUTH_PASSWORD=alice-secret,bob-secret`。两份列表长度须一致，每项非空白，用户名不能重复或包含冒号。逗号不能转义，空格属于凭证，控制字符不允许；不合法的配置会导致启动失败。
 
-配置可直接写入容器环境，也可放入由 `bin/server.sh` 通过 `SQLREC_ENV_CONF` 加载的环境文件。修改后重启或重新部署，SQL `SET` 和请求 `params` 不能覆盖。容器环境变量和渲染后的 YAML 都包含凭证。脚本开启了命令跟踪，部署日志也可能记录凭证。
+主服务和 Demo 的 Kubernetes 模板都使用 `sqlrec-env` Secret 保存认证配置，只有主服务模板写入元数据库凭据。两者均将 `env.sh` 只读挂载到 `/etc/sqlrec/secret/env.sh`，由 `bin/server.sh` 通过 `SQLREC_ENV_CONF` 在启动时加载。SQL `SET` 和请求 `params` 不能覆盖认证配置。部署日志和卸载时生成的 `sqlrec.yaml.tmp` 可能包含凭据。
+
+仅修改凭据时，重新运行部署脚本更新 Secret，再执行 `kubectl rollout restart deployment/sqlrec -n "${NAMESPACE:-sqlrec}"` 让新凭据生效。
 
 - HTTP 和 UI 使用 Basic 认证，缺少或错误凭证返回 `401`。`GET /health` 和 `GET /metrics` 允许匿名访问。
 - 所有认证客户端拥有相同能力，尚无角色或资源级权限控制。

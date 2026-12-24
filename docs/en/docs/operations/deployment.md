@@ -249,7 +249,9 @@ AUTH_ENABLED=true AUTH_USERNAME=alice AUTH_PASSWORD='replace-with-your-password'
 
 For multiple accounts, set `AUTH_USERNAME=alice,bob` and `AUTH_PASSWORD=alice-secret,bob-secret`. Both lists must have the same length; entries must be non-blank, usernames unique, and usernames must not contain colons. Commas separate entries and cannot be escaped. Spaces are part of credentials; control characters are rejected. Invalid credentials prevent startup.
 
-Set these values in the container environment or in a file loaded by `bin/server.sh` through `SQLREC_ENV_CONF`. Changes require a restart or redeployment; SQL `SET` and request `params` cannot override them. Credentials appear in the rendered YAML and container environment variables. Shell tracing can also record them in deployment logs.
+Both Kubernetes templates use the `sqlrec-env` Secret for authentication settings. Only the main server template includes metadata database credentials. Both mount `env.sh` read-only at `/etc/sqlrec/secret/env.sh`, which `bin/server.sh` loads through `SQLREC_ENV_CONF` at startup. SQL `SET` and request `params` cannot override authentication settings. Deployment logs and the `sqlrec.yaml.tmp` file generated during uninstall may contain credentials.
+
+If only credentials changed, rerun the deployment script to update the Secret, then run `kubectl rollout restart deployment/sqlrec -n "${NAMESPACE:-sqlrec}"` to load the new credentials.
 
 - HTTP and UI require Basic credentials. Missing or incorrect credentials return `401`. `GET /health` and `GET /metrics` allow anonymous access.
 - Authenticated clients have the same permissions; role-based and per-resource authorization are not available.
