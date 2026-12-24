@@ -42,7 +42,13 @@ jobs:
       DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
 
   publish-release:
-    needs: [build-test-release, publish-images]
+    needs: [build-test-release, publish-images, publish-maven]
+    # A disabled Maven Central job is skipped. Both required jobs must still succeed.
+    if: >-
+      ${{ !cancelled() &&
+          needs.build-test-release.result == 'success' &&
+          needs.publish-images.result == 'success' &&
+          (needs.publish-maven.result == 'success' || needs.publish-maven.result == 'skipped') }}
     runs-on: ubuntu-24.04
     concurrency:
       group: sqlrec-release-${{ github.ref }}

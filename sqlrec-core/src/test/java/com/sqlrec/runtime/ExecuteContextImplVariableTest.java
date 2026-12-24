@@ -1,9 +1,7 @@
 package com.sqlrec.runtime;
 
-import com.sqlrec.common.config.SqlRecConfigs;
 import com.sqlrec.udf.scalar.GetFunction;
 import org.apache.calcite.jdbc.CalciteSchema;
-import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 
 import java.util.Map;
@@ -11,53 +9,29 @@ import java.util.Map;
 import static org.junit.jupiter.api.Assertions.*;
 
 class ExecuteContextImplVariableTest {
-    private final boolean originalFallback = SqlRecConfigs.ENABLE_VARIABLE_ENV_FALLBACK.getDefaultValue();
     private final CalciteSchema schema = CalciteSchema.createRootSchema(false);
     private final ExecuteContextImpl context = new ExecuteContextImpl(schema);
-
-    @AfterEach
-    void restoreConfig() {
-        SqlRecConfigs.ENABLE_VARIABLE_ENV_FALLBACK.setDefaultValue(originalFallback);
-    }
+    private final SqlRecDataContextImpl dataContext = new SqlRecDataContextImpl(Map.of(), context);
 
     @Test
-    void fallsBackWithoutAddingEnvironmentToExecutionVariables() {
+    void executionVariablesIgnoreProcessEnvironment() {
         assertNotNull(System.getenv("PATH"));
-        assertEquals(System.getenv("PATH"), context.getVariable("PATH"));
-        assertEquals(System.getenv("PATH"), context.child().getVariable("PATH"));
-        assertFalse(context.getVariables().containsKey("PATH"));
-        var dataContext = new SqlRecDataContextImpl(Map.of(), context);
-        assertEquals(System.getenv("PATH"), GetFunction.evaluate(dataContext, "PATH"));
-        assertEquals(System.getenv("PATH"), GetFunction.evaluate(dataContext, "PATH", "default"));
-    }
-
-    @Test
-    void explicitValuesIncludingEmptyStringsOverrideEnvironmentAndRemovalRestoresFallback() {
-        context.setVariable("PATH", "override");
-        assertEquals("override", context.getVariable("PATH"));
-        context.setVariable("PATH", "");
-        assertEquals("", context.getVariable("PATH"));
-        context.setVariable("PATH", null);
-        assertEquals(System.getenv("PATH"), context.getVariable("PATH"));
-    }
-
-    @Test
-    void disabledFallbackCannotBeEnabledByExecutionVariables() {
-        SqlRecConfigs.ENABLE_VARIABLE_ENV_FALLBACK.setDefaultValue(false);
-        context.setVariable("ENABLE_VARIABLE_ENV_FALLBACK", "true");
         assertNull(context.getVariable("PATH"));
-        var dataContext = new SqlRecDataContextImpl(Map.of(), context);
+        assertNull(context.child().getVariable("PATH"));
+        assertNull(GetFunction.evaluate(dataContext, "PATH"));
         assertEquals("default", GetFunction.evaluate(dataContext, "PATH", "default"));
-        context.setVariable("PATH", "explicit");
-        assertEquals("explicit", context.getVariable("PATH"));
+        assertFalse(context.getVariables().containsKey("PATH"));
     }
 
     @Test
-    void missingInBothSourcesReturnsNullAndAllowsCallerDefault() {
-        String key = "SQLREC_TEST_MISSING_VARIABLE_8A4E63A1";
-        assertNull(System.getenv(key));
-        assertNull(context.getVariable(key));
-        var dataContext = new SqlRecDataContextImpl(Map.of(), context);
-        assertEquals("default", GetFunction.evaluate(dataContext, key, "default"));
+    void explicitValuesIncludingEmptyStringsAreVisibleUntilRemoved() {
+        context.setVariable("PATH", "explicit");
+        assertEquals("explicit", context.child().getVariable("PATH"));
+        assertEquals("explicit", GetFunction.evaluate(dataContext, "PATH", "default"));
+        context.setVariable("PATH", "");
+        assertEquals("", GetFunction.evaluate(dataContext, "PATH", "default"));
+        context.setVariable("PATH", null);
+        assertNull(context.getVariable("PATH"));
+        assertEquals("default", GetFunction.evaluate(dataContext, "PATH", "default"));
     }
 }

@@ -30,5 +30,5 @@ COPY --from=builder /app/bin/cli.sh ./
 # Set script as executable
 RUN chmod +x server.sh && chmod +x cli.sh
 
-# Use script as entry point
-ENTRYPOINT ["sh", "server.sh"]
+# server.sh uses Bash to source SQLREC_ENV_CONF.
+ENTRYPOINT ["bash", "/app/server.sh"]

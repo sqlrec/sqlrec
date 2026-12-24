@@ -228,14 +228,9 @@ SQLRec and Spark use ClusterRoleBindings to grant their service accounts `edit` 
 
 ### Execution Variables and Result Parameters
 
-These options are read only from the server process environment and default to enabled. SQL `SET` and request `params` cannot override them.
+SQL `GET` and the scalar function `get` read only execution variables. If your queries previously relied on environment variables of the same name, supply those application parameters through SQL `SET`, request `params`, or defaults in SQL.
 
-| Environment variable | Default | Description |
-| --- | --- | --- |
-| `ENABLE_VARIABLE_ENV_FALLBACK` | `true` | When an execution variable is absent (`null`), SQL reads the same-named environment variable; explicit empty strings do not trigger fallback |
-| `EXECUTE_RESULT_INCLUDE_PARAMS` | `true` | Include execution variables as `params` in SQL and function REST API results; disabling omits this JSON field without affecting variable use during execution |
-
-Set either environment variable to `false` and restart the service to disable it. Fallback values are never written into execution variables: `get_variables()` and response `params` contain only explicit execution variables. Removing an explicit variable restores environment fallback on subsequent reads. With fallback enabled, SQL can read server process environment settings by variable name.
+By default, the SQL and function REST APIs return execution variables in the `params` field. To omit this field, set `EXECUTE_RESULT_INCLUDE_PARAMS=false` in the server environment and restart the service. This setting leaves variable access unchanged. SQL `SET` and request `params` cannot override it.
 
 ### Entry Authentication
 

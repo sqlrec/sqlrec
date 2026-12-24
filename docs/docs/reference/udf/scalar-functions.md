@@ -280,7 +280,7 @@ LIMIT 300;
 | `key` | VARCHAR | 变量名 |
 | `defaultValue` | VARCHAR / INT / BIGINT / DOUBLE / BOOLEAN | 可选，变量不存在时返回的默认值，也决定返回类型 |
 
-**返回值**：未指定默认值时返回 `VARCHAR`；提供默认值时，将变量字符串转换为默认值对应的类型。默认在执行变量不存在时回退到同名环境变量，两者均不存在则返回 `defaultValue`，未指定默认值时返回 `NULL`。设置服务环境变量 `ENABLE_VARIABLE_ENV_FALLBACK=false` 可关闭回退；显式空字符串不触发回退。
+变量存在时，`get` 返回 `VARCHAR`，若提供了默认值，则将变量字符串转换为默认值对应的类型。变量不存在时返回 `defaultValue`，未指定默认值时返回 `NULL`。空字符串视为已设置的值。
 
 变量存在但无法转换为目标类型时直接报错，不使用默认值；整数溢出同样报错。布尔值只接受不区分大小写的 `true` 和 `false`。浮点数默认值请显式转换类型，例如 `CAST(0.5 AS DOUBLE)`。
 

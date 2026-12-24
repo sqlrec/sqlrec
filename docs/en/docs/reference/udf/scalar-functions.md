@@ -280,7 +280,7 @@ Variable retrieval function that gets the value of a variable from the execution
 | `key` | VARCHAR | Variable name |
 | `defaultValue` | VARCHAR / INT / BIGINT / DOUBLE / BOOLEAN | Optional default when the variable is absent; also determines the return type |
 
-**Return Value**: Returns `VARCHAR` when no default is provided. With a default, converts the variable string to the corresponding type. An absent execution variable falls back to the same-named environment variable by default; returns `defaultValue` if neither exists, or `NULL` when the default is omitted. Set the server environment variable `ENABLE_VARIABLE_ENV_FALLBACK=false` to disable fallback. Explicit empty strings do not trigger fallback.
+For an existing variable, `get` returns a `VARCHAR` or converts the string to the type of the supplied default. For a missing variable, it returns `defaultValue` or `NULL` if no default was supplied. An empty string counts as a value.
 
 An existing value that cannot be converted raises an error instead of using the default; integer overflow also raises an error. Boolean values accept only case-insensitive `true` and `false`. For floating-point defaults, use an explicit cast such as `CAST(0.5 AS DOUBLE)`.
 

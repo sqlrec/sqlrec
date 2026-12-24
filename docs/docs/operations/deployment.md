@@ -228,14 +228,9 @@ SQLRec 和 Spark 默认通过 ClusterRoleBinding 授予服务账号跨命名空�
 
 ### 执行变量与结果参数
 
-以下配置仅从服务进程环境读取，均默认开启；SQL `SET` 和请求 `params` 不能覆盖它们。
+SQL 的 `GET` 和标量函数 `get` 只读取执行上下文中的变量。升级后，原来依赖同名环境变量的业务参数可通过 SQL `SET`、请求 `params` 或 SQL 中的默认值提供。
 
-| 环境变量 | 默认值 | 说明 |
-| --- | --- | --- |
-| `ENABLE_VARIABLE_ENV_FALLBACK` | `true` | 执行变量不存在（`null`）时，SQL 读取同名环境变量；显式空字符串不回退 |
-| `EXECUTE_RESULT_INCLUDE_PARAMS` | `true` | SQL 和函数 REST API 的执行结果包含执行变量 `params`；关闭后 JSON 省略该字段，不影响执行变量的使用 |
-
-设置对应环境变量为 `false` 并重启服务即可关闭。环境变量回退不会将读取的值写入执行变量，`get_variables()` 和响应 `params` 仅包含显式执行变量。删除显式变量后，后续读取会再次回退到环境变量。开启回退时，SQL 可通过变量名读取服务进程中的环境配置。
+SQL 和函数 REST API 默认在响应的 `params` 字段中返回执行变量。将服务进程的环境变量 `EXECUTE_RESULT_INCLUDE_PARAMS` 设为 `false` 并重启服务，即可省略该字段。此设置不影响变量的使用，SQL `SET` 和请求 `params` 无法覆盖它。
 
 ### 入口认证
 
