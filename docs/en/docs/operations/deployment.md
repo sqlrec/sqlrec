@@ -149,32 +149,113 @@ The existing-cluster flow can be reused, but SRE teams should review component c
 
 ### Deploy SQLRec on its own
 
-With existing Kubernetes, PostgreSQL, Hive Metastore, and HDFS services, run `deploy/sqlrec/deploy_core.sh` from the repository root. Skip `download_resource.sh` and `deploy_components.sh`. The script uses the current kubectl context and the SQLRec template's NodePorts. Configure Milvus, Redis, and Kafka through connector options in your table DDL.
+With existing Kubernetes, PostgreSQL, Hive Metastore and HDFS services, check the current kubectl context and run `deploy/sqlrec/deploy_core.sh` from the repository root. Export production settings yourself. Skip the development scripts `deploy.sh`, `download_resource.sh` and `deploy_components.sh`.
 
-Prepare a dedicated database reachable from the deployment host and the pods. The host needs kubectl, psql, curl, tar, and envsubst. Inject `META_DB_PASSWORD` and `AUTH_PASSWORD` through your deployment environment and replace the example addresses and names below.
+#### Files on the resource PV
+
+SQLRec and model pods mount the same volume through `RESOURCE_PVC_NAME`. **The PV root maps to `RESOURCE_DIR` in the container.** To prepare the volume manually, place the complete extracted Linux JDK and Hadoop client directories side by side at the root. Keep the scripts, JARs, libraries and executable permissions. Archives or the two executables alone are insufficient.
+
+This Linux amd64 example shows key paths only. Match the directory names to `CONTAINER_JAVA_HOME` and `HADOOP_HOME`. For arm64 nodes, set `CONTAINER_ARCH=arm64`, use the `linux-aarch64` JDK directory suffix and select the matching Hadoop distribution.
+
+```text
+${RESOURCE_DIR}/
+├── amazon-corretto-8.472.08.1-linux-x64/   (${CONTAINER_JAVA_HOME})
+│   ├── bin/java
+│   ├── jre/
+│   └── lib/
+└── hadoop-3.4.3/                          (${HADOOP_HOME})
+    ├── bin/hadoop
+    ├── libexec/
+    ├── lib/native/
+    ├── share/hadoop/
+    └── etc/hadoop/
+        ├── core-site.xml
+        ├── hdfs-site.xml
+        └── hive-site.xml                   # Optional
+```
+
+- The container user must be able to execute `bin/java` and `bin/hadoop`. Hadoop supplies client dependencies through `hadoop classpath`.
+- Provide readable, nonempty `core-site.xml` and `hdfs-site.xml` for the target cluster. Include `hive-site.xml` if needed. If it is missing or empty during upload, the script writes `<configuration/>` to clear stale settings.
+- Standalone deployments sync only these two directories. A full development deployment also syncs Hive, Spark, optional Kyuubi and dependency JARs at the volume root. Model files live on the filesystem specified by `MODEL_BASE_PATH`.
+
+#### Which JARs belong on the PV?
+
+For standalone SQLRec with the standard image, HDFS and an existing Hive Metastore, keep the Hadoop distribution intact. No extra JARs are needed at the PV root.
+
+| Use case | JARs and location |
+|---|---|
+| HDFS (`hdfs://`) | Keep `share/hadoop/common/hadoop-common-*.jar`, `share/hadoop/hdfs/hadoop-hdfs-client-*.jar` and their dependencies under `HADOOP_HOME`. The startup script adds the output of `hadoop classpath` to the JVM classpath. |
+| PostgreSQL and an existing Hive Metastore | The SQLRec frontend JAR in the image includes the JDBC driver and Hive Metastore client. |
+| JuiceFS (`jfs://`) | Install the compatible `juicefs-hadoop-*.jar` in `${HADOOP_HOME}/share/hadoop/common/lib/`. The development stack copies it there automatically. For standalone deployments, add it to the extracted client before upload or to the same directory on the mounted volume. |
+
+The standalone upload (`sync.sh --client-only`) copies the two client directories and skips JARs at the PV root. SQLRec does not scan the volume root by default. The **full development stack** also checks for the following root-level JARs for its other components. Keep these files on a shared development volume.
+
+- JuiceFS and HMS use `juicefs-hadoop-*.jar`, `postgresql-*.jar` and `commons-collections-*.jar`. The HMS setup also copies Commons Collections into Hive's `lib/`.
+- Flink SQL Gateway uses the JuiceFS JAR plus `flink-shaded-hadoop-2-uber-*.jar`, `flink-sql-connector-hive-*.jar` and `sqlrec-flink-*.jar`.
+
+#### Configure mount paths and endpoints
+
+This example assumes an authorized ServiceAccount and a reachable SQLRec database. Inject `META_DB_PASSWORD` and `AUTH_PASSWORD` through your deployment system. Adjust paths, versions, ports and endpoints for your environment. Restrict access to deployment logs because shell tracing can expose passwords.
 
 ```bash
 export NAMESPACE=sqlrec-prod
-export CONTAINER_ARCH=amd64
-export STORAGE_CLASS=nfs-rwx
+export SQLREC_VERSION=0.2.0
+export SQLREC_SERVICE_ACCOUNT=sqlrec-prod
+export SQLREC_THRIFT_PORT=30000 SQLREC_REST_PORT=30001 SQLREC_DEBUG_PORT=30002
+export DEPLOY_TIMEOUT=3600
+
+export RESOURCE_PV_NAME=sqlrec-resource-pv
 export RESOURCE_PVC_NAME=sqlrec-resource-pvc
-export POSTGRESQL_HOST=pg.example.com
-export POSTGRESQL_PORT=5432
-export POSTGRESQL_DB=sqlrec
+export BASE_DIR=/opt/sqlrec
+export RESOURCE_DIR="${BASE_DIR}/data/resource"
+export CONTAINER_ARCH=amd64
+export JAVA_VERSION=8.472.08.1 HADOOP_VERSION=3.4.3
+export CONTAINER_JAVA_HOME="${RESOURCE_DIR}/amazon-corretto-${JAVA_VERSION}-linux-x64"
+export HADOOP_HOME="${RESOURCE_DIR}/hadoop-${HADOOP_VERSION}"
+
+export POSTGRESQL_HOST=pg.example.com POSTGRESQL_PORT=5432 POSTGRESQL_DB=sqlrec
 export META_DB_USER=sqlrec
+export META_DB_URL="jdbc:postgresql://${POSTGRESQL_HOST}:${POSTGRESQL_PORT}/${POSTGRESQL_DB}"
 export HIVE_METASTORE_URI=thrift://hms.example.com:9083
-export HADOOP_CONFIG_DIR=/etc/hadoop/conf
 export MODEL_BASE_PATH=hdfs://production/user/sqlrec/models
-export AUTH_USERNAME=sqlrec
+export AUTH_ENABLED=true AUTH_USERNAME=sqlrec
+```
+
+#### Upload or reuse resources
+
+**For the first upload or a configuration update**, install kubectl, psql, envsubst, curl and tar on the deployment host. Put the cluster XML files in `HADOOP_CONFIG_DIR` on that host. The script stages clients in `${BASE_DIR}/data/resource`, copies the XML into Hadoop's `etc/hadoop/` and uploads both clients through a temporary pod. A new PVC needs a StorageClass supporting ReadWriteMany. Omit `STORAGE_CLASS` for a compatible existing PVC.
+
+```bash
+export STORAGE_MODE=shared
+export STORAGE_CLASS=nfs-rwx
+export RESOURCE_STORAGE_SIZE=20Gi
+export HADOOP_CONFIG_DIR=/etc/hadoop/conf
 bash deploy/sqlrec/deploy_core.sh
 ```
 
-- Place the customer's `core-site.xml` and `hdfs-site.xml` in the local `HADOOP_CONFIG_DIR`, with an optional `hive-site.xml`. Verify HDFS connectivity and read/write access to the model directory from pods. The default container architecture is amd64. Set arm64 for ARM nodes.
-- The script reuses a named ReadWriteMany PVC. You can omit `STORAGE_CLASS` when reusing a claim. New claims require a ReadWriteMany StorageClass and default to `RESOURCE_STORAGE_SIZE=20Gi`. Only Hadoop, container Java and configuration are synchronized.
-- To update SQLRec settings while keeping the existing clients and Hadoop configuration, keep the same environment and run `bash deploy/sqlrec/deploy_core.sh --reuse-resources`.
-- If only the Hadoop XML files change, run `bash deploy/sqlrec/deploy_core.sh` to sync them, then run `kubectl rollout restart deployment/sqlrec -n "${NAMESPACE:-sqlrec}"` to reload the configuration.
-- Local psql runs `deploy/sql/master.sql` in a transaction to create missing tables. It does not provision a database or migrate existing tables. Set `SQLREC_SERVICE_ACCOUNT` to reuse an existing account with its current permissions. Otherwise the script creates the `sqlrec` service account and grants it cluster-wide `edit` access.
-- Flink forwarding defaults to off. To enable it, set `FLINK_SQL_GATEWAY_ADDRESS` and `FLINK_SQL_GATEWAY_PORT` (default 10000). The script waits for the SQLRec Deployment to become ready. Use `sqlrec/uninstall.sh` only for development environments.
+**To reuse a populated PV**, keep the service and mount settings above. The command below checks only that the PVC exists. It skips downloads, uploads and file checks on the volume. Use it for a manually populated volume as well.
+
+```bash
+bash deploy/sqlrec/deploy_core.sh --reuse-resources
+```
+
+If a SQLRec pod is already running, check the mount from inside the container. Its `JAVA_HOME` corresponds to `CONTAINER_JAVA_HOME` at deployment time. After an XML-only update, run `kubectl rollout restart deployment/sqlrec -n "${NAMESPACE}"` to reload the files.
+
+```bash
+kubectl exec -n "${NAMESPACE}" deployment/sqlrec -- sh -ec '
+  test -x "$JAVA_HOME/bin/java"
+  test -x "$HADOOP_HOME/bin/hadoop"
+  ls "$HADOOP_HOME"/share/hadoop/common/hadoop-common-*.jar
+  ls "$HADOOP_HOME"/share/hadoop/hdfs/hadoop-hdfs-client-*.jar
+  for file in core-site.xml hdfs-site.xml; do
+    test -r "$HADOOP_HOME/etc/hadoop/$file"
+    test -s "$HADOOP_HOME/etc/hadoop/$file"
+  done
+  echo "SQLRec client files OK"
+'
+```
+
+For Flink forwarding, set `FLINK_SQL_GATEWAY_ADDRESS` and `FLINK_SQL_GATEWAY_PORT`. Configure Milvus, Redis and Kafka through connector options in your table DDL. Use `sqlrec/uninstall.sh` only in development.
 
 ### Dependencies
 
@@ -215,16 +296,13 @@ Keep namespace, version, path, and architecture settings consistent between reso
 | `RUSTFS_ACCESS_KEY` / `RUSTFS_SECRET_KEY` | Shared S3 credentials |
 | `DEPLOY_TIMEOUT` | Deployment wait timeout, default `3600` seconds |
 
-Both deployment paths use `deploy/sqlrec/deploy_core.sh` to initialize tables, configure permissions and deploy SQLRec. The script builds `META_DB_URL` from `POSTGRESQL_HOST`, `POSTGRESQL_PORT` and `POSTGRESQL_DB`. Set `PGSSLMODE` to specify the SSL mode for both psql and JDBC. `MODEL_BASE_PATH` defaults to `/user/sqlrec/models`.
-
-- `deploy_components.sh` provisions the SQLRec database and calls `sqlrec/deploy.sh`. This script uses `NODE_IP` and the configured ports for PostgreSQL and HMS, and reuses the resources uploaded during HMS deployment.
-- For a standalone deployment, supply the connection settings and `HADOOP_CONFIG_DIR` as shown above. The script prepares Hadoop and Java in a separate local directory and uploads them to the shared PVC. Use the same environment when redeploying.
+Both paths use `deploy/sqlrec/deploy_core.sh` for permissions, schema initialization and rollout. The development wrapper `deploy/sqlrec/deploy.sh` provisions PostgreSQL and reuses the populated PVC. For standalone deployments, set `POSTGRESQL_HOST`, `POSTGRESQL_PORT` and `POSTGRESQL_DB` for psql and `META_DB_URL` for JDBC. Use the same database and SSL mode for both clients. Set `PGSSLMODE` for psql and the `sslmode` parameter in the JDBC URL.
 
 When starting SQLRec directly, set `META_DB_URL` and `HIVE_METASTORE_URI` for remote metadata. `FLINK_SQL_GATEWAY_ADDRESS` and `TRACE_ENDPOINT` default to empty and disable those features. For SQL-file mode, set `SQL_SCHEMA_DIR` instead of metadata endpoints.
 
 Connect using [CLI, Beeline, or Python](../guides/clients.md). Source development and integration tests are covered in [Development and Testing](../development/testing.md).
 
-SQLRec and Spark use ClusterRoleBindings to grant their service accounts `edit` access across namespaces by default. SQLRec uses the fixed binding name `sqlrec-role`. When deploying to multiple namespaces in one cluster, set `SQLREC_SERVICE_ACCOUNT` to an authorized account in each namespace to avoid overwriting the shared binding.
+For standalone deployments, specify an authorized `SQLREC_SERVICE_ACCOUNT`. Setting `CREATE_SQLREC_SERVICE_ACCOUNT=true` creates the account and grants cluster-wide `edit` through the fixed binding `sqlrec-role`. Reusing that binding in another namespace replaces its subject.
 
 ### Execution Variables and Result Parameters
 
@@ -287,9 +365,9 @@ Configure these in the container environment or `SQLREC_ENV_CONF`, then restart 
 
 ### SQL Initialization
 
-`deploy/sqlrec/deploy_core.sh` waits for PostgreSQL, runs `deploy/sql/master.sql`, then deploys SQLRec. No manual SQL import is needed. Existing tables are reused; this file does not migrate existing table schemas.
+The production database must already accept connections. `deploy/sqlrec/deploy_core.sh` runs `deploy/sql/master.sql` once in a transaction to create missing tables. It leaves existing tables unchanged. A connection or SQL error stops deployment. SQL errors roll back the transaction.
 
-If PostgreSQL is not ready, adjust `PSQL_MAX_ATTEMPTS` (default 30), `PSQL_RETRY_INTERVAL` (5 seconds), or `PGCONNECT_TIMEOUT` (10 seconds). SQL initialization errors stop deployment and roll back that initialization transaction; fix the reported SQL error before retrying.
+Only the development script `deploy/sqlrec/deploy.sh` waits for PostgreSQL. It defaults to 30 attempts (`PSQL_MAX_ATTEMPTS`), 5 seconds between attempts (`PSQL_RETRY_INTERVAL`) and a 10-second connection timeout (`PGCONNECT_TIMEOUT`).
 
 ## Verification and Troubleshooting
 

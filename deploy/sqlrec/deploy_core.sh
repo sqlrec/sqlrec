@@ -2,132 +2,124 @@
 set -exo pipefail
 dir="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd -P)"
 
-# Both deployment paths use an existing PostgreSQL database and Hive Metastore.
-: "${POSTGRESQL_HOST:?Set POSTGRESQL_HOST}"
-: "${META_DB_USER:?Set META_DB_USER}"
-: "${META_DB_PASSWORD:?Set META_DB_PASSWORD}"
-: "${HIVE_METASTORE_URI:?Set HIVE_METASTORE_URI}"
-POSTGRESQL_PORT="${POSTGRESQL_PORT:-5432}"
-POSTGRESQL_DB="${POSTGRESQL_DB:-sqlrec}"
-if ! [[ "${POSTGRESQL_PORT}" =~ ^[1-9][0-9]{0,4}$ ]] || [ "${POSTGRESQL_PORT}" -gt 65535 ]; then
-  echo "ERROR: invalid POSTGRESQL_PORT: ${POSTGRESQL_PORT}" >&2
-  exit 1
+if [ "$#" -eq 0 ]; then
+  reuse_resources=false
+elif [ "$#" -eq 1 ] && [ "$1" = --reuse-resources ]; then
+  reuse_resources=true
+else
+  echo "Usage: $0 [--reuse-resources]" >&2
+  exit 2
 fi
-export META_DB_URL="jdbc:postgresql://${POSTGRESQL_HOST}:${POSTGRESQL_PORT}/${POSTGRESQL_DB}"
-if [ -n "${PGSSLMODE:-}" ]; then
-  META_DB_URL="${META_DB_URL}?sslmode=${PGSSLMODE}"
-fi
-export MODEL_BASE_PATH="${MODEL_BASE_PATH:-/user/sqlrec/models}"
-export FLINK_SQL_GATEWAY_ADDRESS="${FLINK_SQL_GATEWAY_ADDRESS:-}"
-export FLINK_SQL_GATEWAY_PORT="${FLINK_SQL_GATEWAY_PORT:-10000}"
 
-# Check credentials before env.sh supplies development defaults.
-case "${AUTH_ENABLED:-true}" in
+# 1. Check inputs before changing the cluster. envsubst silently replaces
+# missing variables with empty strings, so check the required values first.
+echo "[1/5] Check deployment settings"
+fail() {
+  echo "ERROR: $*" >&2
+  exit 1
+}
+
+for tool in kubectl envsubst psql; do
+  command -v "${tool}" >/dev/null || fail "Missing command ${tool}"
+done
+
+# Point META_DB_URL (JDBC) and POSTGRESQL_* (psql) at the same database.
+# Supply passwords through the deployment environment.
+required=(
+  NAMESPACE SQLREC_VERSION SQLREC_SERVICE_ACCOUNT DEPLOY_TIMEOUT
+  SQLREC_REST_PORT SQLREC_THRIFT_PORT SQLREC_DEBUG_PORT
+  RESOURCE_PVC_NAME RESOURCE_PV_NAME RESOURCE_DIR HADOOP_HOME CONTAINER_JAVA_HOME
+  POSTGRESQL_HOST POSTGRESQL_PORT POSTGRESQL_DB META_DB_USER META_DB_PASSWORD META_DB_URL
+  AUTH_ENABLED HIVE_METASTORE_URI MODEL_BASE_PATH
+)
+for name in "${required[@]}"; do
+  [ -n "${!name:-}" ] || fail "Export ${name} before running this script."
+done
+case "${AUTH_ENABLED}" in
   true)
     : "${AUTH_USERNAME:?Set AUTH_USERNAME}"
     : "${AUTH_PASSWORD:?Set AUTH_PASSWORD}"
     ;;
-  false) ;;
-  *) echo 'ERROR: AUTH_ENABLED must be true or false.' >&2; exit 1 ;;
+  false) unset AUTH_USERNAME AUTH_PASSWORD ;;
+  *) fail "AUTH_ENABLED must be true or false." ;;
 esac
 
-PSQL_MAX_ATTEMPTS="${PSQL_MAX_ATTEMPTS:-30}"
-PSQL_RETRY_INTERVAL="${PSQL_RETRY_INTERVAL:-5}"
-export PGCONNECT_TIMEOUT="${PGCONNECT_TIMEOUT:-10}"
-if ! [[ "${PSQL_MAX_ATTEMPTS}" =~ ^[1-9][0-9]*$ ]] || ! [ "${PSQL_MAX_ATTEMPTS}" -gt 0 ]; then
-  echo "ERROR: PSQL_MAX_ATTEMPTS must be a positive integer." >&2
-  exit 1
-fi
-if ! [[ "${PSQL_RETRY_INTERVAL}" =~ ^(0|[1-9][0-9]*)$ ]] || ! [ "${PSQL_RETRY_INTERVAL}" -ge 0 ]; then
-  echo "ERROR: PSQL_RETRY_INTERVAL must be a non-negative integer." >&2
-  exit 1
-fi
-if ! [[ "${PGCONNECT_TIMEOUT}" =~ ^[1-9][0-9]*$ ]] || ! [ "${PGCONNECT_TIMEOUT}" -gt 0 ]; then
-  echo "ERROR: PGCONNECT_TIMEOUT must be a positive integer." >&2
-  exit 1
+if ! [[ "${POSTGRESQL_PORT}" =~ ^[1-9][0-9]{0,4}$ ]] || [ "${POSTGRESQL_PORT}" -gt 65535 ]; then
+  fail "POSTGRESQL_PORT must be between 1 and 65535."
 fi
 
-# Standalone defaults. deploy.sh inherits the existing resource settings from env.sh.
-export BASE_DIR="${BASE_DIR:-${dir%/*}/data/prod/${NAMESPACE:-sqlrec}}"
-export RESOURCE_STORAGE_SIZE="${RESOURCE_STORAGE_SIZE:-20Gi}"
-export CONTAINER_ARCH="${CONTAINER_ARCH:-amd64}"
-source "${dir}/../env.sh"
-require_commands kubectl envsubst psql
-if [ "${AUTH_ENABLED}" = false ]; then
-  unset AUTH_USERNAME AUTH_PASSWORD
-fi
-
-if [ "$#" -eq 0 ]; then
-  : "${HADOOP_CONFIG_DIR:?Set HADOOP_CONFIG_DIR}"
-  for file in core-site.xml hdfs-site.xml; do
-    if [ ! -s "${HADOOP_CONFIG_DIR}/${file}" ]; then
-      echo "ERROR: missing or empty ${HADOOP_CONFIG_DIR}/${file}" >&2
-      exit 1
-    fi
+# 2. The Pod mounts the PV root at RESOURCE_DIR. Keep both complete, unpacked
+# client directories directly under it. Example for Linux amd64:
+#   amazon-corretto-8.472.08.1-linux-x64/  -> CONTAINER_JAVA_HOME (bin/java)
+#   hadoop-3.4.3/                          -> HADOOP_HOME (bin/hadoop)
+#     etc/hadoop/core-site.xml             required
+#     etc/hadoop/hdfs-site.xml             required
+#     etc/hadoop/hive-site.xml             optional
+#     share/hadoop/common/ and hdfs/       keep the bundled Hadoop JARs
+#     share/hadoop/common/lib/juicefs-hadoop-*.jar  only for jfs://
+# The standard SQLRec image includes PostgreSQL JDBC and the Hive Metastore
+# client. For HDFS, no extra JARs are needed at the PV root. The client-only
+# upload skips root-level JARs and does not install filesystem plugins.
+# Match the node architecture and keep both binaries executable. The upload
+# path copies the XML from HADOOP_CONFIG_DIR. --reuse-resources only checks
+# that the claim exists, so verify the files on the mounted volume first.
+echo "[2/5] Check or populate PVC ${NAMESPACE}/${RESOURCE_PVC_NAME}"
+if [ "${reuse_resources}" = true ]; then
+  kubectl get pvc "${RESOURCE_PVC_NAME}" -n "${NAMESPACE}"
+else
+  for tool in curl tar; do
+    command -v "${tool}" >/dev/null || fail "Missing command ${tool}"
   done
-  require_commands curl tar
-  export STORAGE_MODE=shared
+  : "${BASE_DIR:?Set BASE_DIR}"
+  : "${CONTAINER_ARCH:?Set CONTAINER_ARCH to amd64 or arm64}"
+  : "${HADOOP_CONFIG_DIR:?Set HADOOP_CONFIG_DIR}"
+  [ "${STORAGE_MODE:-}" = shared ] || fail "Export STORAGE_MODE=shared for client uploads."
+  [ "${RESOURCE_DIR}" = "${BASE_DIR}/data/resource" ] || fail "RESOURCE_DIR must match BASE_DIR/data/resource."
+  for file in core-site.xml hdfs-site.xml; do
+    [ -s "${HADOOP_CONFIG_DIR}/${file}" ] || fail "Missing or empty ${HADOOP_CONFIG_DIR}/${file}"
+  done
+
   namespace="$(kubectl get namespace "${NAMESPACE}" --ignore-not-found -o name)"
   if [ -z "${namespace}" ]; then
     kubectl create namespace "${NAMESPACE}"
   fi
   bash "${dir}/../storage/deploy.sh"
   bash "${dir}/../hadoop/init.sh" --container-only
+
+  # Clear stale Hive settings if the optional hive-site.xml was omitted.
   conf="${HADOOP_HOME}/etc/hadoop"
   cp "${HADOOP_CONFIG_DIR}/core-site.xml" "${HADOOP_CONFIG_DIR}/hdfs-site.xml" "${conf}/"
   if [ -s "${HADOOP_CONFIG_DIR}/hive-site.xml" ]; then
     cp "${HADOOP_CONFIG_DIR}/hive-site.xml" "${conf}/"
   else
-    # Clear Hive settings left by a previous deployment.
     echo '<configuration/>' > "${conf}/hive-site.xml"
   fi
   bash "${dir}/../storage/sync.sh" --client-only
-elif [ "$#" -eq 1 ] && [ "$1" = --reuse-resources ]; then
-  # Reuse the resource PVC prepared during the initial deployment.
-  kubectl get pvc "${RESOURCE_PVC_NAME}" -n "${NAMESPACE}" >/dev/null
-else
-  echo "Usage: $0 [--reuse-resources]" >&2
-  exit 2
 fi
 
-if [ -n "${SQLREC_SERVICE_ACCOUNT:-}" ]; then
-  kubectl get serviceaccount "${SQLREC_SERVICE_ACCOUNT}" -n "${NAMESPACE}" >/dev/null
-else
-  export SQLREC_SERVICE_ACCOUNT=sqlrec
-  kubectl create serviceaccount sqlrec -n "${NAMESPACE}" --dry-run=client -o yaml | kubectl apply -f -
+# 3. Reuse the specified ServiceAccount. CREATE_SQLREC_SERVICE_ACCOUNT=true
+# creates it and grants cluster-wide edit access through the sqlrec-role binding.
+echo "[3/5] Check SQLRec permissions"
+if [ "${CREATE_SQLREC_SERVICE_ACCOUNT:-}" = true ]; then
+  kubectl create serviceaccount "${SQLREC_SERVICE_ACCOUNT}" -n "${NAMESPACE}" \
+    --dry-run=client -o yaml | kubectl apply -f -
   kubectl create clusterrolebinding sqlrec-role --clusterrole=edit \
-    --serviceaccount="${NAMESPACE}:sqlrec" --dry-run=client -o yaml | kubectl apply -f -
+    --serviceaccount="${NAMESPACE}:${SQLREC_SERVICE_ACCOUNT}" \
+    --dry-run=client -o yaml | kubectl apply -f -
+else
+  kubectl get serviceaccount "${SQLREC_SERVICE_ACCOUNT}" -n "${NAMESPACE}"
 fi
 
-export PGPASSWORD="${META_DB_PASSWORD}"
-psql_args=(-X -w -h "${POSTGRESQL_HOST}" -p "${POSTGRESQL_PORT}" -U "${META_DB_USER}" -d "${POSTGRESQL_DB}" -v ON_ERROR_STOP=1)
-# Retry connection readiness only; SQL errors must stop deployment immediately.
-for ((attempt = 1; attempt <= PSQL_MAX_ATTEMPTS; attempt++)); do
-  if psql "${psql_args[@]}" -c 'SELECT 1' >/dev/null; then
-    break
-  fi
-  if [ "${attempt}" -eq "${PSQL_MAX_ATTEMPTS}" ]; then
-    echo "ERROR: PostgreSQL is not ready after ${PSQL_MAX_ATTEMPTS} attempts." >&2
-    exit 1
-  fi
-  echo "PostgreSQL is not ready; retrying in ${PSQL_RETRY_INTERVAL}s (${attempt}/${PSQL_MAX_ATTEMPTS})..." >&2
-  sleep "${PSQL_RETRY_INTERVAL}"
-done
+# 4. PostgreSQL must already be ready. Create missing tables in one transaction.
+# A connection or SQL error stops the deployment immediately.
+echo "[4/5] Create missing tables"
+PGPASSWORD="${META_DB_PASSWORD}" psql -X -w -v ON_ERROR_STOP=1 \
+  -h "${POSTGRESQL_HOST}" -p "${POSTGRESQL_PORT}" \
+  -U "${META_DB_USER}" -d "${POSTGRESQL_DB}" \
+  --single-transaction -f "${dir}/../sql/master.sql"
 
-if ! psql "${psql_args[@]}" --single-transaction -f "${dir}/../sql/master.sql"; then
-  echo "ERROR: failed to initialize SQLRec schema; stopping deployment." >&2
-  exit 1
-fi
-
-DEFAULT_JAVA_TOOL_OPTIONS="-XX:+UseCompactObjectHeaders -XX:+UseStringDeduplication"
-export JAVA_TOOL_OPTIONS="${JAVA_TOOL_OPTIONS:-${DEFAULT_JAVA_TOOL_OPTIONS}}"
-if [ "${DEBUG_MODE:-false}" = "true" ]; then
-  export JAVA_TOOL_OPTIONS="-agentlib:jdwp=transport=dt_socket,server=y,suspend=n,address=*:${SQLREC_DEBUG_PORT}"
-fi
-
-export DEBUG_TRACE="${DEBUG_TRACE:-false}"
-export TRACE_ENDPOINT="${TRACE_ENDPOINT:-}"
-export TRACE_SERVICE_NAME="${TRACE_SERVICE_NAME:-sqlrec}"
-
+# 5. Apply the Secret, Deployment and Service, then wait for ready Pods.
+# The rendered YAML contains passwords. Pipe it directly to kubectl.
+echo "[5/5] Deploy SQLRec and wait for readiness"
 envsubst < "${dir}/sqlrec.yaml" | kubectl apply -n "${NAMESPACE}" -f -
 kubectl rollout status deployment/sqlrec -n "${NAMESPACE}" --timeout="${DEPLOY_TIMEOUT}s"

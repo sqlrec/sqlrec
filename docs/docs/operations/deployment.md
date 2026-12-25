@@ -149,32 +149,113 @@ bash ./deploy/storage/sync.sh
 
 ### 独立部署 SQLRec
 
-已有 Kubernetes、PostgreSQL、Hive Metastore 和 HDFS 时，在项目根目录直接执行 `deploy/sqlrec/deploy_core.sh`。跳过 `download_resource.sh` 和 `deploy_components.sh`。脚本使用当前 kubectl context，保留 SQLRec 模板的 NodePort 端口。Milvus、Redis 和 Kafka 通过建表 SQL 的 Connector 参数接入。
+已有 Kubernetes、PostgreSQL、Hive Metastore 和 HDFS 时，直接在项目根目录执行 `deploy/sqlrec/deploy_core.sh`。先确认当前 kubectl context。生产环境自行导出变量，跳过开发环境的 `deploy.sh`、`download_resource.sh` 和 `deploy_components.sh`。
 
-预先创建 SQLRec 专用数据库，确保部署机和 Pod 均能连接。部署机需要 kubectl、psql、curl、tar 和 envsubst。通过部署系统向环境注入 `META_DB_PASSWORD` 和 `AUTH_PASSWORD`，替换以下示例地址和名称。
+#### 资源 PV 文件清单
+
+SQLRec 和模型 Pod 通过 `RESOURCE_PVC_NAME` 挂载同一个资源卷。**PV 根目录对应容器内的 `RESOURCE_DIR`**。手动准备时，把完整解压的 Linux JDK 和 Hadoop 客户端目录并排放在卷根目录，保留脚本、JAR、库文件及执行权限。只放压缩包或单独复制两个可执行文件都无法运行。
+
+以下以 Linux amd64 为例，仅列出关键路径。目录名要与 `CONTAINER_JAVA_HOME`、`HADOOP_HOME` 一致。arm64 节点设置 `CONTAINER_ARCH=arm64`，JDK 目录后缀改为 `linux-aarch64`，并使用对应架构的 Hadoop 发行包。
+
+```text
+${RESOURCE_DIR}/
+├── amazon-corretto-8.472.08.1-linux-x64/   (${CONTAINER_JAVA_HOME})
+│   ├── bin/java
+│   ├── jre/
+│   └── lib/
+└── hadoop-3.4.3/                          (${HADOOP_HOME})
+    ├── bin/hadoop
+    ├── libexec/
+    ├── lib/native/
+    ├── share/hadoop/
+    └── etc/hadoop/
+        ├── core-site.xml
+        ├── hdfs-site.xml
+        └── hive-site.xml                   # 可选
+```
+
+- `bin/java` 和 `bin/hadoop` 必须能由容器用户执行。Hadoop 通过 `hadoop classpath` 加载客户端依赖。
+- `core-site.xml` 和 `hdfs-site.xml` 必须可读、非空，且指向目标集群。按需提供 `hive-site.xml`。自动上传时若该文件缺失或为空，脚本写入 `<configuration/>` 清除旧配置。
+- 独立部署只同步上述两个目录。全量开发环境还会同步 Hive、Spark、可选的 Kyuubi 和卷根目录下的依赖 JAR。模型文件保存在 `MODEL_BASE_PATH` 指向的文件系统中。
+
+#### PV 中需要哪些 JAR
+
+使用标准 SQLRec 镜像、HDFS 和已有 Hive Metastore 独立部署时，保留 Hadoop 发行包中的全部 JAR 即可，**无需在 PV 根目录额外放置 JAR**。
+
+| 使用场景 | 所需 JAR 及位置 |
+|---|---|
+| HDFS（`hdfs://`） | 保留 `HADOOP_HOME` 下的 `share/hadoop/common/hadoop-common-*.jar`、`share/hadoop/hdfs/hadoop-hdfs-client-*.jar` 及其依赖。启动脚本通过 `hadoop classpath` 加载它们。 |
+| PostgreSQL 和已有 Hive Metastore | 镜像内的 SQLRec 前端 JAR 已包含 PostgreSQL JDBC 驱动和 Hive Metastore 客户端。 |
+| JuiceFS（`jfs://`） | 将匹配版本的 `juicefs-hadoop-*.jar` 放入 `${HADOOP_HOME}/share/hadoop/common/lib/`。全量开发环境会自动复制。独立部署时，可在上传前放入本机已解压的 Hadoop 客户端目录，或直接放入挂载卷的对应目录。 |
+
+独立部署的 `sync.sh --client-only` 只复制两个客户端目录，跳过 PV 根目录的散装 JAR。SQLRec 默认也不会扫描卷根目录。**全量开发环境**还会检查以下根目录 JAR，复用该环境的共享卷时需要保留这些文件。
+
+- JuiceFS 和 HMS 使用 `juicefs-hadoop-*.jar`、`postgresql-*.jar` 和 `commons-collections-*.jar`。HMS 初始化时还会将 Commons Collections 复制到 Hive 的 `lib/`。
+- Flink SQL Gateway 除了使用 JuiceFS JAR，还使用 `flink-shaded-hadoop-2-uber-*.jar`、`flink-sql-connector-hive-*.jar` 和 `sqlrec-flink-*.jar`。
+
+#### 配置挂载路径和服务地址
+
+以下示例假设已有授权的 ServiceAccount 和可连接的 SQLRec 数据库。通过部署系统注入 `META_DB_PASSWORD` 和 `AUTH_PASSWORD`，按实际环境修改路径、版本、端口和地址。脚本开启了命令跟踪，部署日志可能包含密码，请限制访问。
 
 ```bash
 export NAMESPACE=sqlrec-prod
-export CONTAINER_ARCH=amd64
-export STORAGE_CLASS=nfs-rwx
+export SQLREC_VERSION=0.2.0
+export SQLREC_SERVICE_ACCOUNT=sqlrec-prod
+export SQLREC_THRIFT_PORT=30000 SQLREC_REST_PORT=30001 SQLREC_DEBUG_PORT=30002
+export DEPLOY_TIMEOUT=3600
+
+export RESOURCE_PV_NAME=sqlrec-resource-pv
 export RESOURCE_PVC_NAME=sqlrec-resource-pvc
-export POSTGRESQL_HOST=pg.example.com
-export POSTGRESQL_PORT=5432
-export POSTGRESQL_DB=sqlrec
+export BASE_DIR=/opt/sqlrec
+export RESOURCE_DIR="${BASE_DIR}/data/resource"
+export CONTAINER_ARCH=amd64
+export JAVA_VERSION=8.472.08.1 HADOOP_VERSION=3.4.3
+export CONTAINER_JAVA_HOME="${RESOURCE_DIR}/amazon-corretto-${JAVA_VERSION}-linux-x64"
+export HADOOP_HOME="${RESOURCE_DIR}/hadoop-${HADOOP_VERSION}"
+
+export POSTGRESQL_HOST=pg.example.com POSTGRESQL_PORT=5432 POSTGRESQL_DB=sqlrec
 export META_DB_USER=sqlrec
+export META_DB_URL="jdbc:postgresql://${POSTGRESQL_HOST}:${POSTGRESQL_PORT}/${POSTGRESQL_DB}"
 export HIVE_METASTORE_URI=thrift://hms.example.com:9083
-export HADOOP_CONFIG_DIR=/etc/hadoop/conf
 export MODEL_BASE_PATH=hdfs://production/user/sqlrec/models
-export AUTH_USERNAME=sqlrec
+export AUTH_ENABLED=true AUTH_USERNAME=sqlrec
+```
+
+#### 首次上传或复用资源
+
+**首次上传或更新配置**时，部署机需要 kubectl、psql、envsubst、curl 和 tar。将集群 XML 放在部署机的 `HADOOP_CONFIG_DIR`。脚本在 `${BASE_DIR}/data/resource` 准备客户端，把 XML 复制到 Hadoop 的 `etc/hadoop/`，再通过临时 Pod 上传到 PV。新建 PVC 需要支持 ReadWriteMany 的 StorageClass。已有兼容 PVC 时可省略 `STORAGE_CLASS`。
+
+```bash
+export STORAGE_MODE=shared
+export STORAGE_CLASS=nfs-rwx
+export RESOURCE_STORAGE_SIZE=20Gi
+export HADOOP_CONFIG_DIR=/etc/hadoop/conf
 bash deploy/sqlrec/deploy_core.sh
 ```
 
-- `HADOOP_CONFIG_DIR` 是部署机上的目录，需包含客户的 `core-site.xml` 和 `hdfs-site.xml`，可另放 `hive-site.xml`。确认 Pod 能访问 HDFS，且模型目录可读写。容器架构默认 amd64，ARM 节点设为 arm64。
-- 脚本复用同名 ReadWriteMany PVC，此时可省略 `STORAGE_CLASS`。新建时需指定支持 ReadWriteMany 的 StorageClass，`RESOURCE_STORAGE_SIZE` 默认 20Gi。只同步 Hadoop、容器 Java 和配置。
-- 仅修改 SQLRec 配置时，沿用原来的环境变量，执行 `bash deploy/sqlrec/deploy_core.sh --reuse-resources` 可跳过客户端和 Hadoop 配置上传。
-- 仅修改 Hadoop XML 时，先执行 `bash deploy/sqlrec/deploy_core.sh` 同步配置，再执行 `kubectl rollout restart deployment/sqlrec -n "${NAMESPACE:-sqlrec}"` 让 SQLRec 重新加载配置。
-- 脚本用本机 psql 在事务内执行 `deploy/sql/master.sql`，只建缺失的表，不创建数据库或升级已有表。指定 `SQLREC_SERVICE_ACCOUNT` 时复用已有账号并保留其权限，否则创建 `sqlrec` 服务账号并授予集群级 `edit` 权限。
-- Flink 转发默认关闭。需要时设置 `FLINK_SQL_GATEWAY_ADDRESS` 和 `FLINK_SQL_GATEWAY_PORT`（默认 10000）。脚本等待 SQLRec Deployment 就绪。现有 `sqlrec/uninstall.sh` 仅用于开发环境。
+**复用已准备好的 PV** 时，保留上述服务和挂载路径变量。下面的命令只检查 PVC 是否存在，跳过下载、上传和卷内文件检查。手动准备的卷也可以直接使用此命令。
+
+```bash
+bash deploy/sqlrec/deploy_core.sh --reuse-resources
+```
+
+如果已有运行中的 SQLRec Pod，可以在容器内检查挂载。`JAVA_HOME` 对应部署时的 `CONTAINER_JAVA_HOME`。仅更新 XML 后，执行 `kubectl rollout restart deployment/sqlrec -n "${NAMESPACE}"` 让新配置生效。
+
+```bash
+kubectl exec -n "${NAMESPACE}" deployment/sqlrec -- sh -ec '
+  test -x "$JAVA_HOME/bin/java"
+  test -x "$HADOOP_HOME/bin/hadoop"
+  ls "$HADOOP_HOME"/share/hadoop/common/hadoop-common-*.jar
+  ls "$HADOOP_HOME"/share/hadoop/hdfs/hadoop-hdfs-client-*.jar
+  for file in core-site.xml hdfs-site.xml; do
+    test -r "$HADOOP_HOME/etc/hadoop/$file"
+    test -s "$HADOOP_HOME/etc/hadoop/$file"
+  done
+  echo "SQLRec client files OK"
+'
+```
+
+如需 Flink 转发，设置 `FLINK_SQL_GATEWAY_ADDRESS` 和 `FLINK_SQL_GATEWAY_PORT`。Milvus、Redis 和 Kafka 通过建表 SQL 的 Connector 参数接入。`sqlrec/uninstall.sh` 仅用于开发环境。
 
 ### 依赖服务
 
@@ -215,16 +296,13 @@ bash ./deploy/deploy_components.sh
 | `RUSTFS_ACCESS_KEY` / `RUSTFS_SECRET_KEY` | 共享 S3 凭据 |
 | `DEPLOY_TIMEOUT` | 部署等待超时，默认 `3600` 秒 |
 
-两种部署方式共用 `deploy/sqlrec/deploy_core.sh` 完成建表、授权和发布。脚本根据 `POSTGRESQL_HOST`、`POSTGRESQL_PORT` 和 `POSTGRESQL_DB` 生成 `META_DB_URL`。设置 `PGSSLMODE` 时，psql 和 JDBC 使用相同的 SSL 模式。`MODEL_BASE_PATH` 默认为 `/user/sqlrec/models`。
-
-- 全量部署时，`deploy_components.sh` 创建 SQLRec 数据库，再调用 `sqlrec/deploy.sh`。后者用 `NODE_IP` 和对应端口设置 PostgreSQL、HMS 地址，复用 HMS 部署时已同步的资源。
-- 独立部署时，按上例提供连接参数和 `HADOOP_CONFIG_DIR`。脚本在独立的本地目录准备 Hadoop、Java 并同步到共享 PVC。再次部署时沿用相同的环境变量。
+两种部署方式共用 `deploy/sqlrec/deploy_core.sh` 完成授权、建表和发布。开发环境的 `deploy/sqlrec/deploy.sh` 负责部署 PostgreSQL 并复用已有资源 PVC。独立部署时，分别为 psql 设置 `POSTGRESQL_HOST`、`POSTGRESQL_PORT`、`POSTGRESQL_DB`，为 JDBC 设置 `META_DB_URL`。两者应连接同一个数据库。如需指定 SSL 模式，保持 psql 的 `PGSSLMODE` 与 JDBC URL 的 `sslmode` 参数一致。
 
 直接启动 SQLRec 时，远程元数据模式需设置 `META_DB_URL`、`HIVE_METASTORE_URI`；`FLINK_SQL_GATEWAY_ADDRESS`、`TRACE_ENDPOINT` 默认空值，分别关闭转发和 Trace。文件模式改用 `SQL_SCHEMA_DIR`。
 
 客户端连接见 [CLI、Beeline 与 Python](../guides/clients.md)，源码环境和测试见[开发与测试](../development/testing.md)。
 
-SQLRec 和 Spark 默认通过 ClusterRoleBinding 授予服务账号跨命名空间的 `edit` 权限。SQLRec 的绑定名固定为 `sqlrec-role`。在同一集群的多个命名空间部署时，可通过 `SQLREC_SERVICE_ACCOUNT` 指定各自已授权的账号，避免覆盖同名绑定。
+独立部署时，通过 `SQLREC_SERVICE_ACCOUNT` 指定已授权的账号。设置 `CREATE_SQLREC_SERVICE_ACCOUNT=true` 会创建账号，并通过固定的 `sqlrec-role` 绑定授予集群级 `edit` 权限。跨命名空间复用该绑定会覆盖原来的授权对象。
 
 ### 执行变量与结果参数
 
@@ -287,9 +365,9 @@ SQL 执行范围见[架构说明](../reference/architecture.md#gateway-转发边
 
 ### SQL 初始化
 
-`deploy/sqlrec/deploy_core.sh` 等待 PostgreSQL 可连接后，执行 `deploy/sql/master.sql`，再部署 SQLRec。无需手动导入 SQL。已有表会被复用，该文件不负责已有表的结构迁移。
+生产数据库需提前就绪。`deploy/sqlrec/deploy_core.sh` 在事务内执行一次 `deploy/sql/master.sql`，只补建缺失的表，保留已有表结构。连接失败或 SQL 报错会停止部署，SQL 报错时回滚本次事务。
 
-连接等待不足时可调整 `PSQL_MAX_ATTEMPTS`（默认 30）、`PSQL_RETRY_INTERVAL`（默认 5 秒）、`PGCONNECT_TIMEOUT`（默认 10 秒）。SQL 初始化错误会停止部署并回滚本次初始化事务，修正报错后再重试。
+只有开发环境的 `deploy/sqlrec/deploy.sh` 等待 PostgreSQL 就绪。默认最多尝试 30 次（`PSQL_MAX_ATTEMPTS`），每次间隔 5 秒（`PSQL_RETRY_INTERVAL`），连接超时为 10 秒（`PGCONNECT_TIMEOUT`）。
 
 ## 验证与排障
 
