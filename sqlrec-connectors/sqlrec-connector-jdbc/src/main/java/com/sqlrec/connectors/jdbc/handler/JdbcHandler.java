@@ -1,9 +1,9 @@
 package com.sqlrec.connectors.jdbc.handler;
 
 import com.sqlrec.common.schema.FieldSchema;
-import com.sqlrec.common.internal.utils.CalciteValueUtils;
-import com.sqlrec.common.internal.utils.DataTypeUtils;
-import com.sqlrec.common.internal.utils.RowTransformUtils;
+import com.sqlrec.common.utils.CalciteValueUtils;
+import com.sqlrec.common.utils.DataTypeUtils;
+import com.sqlrec.common.utils.RowTransformUtils;
 import com.sqlrec.connectors.jdbc.config.JdbcConfig;
 import com.sqlrec.connectors.jdbc.sql.JdbcSqlBuilder;
 import com.sqlrec.connectors.jdbc.sql.JdbcStatement;

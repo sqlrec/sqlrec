@@ -1,6 +1,6 @@
 package com.sqlrec.db.remote;
 
-import com.sqlrec.common.internal.Consts;
+import com.sqlrec.common.config.Consts;
 import com.sqlrec.common.config.SqlRecConfigs;
 import org.apache.flink.table.catalog.hive.HiveCatalog;
 import org.apache.flink.table.catalog.hive.client.HiveMetastoreClientFactory;

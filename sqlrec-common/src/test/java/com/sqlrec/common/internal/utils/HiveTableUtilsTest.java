@@ -1,5 +1,6 @@
 package com.sqlrec.common.internal.utils;
 
+import com.sqlrec.common.utils.DataTypeUtils;
 import org.apache.hadoop.hive.metastore.api.StorageDescriptor;
 import org.apache.hadoop.hive.metastore.api.Table;
 import org.junit.jupiter.api.Test;

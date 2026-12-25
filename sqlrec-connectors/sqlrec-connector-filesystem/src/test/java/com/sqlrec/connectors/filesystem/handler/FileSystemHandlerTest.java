@@ -1,7 +1,7 @@
 package com.sqlrec.connectors.filesystem.handler;
 
 import com.sqlrec.common.schema.FieldSchema;
-import com.sqlrec.common.internal.utils.DataTypeUtils;
+import com.sqlrec.common.utils.DataTypeUtils;
 import com.sqlrec.connectors.filesystem.config.FileSystemConfig;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;

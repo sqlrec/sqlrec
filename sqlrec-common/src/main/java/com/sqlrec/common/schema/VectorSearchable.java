@@ -1,8 +1,8 @@
 package com.sqlrec.common.schema;
 
-import com.sqlrec.common.internal.Consts;
+import com.sqlrec.common.config.Consts;
 import com.sqlrec.common.internal.utils.MetricsUtils;
-import com.sqlrec.common.internal.utils.RowTransformUtils;
+import com.sqlrec.common.utils.RowTransformUtils;
 import org.apache.calcite.rel.type.RelDataTypeSystem;
 import org.apache.calcite.rex.RexNode;
 import org.apache.calcite.schema.Table;

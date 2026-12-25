@@ -1,7 +1,7 @@
 package com.sqlrec.connectors.redis.flink;
 
-import com.sqlrec.common.internal.connector.ChangelogBatchBuffer;
-import com.sqlrec.common.internal.connector.ChangelogBatchBuffer.Operation;
+import com.sqlrec.common.connector.ChangelogBatchBuffer;
+import com.sqlrec.common.connector.ChangelogBatchBuffer.Operation;
 import com.sqlrec.common.internal.utils.FlinkSchemaUtils;
 import com.sqlrec.connectors.redis.config.RedisConfig;
 import com.sqlrec.connectors.redis.handler.RedisHandler;

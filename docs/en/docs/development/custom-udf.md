@@ -64,6 +64,15 @@ CALL pass_through(input_table);
 
 `evaluate` may be overloaded and may end in a varargs parameter of a supported type. Overload selection prefers exact types, then numeric widening from INT to BIGINT/DOUBLE or BIGINT to DOUBLE. Equally good matches are ambiguous. Use a typed default with `GET`, such as `GET('limit', 100)`, for numeric or boolean arguments.
 
+### Work with Input Tables and Recall Results
+
+The `com.sqlrec.common.utils` package in `sqlrec-common` provides these helpers.
+
+- `DataTypeUtils.findFieldIndex(input.getDataFields(), "item_id")` looks up a field by name, ignoring case. Check for `-1` before using the index.
+- `RowTransformUtils.materializeRows(input)` loads the input table into memory for functions that need multiple passes.
+- `MergeUtils.weightedMerge()` interleaves recall sources by weight. With a key selector, duplicate items do not count toward the source's quota for the round.
+- `VectorMathUtils.cosineSimilarity()` computes cosine similarity for two vectors of equal length.
+
 ## Register and Deploy
 
 1. Put the JAR containing the UDF and its dependencies on SQLRec's runtime classpath, then restart the affected processes.

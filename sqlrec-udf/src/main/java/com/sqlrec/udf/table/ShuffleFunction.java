@@ -1,7 +1,7 @@
 package com.sqlrec.udf.table;
 
 import com.sqlrec.common.schema.CacheTable;
-import com.sqlrec.common.internal.utils.RowTransformUtils;
+import com.sqlrec.common.utils.RowTransformUtils;
 
 import java.util.ArrayList;
 import java.util.Collections;

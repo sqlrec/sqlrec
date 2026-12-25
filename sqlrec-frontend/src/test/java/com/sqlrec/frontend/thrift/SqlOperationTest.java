@@ -1,6 +1,6 @@
 package com.sqlrec.frontend.thrift;
 
-import com.sqlrec.common.internal.utils.DataTypeUtils;
+import com.sqlrec.common.utils.DataTypeUtils;
 import com.sqlrec.executor.SqlProcessResult;
 import org.apache.calcite.linq4j.Enumerable;
 import org.apache.calcite.linq4j.Enumerator;

@@ -2,7 +2,7 @@ package com.sqlrec.model.tzrec;
 
 import com.sqlrec.common.model.ModelConf;
 import com.sqlrec.common.schema.FieldSchema;
-import com.sqlrec.common.internal.utils.DataTypeUtils;
+import com.sqlrec.common.utils.DataTypeUtils;
 import com.sqlrec.model.common.FieldTypeUtils;
 import com.sqlrec.model.tzrec.TzrecModelBase.ModelType;
 import org.apache.calcite.sql.type.SqlTypeName;

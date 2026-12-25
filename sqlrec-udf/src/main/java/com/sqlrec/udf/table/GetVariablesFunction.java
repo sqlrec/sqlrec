@@ -2,7 +2,7 @@ package com.sqlrec.udf.table;
 
 import com.sqlrec.common.runtime.ReadonlyContext;
 import com.sqlrec.common.schema.CacheTable;
-import com.sqlrec.common.internal.utils.DataTypeUtils;
+import com.sqlrec.common.utils.DataTypeUtils;
 
 import java.util.ArrayList;
 import java.util.List;

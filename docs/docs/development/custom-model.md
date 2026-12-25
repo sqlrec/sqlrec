@@ -75,7 +75,15 @@ public boolean requiresTrainingData() {
 
 ### Service 使用 origin checkpoint
 
-默认实现只允许 export checkpoint。如果自定义服务可以直接加载 origin，必须覆盖 `validateServiceCheckpointType()` 并进行明确校验，不建议无条件接受任意字符串。
+默认实现只接受 `Consts.CHECKPOINT_TYPE_EXPORT`。如果后端只支持直接加载训练产物，导入 `com.sqlrec.common.config.Consts` 并覆盖以下方法。
+
+```java
+@Override
+public String validateServiceCheckpointType(String checkpointType) {
+    return Consts.CHECKPOINT_TYPE_ORIGIN.equals(checkpointType)
+        ? null : "This backend requires an origin checkpoint";
+}
+```
 
 ### 不支持训练或导出
 

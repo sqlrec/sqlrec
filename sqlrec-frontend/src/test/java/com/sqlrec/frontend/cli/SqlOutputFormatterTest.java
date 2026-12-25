@@ -1,6 +1,6 @@
 package com.sqlrec.frontend.cli;
 
-import com.sqlrec.common.internal.utils.DataTypeUtils;
+import com.sqlrec.common.utils.DataTypeUtils;
 import org.apache.calcite.rel.type.RelDataTypeField;
 import org.junit.jupiter.api.Test;
 

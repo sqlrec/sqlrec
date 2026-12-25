@@ -1,6 +1,6 @@
 package com.sqlrec.db.local;
 
-import com.sqlrec.common.internal.Consts;
+import com.sqlrec.common.config.Consts;
 import com.sqlrec.db.FlinkTableDdl;
 import com.sqlrec.db.MetadataQueryUtils;
 import com.sqlrec.db.SchemaAccess;

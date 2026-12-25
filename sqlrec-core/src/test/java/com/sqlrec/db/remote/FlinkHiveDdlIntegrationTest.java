@@ -1,6 +1,6 @@
 package com.sqlrec.db.remote;
 
-import com.sqlrec.common.internal.Consts;
+import com.sqlrec.common.config.Consts;
 import com.sqlrec.common.config.SqlRecConfigs;
 import com.sqlrec.common.internal.utils.HiveTableUtils;
 import org.apache.flink.table.catalog.ObjectPath;

@@ -64,6 +64,15 @@ CALL pass_through(input_table);
 
 `evaluate` 支持重载，最后一个参数可使用受支持类型的可变参数。重载优先精确匹配，再考虑 INT 到 BIGINT/DOUBLE、BIGINT 到 DOUBLE 的数值扩展；存在同等匹配时会报歧义错误。用 `GET` 传入数字或布尔参数时，应提供对应类型的默认值，例如 `GET('limit', 100)`。
 
+### 处理输入表和召回结果
+
+`sqlrec-common` 的 `com.sqlrec.common.utils` 包提供以下工具。
+
+- `DataTypeUtils.findFieldIndex(input.getDataFields(), "item_id")` 按列名查找字段，忽略大小写。使用索引前先检查是否返回了 `-1`。
+- `RowTransformUtils.materializeRows(input)` 将输入表读入内存，适合需要多次遍历的表函数。
+- `MergeUtils.weightedMerge()` 按权重轮流取出多路召回结果。传入去重键提取函数后，重复项不占用本轮配额。
+- `VectorMathUtils.cosineSimilarity()` 计算两个等长向量的余弦相似度。
+
 ## 注册与部署
 
 1. 将包含 UDF 及其依赖的 JAR 放入 SQLRec 运行时类路径，并重启相关进程。

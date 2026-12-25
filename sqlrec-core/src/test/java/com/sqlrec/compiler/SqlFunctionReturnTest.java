@@ -2,7 +2,7 @@ package com.sqlrec.compiler;
 
 import com.sqlrec.common.config.SqlRecConfigs;
 import com.sqlrec.common.schema.CacheTable;
-import com.sqlrec.common.internal.utils.RowTransformUtils;
+import com.sqlrec.common.utils.RowTransformUtils;
 import com.sqlrec.runtime.ExecuteContextImpl;
 import com.sqlrec.runtime.SqlFunctionBindable;
 import com.sqlrec.schema.CalciteSchemaFactory;

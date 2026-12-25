@@ -1,7 +1,7 @@
 package com.sqlrec.connectors.kafka;
 
 import com.google.gson.JsonParser;
-import com.sqlrec.common.internal.Consts;
+import com.sqlrec.common.config.Consts;
 import com.sqlrec.common.config.SqlRecConfigs;
 import com.sqlrec.common.schema.CacheTable;
 import com.sqlrec.common.schema.FieldSchema;

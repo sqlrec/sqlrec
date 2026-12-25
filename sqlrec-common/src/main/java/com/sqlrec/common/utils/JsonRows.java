@@ -1,4 +1,4 @@
-package com.sqlrec.common.internal.utils;
+package com.sqlrec.common.utils;
 
 import com.google.gson.Gson;
 import com.google.gson.JsonArray;
@@ -10,6 +10,7 @@ import com.google.gson.JsonSyntaxException;
 import com.google.gson.reflect.TypeToken;
 import com.google.gson.stream.JsonReader;
 import com.google.gson.stream.JsonToken;
+import com.sqlrec.common.internal.utils.JsonUtils;
 import com.sqlrec.common.schema.FieldSchema;
 import org.apache.calcite.rel.type.RelDataType;
 import org.apache.calcite.rel.type.RelDataTypeFactory;
@@ -59,6 +60,7 @@ public final class JsonRows {
         return objects;
     }
 
+    /** Decodes one JSON object in field order. Missing fields and failed cell conversions yield null. */
     public static Object[] decode(String json, List<FieldSchema> fields) {
         return decode(json, resolveSchema(fields));
     }

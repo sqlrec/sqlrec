@@ -1,4 +1,4 @@
-package com.sqlrec.common.internal.utils;
+package com.sqlrec.common.utils;
 
 import com.sqlrec.common.schema.CacheTable;
 import org.apache.calcite.linq4j.Enumerable;
@@ -148,7 +148,7 @@ public final class RowTransformUtils {
         return result;
     }
 
-    /** Unknown, complex and temporal types pass through without interpretation. */
+    /** Converts recognized scalar type names and passes through unknown and complex types. */
     public static Object convertScalar(Object value, String type) {
         if (value == null) {
             return null;

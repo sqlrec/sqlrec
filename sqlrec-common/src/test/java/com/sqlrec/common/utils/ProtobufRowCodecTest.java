@@ -1,4 +1,4 @@
-package com.sqlrec.common.internal.utils;
+package com.sqlrec.common.utils;
 
 import com.google.protobuf.BoolValue;
 import com.google.protobuf.BytesValue;

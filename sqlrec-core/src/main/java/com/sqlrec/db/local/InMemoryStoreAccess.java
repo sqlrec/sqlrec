@@ -1,6 +1,6 @@
 package com.sqlrec.db.local;
 
-import com.sqlrec.common.internal.Consts;
+import com.sqlrec.common.config.Consts;
 import com.sqlrec.common.internal.utils.ResourceNames;
 import com.sqlrec.db.StoreAccess;
 import com.sqlrec.entity.*;

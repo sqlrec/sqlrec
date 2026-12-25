@@ -1,6 +1,6 @@
 package com.sqlrec.runtime;
 
-import com.sqlrec.common.internal.Consts;
+import com.sqlrec.common.config.Consts;
 import com.sqlrec.common.model.ModelConf;
 import com.sqlrec.common.model.ModelController;
 import com.sqlrec.common.model.ServiceConf;

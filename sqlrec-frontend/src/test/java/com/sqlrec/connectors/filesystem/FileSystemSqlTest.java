@@ -1,6 +1,6 @@
 package com.sqlrec.connectors.filesystem;
 
-import com.sqlrec.common.internal.Consts;
+import com.sqlrec.common.config.Consts;
 import com.sqlrec.common.schema.FieldSchema;
 import com.sqlrec.common.schema.SqlRecTable;
 import com.sqlrec.compiler.NormalSqlCompiler;

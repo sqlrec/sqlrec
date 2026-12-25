@@ -1,7 +1,7 @@
 package com.sqlrec.common.internal.utils;
 
 import com.github.benmanes.caffeine.cache.Cache;
-import com.sqlrec.common.internal.Consts;
+import com.sqlrec.common.config.Consts;
 import com.sqlrec.common.config.SqlRecConfigs;
 import io.micrometer.core.instrument.DistributionSummary;
 import io.micrometer.core.instrument.Meter;

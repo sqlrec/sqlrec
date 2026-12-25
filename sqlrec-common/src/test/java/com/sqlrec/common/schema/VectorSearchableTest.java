@@ -1,6 +1,6 @@
 package com.sqlrec.common.schema;
 
-import com.sqlrec.common.internal.Consts;
+import com.sqlrec.common.config.Consts;
 import com.sqlrec.common.internal.utils.MetricsUtils;
 import com.sqlrec.common.internal.utils.SilenceLoggers;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;

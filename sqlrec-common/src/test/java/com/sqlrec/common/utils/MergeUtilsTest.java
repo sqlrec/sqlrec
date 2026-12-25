@@ -1,4 +1,4 @@
-package com.sqlrec.common.internal.utils;
+package com.sqlrec.common.utils;
 
 import org.apache.calcite.linq4j.AbstractEnumerable;
 import org.apache.calcite.linq4j.Enumerator;

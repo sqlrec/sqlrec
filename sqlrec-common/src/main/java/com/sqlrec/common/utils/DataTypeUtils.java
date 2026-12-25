@@ -1,4 +1,4 @@
-package com.sqlrec.common.internal.utils;
+package com.sqlrec.common.utils;
 
 import com.sqlrec.common.schema.FieldSchema;
 import org.apache.calcite.avatica.util.Casing;
@@ -40,6 +40,7 @@ import java.util.Properties;
 
 /** Parses SQL types and builds and compares Calcite schemas. */
 public class DataTypeUtils {
+    /** Builds a Calcite row type in the declared column order using SQLRec's SQL type rules. */
     public static RelDataType getRelDataType(RelDataTypeFactory typeFactory, List<FieldSchema> fieldSchemas) {
         RelDataTypeFactory.FieldInfoBuilder builder = typeFactory.builder();
         for (FieldSchema fieldSchema : fieldSchemas) {
@@ -322,6 +323,7 @@ public class DataTypeUtils {
         return merged;
     }
 
+    /** Returns the first case-insensitive match's field index, or -1 if absent. */
     public static int findFieldIndex(List<RelDataTypeField> fields, String fieldName) {
         for (RelDataTypeField field : fields) {
             if (field.getName().equalsIgnoreCase(fieldName)) {

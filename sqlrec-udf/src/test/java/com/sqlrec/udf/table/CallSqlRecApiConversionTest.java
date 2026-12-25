@@ -3,9 +3,9 @@ package com.sqlrec.udf.table;
 import com.sqlrec.common.rest.ExecuteData;
 import com.sqlrec.common.runtime.ReadonlyContext;
 import com.sqlrec.common.schema.CacheTable;
-import com.sqlrec.common.internal.utils.DataTypeUtils;
+import com.sqlrec.common.utils.DataTypeUtils;
 import com.sqlrec.common.internal.utils.JsonUtils;
-import com.sqlrec.common.internal.utils.RowTransformUtils;
+import com.sqlrec.common.utils.RowTransformUtils;
 import org.apache.calcite.linq4j.Linq4j;
 import org.junit.jupiter.api.Test;
 

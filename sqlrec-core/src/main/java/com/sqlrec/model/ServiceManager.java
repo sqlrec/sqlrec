@@ -1,7 +1,7 @@
 package com.sqlrec.model;
 
 import com.github.benmanes.caffeine.cache.LoadingCache;
-import com.sqlrec.common.internal.Consts;
+import com.sqlrec.common.config.Consts;
 import com.sqlrec.common.config.SqlRecConfigs;
 import com.sqlrec.common.model.ModelController;
 import com.sqlrec.common.model.ModelConf;

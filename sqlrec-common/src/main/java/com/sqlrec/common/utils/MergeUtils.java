@@ -1,4 +1,4 @@
-package com.sqlrec.common.internal.utils;
+package com.sqlrec.common.utils;
 
 import org.apache.calcite.linq4j.Enumerator;
 import org.apache.calcite.linq4j.Linq4j;
@@ -12,6 +12,7 @@ import java.util.Set;
 import java.util.function.Function;
 import java.util.function.Predicate;
 
+/** Interleaves sources in input order, preserving the order within each source. */
 public class MergeUtils {
     public static <T> List<T> snakeMerge(Iterable<T>... sources) {
         int[] weights = new int[sources.length];
@@ -37,6 +38,11 @@ public class MergeUtils {
         return merge(weights, Integer.MAX_VALUE, isNewValue, sources);
     }
 
+    /**
+     * Takes up to each source's weight in accepted items per round until the limit is reached
+     * or the sources are exhausted. A non-null key selector keeps only the first item per key
+     * across all sources. Duplicates do not consume the source's quota.
+     */
     public static <T> List<T> weightedMerge(
             int[] weights,
             int limit,

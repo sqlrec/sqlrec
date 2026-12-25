@@ -1,6 +1,6 @@
 package com.sqlrec.runtime;
 
-import com.sqlrec.common.internal.Consts;
+import com.sqlrec.common.config.Consts;
 import com.sqlrec.compiler.NormalSqlCompiler;
 import org.apache.calcite.DataContext.Variable;
 import org.apache.calcite.jdbc.CalciteSchema;

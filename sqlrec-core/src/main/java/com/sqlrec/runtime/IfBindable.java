@@ -1,9 +1,9 @@
 package com.sqlrec.runtime;
 
-import com.sqlrec.common.internal.Consts;
+import com.sqlrec.common.config.Consts;
 import com.sqlrec.common.runtime.ExecuteContext;
 import com.sqlrec.utils.ExecutorServiceUtils;
-import com.sqlrec.common.internal.utils.DataTypeUtils;
+import com.sqlrec.common.utils.DataTypeUtils;
 import com.sqlrec.common.internal.utils.MetricsUtils;
 import io.micrometer.core.instrument.Tags;
 import org.apache.calcite.linq4j.Enumerable;

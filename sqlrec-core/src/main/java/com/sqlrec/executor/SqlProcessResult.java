@@ -1,7 +1,7 @@
 package com.sqlrec.executor;
 
-import com.sqlrec.common.internal.utils.RowTransformUtils;
-import com.sqlrec.common.internal.utils.DataTypeUtils;
+import com.sqlrec.common.utils.RowTransformUtils;
+import com.sqlrec.common.utils.DataTypeUtils;
 import org.apache.calcite.linq4j.Enumerable;
 import org.apache.calcite.linq4j.Linq4j;
 import org.apache.calcite.rel.type.RelDataTypeField;

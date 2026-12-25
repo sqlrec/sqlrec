@@ -3,7 +3,7 @@ package com.sqlrec.compiler;
 import com.github.benmanes.caffeine.cache.Cache;
 import com.github.benmanes.caffeine.cache.Caffeine;
 import com.github.benmanes.caffeine.cache.Ticker;
-import com.sqlrec.common.internal.Consts;
+import com.sqlrec.common.config.Consts;
 import com.sqlrec.common.config.SqlRecConfigs;
 import com.sqlrec.common.internal.utils.JsonUtils;
 import com.sqlrec.common.internal.utils.MetricsUtils;

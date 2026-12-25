@@ -1,4 +1,4 @@
-package com.sqlrec.common.internal.utils;
+package com.sqlrec.common.utils;
 
 import com.google.protobuf.ByteString;
 import com.google.protobuf.Descriptors;

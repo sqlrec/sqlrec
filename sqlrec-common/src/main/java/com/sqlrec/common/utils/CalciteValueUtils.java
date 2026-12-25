@@ -1,4 +1,4 @@
-package com.sqlrec.common.internal.utils;
+package com.sqlrec.common.utils;
 
 import org.apache.calcite.sql.type.SqlTypeName;
 
@@ -10,7 +10,11 @@ import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.util.regex.Pattern;
 
-/** Converts connector values between Java storage types and Calcite's enumerable representation. */
+/**
+ * Converts temporal values between Java and Calcite's enumerable representation.
+ * DATE uses epoch days, TIME uses milliseconds since midnight, and timestamps use epoch
+ * milliseconds. A local timestamp is interpreted at UTC. Other SQL types pass through unchanged.
+ */
 public final class CalciteValueUtils {
     private static final Pattern INTEGER_TEXT = Pattern.compile("-?[0-9]+");
 

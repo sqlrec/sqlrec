@@ -8,7 +8,7 @@ A custom connector integrates another storage system with SQLRec. A complete imp
 4. a `ConnectorTableFactory`;
 5. a Java SPI registration file.
 
-This page describes the current contracts and a practical implementation order. The safest starting point is a built-in module with similar capabilities; replace its client and configuration while retaining the established integration pattern.
+Use a built-in connector with similar capabilities as a guide to organizing your factory, table, and handler. Build third-party connectors with the public interfaces in `sqlrec-common` and Calcite APIs to avoid relying on SQLRec implementation details.
 
 ## Choose a Reference Implementation
 
@@ -110,10 +110,21 @@ Keep SDK usage, pooling, serialization, and retry behavior in a Handler or Clien
 
 ### 3. Implement the Table
 
-The example follows the built-in Filesystem connector. Its `DataTypeUtils` helper is internal to SQLRec. Third-party connectors can build the row type with Calcite’s `typeFactory.builder()`.
+Use `DataTypeUtils.getRelDataType()` from `sqlrec-common` to turn the factory's `List<FieldSchema>` into a Calcite row type. This applies the same SQL type rules as the built-in connectors, including decimal precision, nested `ARRAY` and `MAP` types, and `NOT NULL` constraints. Return each `Object[]` in the same column order as `config.fieldSchemas`.
 
 ```java
-import com.sqlrec.common.internal.utils.DataTypeUtils;
+import com.sqlrec.common.schema.SqlRecKvTable;
+import com.sqlrec.common.utils.DataTypeUtils;
+import org.apache.calcite.linq4j.Enumerable;
+import org.apache.calcite.linq4j.Linq4j;
+import org.apache.calcite.rel.type.RelDataType;
+import org.apache.calcite.rel.type.RelDataTypeFactory;
+import org.apache.calcite.rex.RexNode;
+
+import java.util.Collection;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
 
 public final class ExampleCalciteTable extends SqlRecKvTable {
     private final ExampleConfig config;
@@ -152,7 +163,16 @@ public final class ExampleCalciteTable extends SqlRecKvTable {
 }
 ```
 
-This is not a standalone connector. `ExampleCollection` must extend `SqlRecCollection` and implement real upsert/delete behavior like the built-in connectors.
+The example leaves storage-specific code to the connector. Extend `SqlRecCollection` in `ExampleCollection` to implement writes and deletes. The handler can use the following helpers from `com.sqlrec.common.utils`.
+
+| Task | Helper |
+|------|--------|
+| Group batch results by key and retain every matching row | `RowTransformUtils.groupRowsByKey(rows, config.primaryKeyIndex)` |
+| Convert dates and times between Java and Calcite | `CalciteValueUtils.toCalcite()` and `CalciteValueUtils.toJava()` |
+| Extract a key from a single equality predicate | `FilterUtils.extractPrimaryKeyValue()` |
+| Encode and decode JSON or Protobuf using the table schema | `JsonRows` and `ProtobufRowCodec` |
+
+For Flink sinks, `com.sqlrec.common.connector.ChangelogBatchBuffer` batches consecutive writes or deletes in order. Call `flushIfDue()` on the sink thread to check the interval and `flush()` on checkpoints and close.
 
 ### 4. Implement the Factory
 

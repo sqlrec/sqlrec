@@ -1,6 +1,6 @@
 package com.sqlrec.model;
 
-import com.sqlrec.common.internal.Consts;
+import com.sqlrec.common.config.Consts;
 import com.sqlrec.common.model.*;
 import com.sqlrec.entity.Checkpoint;
 import com.sqlrec.entity.Service;

@@ -1,6 +1,6 @@
 package com.sqlrec.compiler;
 
-import com.sqlrec.common.internal.Consts;
+import com.sqlrec.common.config.Consts;
 import com.sqlrec.common.schema.CacheTable;
 import com.sqlrec.sql.parser.SqlRecSqlParser;
 import com.sqlrec.utils.NodeUtils;

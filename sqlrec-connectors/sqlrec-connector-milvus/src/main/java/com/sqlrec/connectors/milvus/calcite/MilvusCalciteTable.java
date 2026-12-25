@@ -6,7 +6,7 @@ import com.sqlrec.common.schema.SqlRecTable;
 import com.sqlrec.common.schema.VectorSearchRequest;
 import com.sqlrec.common.schema.VectorSearchResult;
 import com.sqlrec.common.schema.VectorSearchable;
-import com.sqlrec.common.internal.utils.DataTypeUtils;
+import com.sqlrec.common.utils.DataTypeUtils;
 import com.sqlrec.connectors.milvus.config.MilvusConfig;
 import com.sqlrec.connectors.milvus.filter.MilvusFilterBuilder;
 import com.sqlrec.connectors.milvus.handler.MilvusHandler;

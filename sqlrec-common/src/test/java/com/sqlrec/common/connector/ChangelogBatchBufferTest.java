@@ -1,4 +1,4 @@
-package com.sqlrec.common.internal.connector;
+package com.sqlrec.common.connector;
 
 import org.junit.jupiter.api.Test;
 
@@ -8,8 +8,8 @@ import java.util.Arrays;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicLong;
 
-import static com.sqlrec.common.internal.connector.ChangelogBatchBuffer.Operation.DELETE;
-import static com.sqlrec.common.internal.connector.ChangelogBatchBuffer.Operation.WRITE;
+import static com.sqlrec.common.connector.ChangelogBatchBuffer.Operation.DELETE;
+import static com.sqlrec.common.connector.ChangelogBatchBuffer.Operation.WRITE;
 import static org.junit.jupiter.api.Assertions.*;
 
 class ChangelogBatchBufferTest {

@@ -1,7 +1,8 @@
-package com.sqlrec.common.internal.utils;
+package com.sqlrec.common.utils;
 
 import com.google.gson.JsonObject;
 import com.google.gson.JsonSyntaxException;
+import com.sqlrec.common.internal.utils.JsonUtils;
 import com.sqlrec.common.rest.ExecuteData;
 import com.sqlrec.common.schema.FieldSchema;
 import org.apache.calcite.rel.type.RelDataTypeSystem;

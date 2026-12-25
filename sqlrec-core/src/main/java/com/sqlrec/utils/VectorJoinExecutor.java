@@ -5,7 +5,7 @@ import com.sqlrec.common.schema.VectorSearchMetric;
 import com.sqlrec.common.schema.VectorSearchRequest;
 import com.sqlrec.common.schema.VectorSearchResult;
 import com.sqlrec.common.schema.VectorSearchable;
-import com.sqlrec.common.internal.utils.VectorMathUtils;
+import com.sqlrec.common.utils.VectorMathUtils;
 import org.apache.calcite.linq4j.Enumerable;
 import org.apache.calcite.linq4j.Linq4j;
 import org.apache.calcite.rex.RexNode;

@@ -1,4 +1,4 @@
-package com.sqlrec.common.internal;
+package com.sqlrec.common.config;
 
 public class Consts {
     public static final String DEFAULT_SCHEMA_NAME = "default";

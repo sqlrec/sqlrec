@@ -1,4 +1,4 @@
-package com.sqlrec.common.internal.utils;
+package com.sqlrec.common.utils;
 
 import com.google.common.collect.Range;
 import org.apache.calcite.jdbc.JavaTypeFactoryImpl;

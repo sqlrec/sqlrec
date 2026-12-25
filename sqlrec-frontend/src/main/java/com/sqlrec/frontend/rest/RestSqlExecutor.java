@@ -3,7 +3,7 @@ package com.sqlrec.frontend.rest;
 import com.sqlrec.common.rest.ExecuteData;
 import com.sqlrec.common.rest.ExecuteDataList;
 import com.sqlrec.common.rest.RequestData;
-import com.sqlrec.common.internal.Consts;
+import com.sqlrec.common.config.Consts;
 import com.sqlrec.common.config.SqlRecConfigs;
 import com.sqlrec.common.internal.utils.MetricsUtils;
 import com.sqlrec.common.schema.CacheTable;

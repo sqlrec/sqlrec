@@ -1,6 +1,6 @@
 package com.sqlrec.common.model;
 
-import com.sqlrec.common.internal.Consts;
+import com.sqlrec.common.config.Consts;
 import com.sqlrec.common.schema.FieldSchema;
 import java.util.LinkedHashMap;
 import java.util.List;

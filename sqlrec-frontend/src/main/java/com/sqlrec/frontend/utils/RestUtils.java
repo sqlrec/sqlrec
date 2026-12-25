@@ -10,7 +10,7 @@ import com.sqlrec.common.rest.ExecuteData;
 import com.sqlrec.common.rest.RequestData;
 import com.sqlrec.common.schema.CacheTable;
 import com.sqlrec.common.internal.utils.JsonUtils;
-import com.sqlrec.common.internal.utils.RowTransformUtils;
+import com.sqlrec.common.utils.RowTransformUtils;
 import io.netty.buffer.Unpooled;
 import io.netty.handler.codec.http.*;
 import org.apache.calcite.rel.type.RelDataTypeField;

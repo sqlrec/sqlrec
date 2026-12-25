@@ -1,7 +1,7 @@
 package com.sqlrec.connectors.jdbc.sql;
 
 import com.sqlrec.common.schema.FieldSchema;
-import com.sqlrec.common.internal.utils.CalciteValueUtils;
+import com.sqlrec.common.utils.CalciteValueUtils;
 import org.apache.calcite.jdbc.JavaTypeFactoryImpl;
 import org.apache.calcite.rex.RexBuilder;
 import org.apache.calcite.rex.RexCall;

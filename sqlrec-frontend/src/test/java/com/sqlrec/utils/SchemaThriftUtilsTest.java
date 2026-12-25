@@ -1,8 +1,8 @@
 package com.sqlrec.utils;
 
-import com.sqlrec.common.internal.Consts;
+import com.sqlrec.common.config.Consts;
 import com.sqlrec.common.schema.FieldSchema;
-import com.sqlrec.common.internal.utils.DataTypeUtils;
+import com.sqlrec.common.utils.DataTypeUtils;
 import com.sqlrec.common.internal.utils.SilenceLoggers;
 import com.sqlrec.compiler.NormalSqlCompiler;
 import com.sqlrec.connectors.redis.codec.JsonCodec;

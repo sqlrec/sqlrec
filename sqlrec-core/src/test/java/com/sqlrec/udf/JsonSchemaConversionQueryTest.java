@@ -1,6 +1,6 @@
 package com.sqlrec.udf;
 
-import com.sqlrec.common.internal.Consts;
+import com.sqlrec.common.config.Consts;
 import com.sqlrec.compiler.NormalSqlCompiler;
 import com.sqlrec.runtime.ExecuteContextImpl;
 import com.sqlrec.udf.table.JsonToTableFunction;

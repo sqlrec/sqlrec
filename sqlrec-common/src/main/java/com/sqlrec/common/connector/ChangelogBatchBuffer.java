@@ -1,4 +1,4 @@
-package com.sqlrec.common.internal.connector;
+package com.sqlrec.common.connector;
 
 import java.util.ArrayList;
 import java.util.List;

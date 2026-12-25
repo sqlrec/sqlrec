@@ -5,7 +5,7 @@ import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.sqlrec.common.schema.FieldSchema;
-import com.sqlrec.common.internal.utils.DataTypeUtils;
+import com.sqlrec.common.utils.DataTypeUtils;
 import com.sqlrec.common.internal.utils.JsonUtils;
 import org.apache.calcite.rel.type.RelDataTypeField;
 

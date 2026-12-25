@@ -75,7 +75,15 @@ The model can then use `TRAIN MODEL` without `ON`. The Hugging Face backend foll
 
 ### A Service Uses an Origin Checkpoint
 
-The default accepts only `export`. If the backend can serve `origin`, override `validateServiceCheckpointType()` with an explicit check. Avoid accepting arbitrary values.
+The default implementation accepts only `Consts.CHECKPOINT_TYPE_EXPORT`. For a backend that serves only training outputs directly, import `com.sqlrec.common.config.Consts` and override the following method.
+
+```java
+@Override
+public String validateServiceCheckpointType(String checkpointType) {
+    return Consts.CHECKPOINT_TYPE_ORIGIN.equals(checkpointType)
+        ? null : "This backend requires an origin checkpoint";
+}
+```
 
 ### Training or Export Is Unsupported
 

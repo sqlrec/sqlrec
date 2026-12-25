@@ -1,7 +1,7 @@
 package com.sqlrec.connectors.redis.codec;
 
 import com.sqlrec.common.schema.FieldSchema;
-import com.sqlrec.common.internal.utils.ProtobufRowCodec;
+import com.sqlrec.common.utils.ProtobufRowCodec;
 
 import java.util.List;
 

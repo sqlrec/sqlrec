@@ -2,7 +2,7 @@ package com.sqlrec.runtime;
 
 import com.sqlrec.common.internal.utils.SilenceLoggers;
 import com.sqlrec.utils.TypeSupportTest;
-import com.sqlrec.common.internal.Consts;
+import com.sqlrec.common.config.Consts;
 import com.sqlrec.common.schema.CacheTable;
 import com.sqlrec.compiler.CompileManager;
 import com.sqlrec.schema.CalciteSchemaFactory;

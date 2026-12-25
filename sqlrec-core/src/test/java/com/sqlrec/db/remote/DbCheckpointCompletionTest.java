@@ -1,6 +1,6 @@
 package com.sqlrec.db.remote;
 
-import com.sqlrec.common.internal.Consts;
+import com.sqlrec.common.config.Consts;
 import com.sqlrec.db.MetadataAccess;
 import com.sqlrec.entity.Checkpoint;
 import org.junit.jupiter.api.Test;

@@ -1,8 +1,8 @@
 package com.sqlrec.runtime;
 
 import com.sqlrec.common.schema.CacheTable;
-import com.sqlrec.common.internal.utils.DataTypeUtils;
-import com.sqlrec.common.internal.utils.RowTransformUtils;
+import com.sqlrec.common.utils.DataTypeUtils;
+import com.sqlrec.common.utils.RowTransformUtils;
 import com.sqlrec.compiler.NormalSqlCompiler;
 import org.apache.calcite.jdbc.CalciteSchema;
 import org.apache.calcite.linq4j.Linq4j;

@@ -1,7 +1,7 @@
 package com.sqlrec.runtime;
 
 import com.sqlrec.common.schema.CacheTable;
-import com.sqlrec.common.internal.utils.DataTypeUtils;
+import com.sqlrec.common.utils.DataTypeUtils;
 import com.sqlrec.schema.ConcurrentCalciteSchema;
 import com.sqlrec.utils.ExecutorServiceUtils;
 import org.apache.calcite.jdbc.CalciteSchema;

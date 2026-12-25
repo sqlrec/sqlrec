@@ -1,6 +1,6 @@
 package com.sqlrec.udf.scalar;
 
-import com.sqlrec.common.internal.utils.VectorMathUtils;
+import com.sqlrec.common.utils.VectorMathUtils;
 
 public class L2Function extends VectorPairFunction {
     public L2Function() {

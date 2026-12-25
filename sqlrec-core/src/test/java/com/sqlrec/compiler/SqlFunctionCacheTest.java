@@ -5,7 +5,7 @@ import com.sqlrec.utils.CacheUtils;
 import com.github.benmanes.caffeine.cache.Cache;
 import com.github.benmanes.caffeine.cache.LoadingCache;
 import com.github.benmanes.caffeine.cache.Ticker;
-import com.sqlrec.common.internal.Consts;
+import com.sqlrec.common.config.Consts;
 import com.sqlrec.common.internal.utils.JsonUtils;
 import com.sqlrec.common.internal.utils.MetricsUtils;
 import com.sqlrec.db.MetadataAccess;

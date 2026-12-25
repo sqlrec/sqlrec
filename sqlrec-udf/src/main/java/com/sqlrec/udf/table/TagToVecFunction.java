@@ -2,8 +2,8 @@ package com.sqlrec.udf.table;
 
 import com.sqlrec.common.schema.CacheTable;
 import com.sqlrec.common.schema.FieldSchema;
-import com.sqlrec.common.internal.utils.RowTransformUtils;
-import com.sqlrec.common.internal.utils.DataTypeUtils;
+import com.sqlrec.common.utils.RowTransformUtils;
+import com.sqlrec.common.utils.DataTypeUtils;
 import org.apache.calcite.rel.type.RelDataTypeField;
 
 import java.util.*;

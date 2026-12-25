@@ -1,4 +1,4 @@
-package com.sqlrec.common.internal.utils;
+package com.sqlrec.common.utils;
 
 import com.sqlrec.common.schema.FieldSchema;
 import org.apache.calcite.rel.type.RelDataTypeField;

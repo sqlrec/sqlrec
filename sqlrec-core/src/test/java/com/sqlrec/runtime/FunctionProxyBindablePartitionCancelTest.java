@@ -3,7 +3,7 @@ package com.sqlrec.runtime;
 import com.sqlrec.common.internal.utils.SilenceLoggers;
 import com.sqlrec.sql.parser.SqlRecSqlParser;
 import com.sqlrec.utils.TypeSupportTest;
-import com.sqlrec.common.internal.Consts;
+import com.sqlrec.common.config.Consts;
 import com.sqlrec.common.runtime.ExecuteContext;
 import com.sqlrec.common.schema.CacheTable;
 import com.sqlrec.compiler.CompileManager;

@@ -8,7 +8,7 @@
 4. `ConnectorTableFactory` 工厂；
 5. Java SPI 注册文件。
 
-本页介绍当前接口约定和实现顺序。最稳妥的做法是复制一个能力接近的内置模块，再用自己的客户端和配置替换数据访问部分。
+选一个能力接近的内置模块，参考它如何组织工厂、Table 和 Handler。第三方 Connector 应使用 `sqlrec-common` 的公开接口和 Calcite API，避免依赖 SQLRec 的内部实现。
 
 ## 选择参考实现
 
@@ -110,10 +110,21 @@ public Integer primaryKeyIndex;
 
 ### 3. 实现 Table
 
-下面以内置 Filesystem Connector 为例。示例中的 `DataTypeUtils` 是 SQLRec 内部工具，第三方 Connector 可以使用 Calcite 的 `typeFactory.builder()` 构造行类型。
+使用 `sqlrec-common` 提供的 `DataTypeUtils.getRelDataType()` 将工厂传入的 `List<FieldSchema>` 转成 Calcite 行类型。它与内置 Connector 使用相同的 SQL 类型解析规则，包括 `DECIMAL` 精度、`ARRAY` 和 `MAP` 的嵌套类型及 `NOT NULL` 约束。Handler 返回的每个 `Object[]` 都应与 `config.fieldSchemas` 的列顺序一致。
 
 ```java
-import com.sqlrec.common.internal.utils.DataTypeUtils;
+import com.sqlrec.common.schema.SqlRecKvTable;
+import com.sqlrec.common.utils.DataTypeUtils;
+import org.apache.calcite.linq4j.Enumerable;
+import org.apache.calcite.linq4j.Linq4j;
+import org.apache.calcite.rel.type.RelDataType;
+import org.apache.calcite.rel.type.RelDataTypeFactory;
+import org.apache.calcite.rex.RexNode;
+
+import java.util.Collection;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
 
 public final class ExampleCalciteTable extends SqlRecKvTable {
     private final ExampleConfig config;
@@ -152,7 +163,16 @@ public final class ExampleCalciteTable extends SqlRecKvTable {
 }
 ```
 
-上述片段展示 Table 与 Handler 的分工，`ExampleCollection` 需要像内置 Connector 一样继承 `SqlRecCollection` 并实现真实的 Upsert/Delete。它不是可独立编译的完整 Connector。
+示例省略了存储相关的实现。`ExampleCollection` 需继承 `SqlRecCollection` 并实现写入和删除。实现 Handler 时可按需使用 `com.sqlrec.common.utils` 中的工具。
+
+| 场景 | 工具 |
+|------|------|
+| 将批量查询结果按主键分组，保留同键的所有行 | `RowTransformUtils.groupRowsByKey(rows, config.primaryKeyIndex)` |
+| 在 Java 和 Calcite 之间转换日期和时间 | `CalciteValueUtils.toCalcite()`、`CalciteValueUtils.toJava()` |
+| 从单个等值条件中提取主键值 | `FilterUtils.extractPrimaryKeyValue()` |
+| 按表结构编解码 JSON 或 Protobuf | `JsonRows`、`ProtobufRowCodec` |
+
+实现 Flink Sink 时，`com.sqlrec.common.connector.ChangelogBatchBuffer` 可按顺序缓冲连续的写入或删除操作。由 Sink 线程调用 `flushIfDue()` 检查刷新间隔，并在 checkpoint 和关闭时调用 `flush()`。
 
 ### 4. 实现工厂
 

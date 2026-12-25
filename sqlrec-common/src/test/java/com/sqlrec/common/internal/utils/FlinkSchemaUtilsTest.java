@@ -1,6 +1,7 @@
 package com.sqlrec.common.internal.utils;
 
 import com.sqlrec.common.schema.FieldSchema;
+import com.sqlrec.common.utils.DataTypeUtils;
 import org.apache.flink.table.api.DataTypes;
 import org.apache.flink.table.api.ValidationException;
 import org.apache.flink.table.catalog.Column;

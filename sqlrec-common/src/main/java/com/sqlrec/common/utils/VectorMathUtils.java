@@ -1,4 +1,4 @@
-package com.sqlrec.common.internal.utils;
+package com.sqlrec.common.utils;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -26,7 +26,7 @@ public final class VectorMathUtils {
 
     /**
      * Convert a vector object to double array.
-     * Supports List<? extends Number>, double[], float[].
+     * Accepts a list of numbers or a float array. A double array is returned without copying.
      */
     public static double[] toDoubleArray(Object vecObj) {
         if (vecObj instanceof List) {
@@ -52,7 +52,7 @@ public final class VectorMathUtils {
     }
 
     /**
-     * L2 normalize a double array in place.
+     * L2 normalize a double array in place when its norm exceeds 1e-10.
      */
     public static void l2Normalize(double[] vec) {
         double norm = 0.0;

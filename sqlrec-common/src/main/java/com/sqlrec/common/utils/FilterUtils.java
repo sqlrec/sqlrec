@@ -1,4 +1,4 @@
-package com.sqlrec.common.internal.utils;
+package com.sqlrec.common.utils;
 
 import com.google.common.collect.BoundType;
 import com.google.common.collect.Range;
@@ -52,6 +52,7 @@ public final class FilterUtils {
                 && range.lowerEndpoint().equals(range.upperEndpoint());
     }
 
+    /** Returns the literal from a single key equality, or null if no such value can be extracted. */
     public static Object extractPrimaryKeyValue(List<RexNode> filters, int primaryKeyIndex) {
         if (filters == null || filters.size() != 1 || primaryKeyIndex < 0) {
             return null;
@@ -76,6 +77,10 @@ public final class FilterUtils {
                 ? ((RexLiteral) value).getValue2() : null;
     }
 
+    /**
+     * Selects at most one key equality for a candidate lookup. The caller must still
+     * evaluate the full predicate on the candidate rows.
+     */
     public static List<RexNode> getPrimaryKeyFilters(List<RexNode> filters, int primaryKeyIndex) {
         if (filters == null || primaryKeyIndex < 0) {
             return Collections.emptyList();

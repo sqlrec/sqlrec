@@ -1,10 +1,10 @@
 package com.sqlrec.node;
 
-import com.sqlrec.common.internal.Consts;
+import com.sqlrec.common.config.Consts;
 import com.sqlrec.common.schema.CacheTable;
 import com.sqlrec.common.schema.SqlRecKvTable;
-import com.sqlrec.common.internal.utils.FilterUtils;
-import com.sqlrec.common.internal.utils.RowTransformUtils;
+import com.sqlrec.common.utils.FilterUtils;
+import com.sqlrec.common.utils.RowTransformUtils;
 import com.sqlrec.compiler.FunctionCompiler;
 import com.sqlrec.compiler.NormalSqlCompiler;
 import com.sqlrec.runtime.CallSqlFunctionBindable;

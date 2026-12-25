@@ -9,7 +9,7 @@ import com.sqlrec.common.model.ModelController;
 import com.sqlrec.common.model.ServiceConf;
 import com.sqlrec.common.schema.CacheTable;
 import com.sqlrec.common.schema.FieldSchema;
-import com.sqlrec.common.internal.utils.DataTypeUtils;
+import com.sqlrec.common.utils.DataTypeUtils;
 import com.sqlrec.compiler.CompileManager;
 import com.sqlrec.runtime.ExecuteContextImpl;
 import com.sqlrec.runtime.FunctionProxyBindable;

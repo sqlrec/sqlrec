@@ -237,7 +237,7 @@ class CallSqlFunctionBindableTest {
         assertEquals(9, call.bind(new ExecuteContextImpl(schema)).single()[0]);
 
         schema.add("source", new CacheTable("source", null,
-                com.sqlrec.common.internal.utils.DataTypeUtils.getStringTypeField("different_column")));
+                com.sqlrec.common.utils.DataTypeUtils.getStringTypeField("different_column")));
         assertThrows(RuntimeException.class, () -> call.bind(new ExecuteContextImpl(schema)));
 
         schema.removeTable("source");

@@ -2,7 +2,7 @@ package com.sqlrec.executor;
 
 import com.sqlrec.common.config.SqlRecConfigs;
 import com.sqlrec.common.schema.CacheTable;
-import com.sqlrec.common.internal.utils.DataTypeUtils;
+import com.sqlrec.common.utils.DataTypeUtils;
 import com.sqlrec.common.internal.utils.SilenceLoggers;
 import com.sqlrec.compiler.SqlApiCache;
 import com.sqlrec.compiler.SqlTypeChecker;

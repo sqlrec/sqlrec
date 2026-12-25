@@ -1,7 +1,7 @@
 package com.sqlrec.db;
 
-import com.sqlrec.common.internal.Consts;
-import com.sqlrec.common.internal.utils.DataTypeUtils;
+import com.sqlrec.common.config.Consts;
+import com.sqlrec.common.utils.DataTypeUtils;
 import com.sqlrec.executor.SqlProcessResult;
 import org.apache.calcite.linq4j.Linq4j;
 import org.apache.calcite.rel.type.RelDataTypeField;
