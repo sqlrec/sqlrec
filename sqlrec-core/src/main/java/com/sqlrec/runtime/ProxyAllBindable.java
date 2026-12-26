@@ -65,7 +65,15 @@ public class ProxyAllBindable extends ForwardingBindable {
 
         Throwable error = null;
         try {
-            Enumerable<Object[]> result = executeWithRecovery(context, traceContext);
+            Enumerable<Object[]> result;
+            // Only the merge may consume an empty table produced by a failed branch.
+            if (delegate instanceof CacheTableBindable && delegate.isIgnoreException()
+                    && !delegate.isUnionSql() && context.hasFailedInput(delegate)) {
+                status = "skipped";
+                result = publishFailedCache(context);
+            } else {
+                result = executeWithRecovery(context, traceContext);
+            }
             if (context.isCancelled()) {
                 throw new RuntimeException("node " + nodeName + " execution cancelled");
             }
@@ -157,9 +165,7 @@ public class ProxyAllBindable extends ForwardingBindable {
         }
 
         String cacheTableName = delegate.getCacheTableName();
-        List<RelDataTypeField> cacheTableDataFields = delegate.getCacheTableDataFields();
-        if (StringUtils.isEmpty(cacheTableName)
-                || cacheTableDataFields == null) {
+        if (StringUtils.isEmpty(cacheTableName) || delegate.getCacheTableDataFields() == null) {
             return null;
         }
 
@@ -171,8 +177,15 @@ public class ProxyAllBindable extends ForwardingBindable {
                 .counter(Consts.METRICS_CACHE_TABLE_IGNORE_EXCEPTION, tags)
                 .increment();
 
-        return CacheTableBindable.publishRows(
-                context, cacheTableName, cacheTableDataFields, delegate.getSql(), List.of());
+        return publishFailedCache(context);
+    }
+
+    private Enumerable<Object[]> publishFailedCache(ExecuteContextImpl context) {
+        String table = delegate.getCacheTableName();
+        var receipt = CacheTableBindable.publishRows(
+                context, table, delegate.getCacheTableDataFields(), delegate.getSql(), List.of());
+        context.markTableFailed(table);
+        return receipt;
     }
 
     private void recordCancelled(ExecuteContext context, String phase) {

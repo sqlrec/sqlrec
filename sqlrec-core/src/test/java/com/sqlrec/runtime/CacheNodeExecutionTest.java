@@ -49,7 +49,7 @@ class CacheNodeExecutionTest {
 
     @Test
     @SilenceLoggers(ProxyAllBindable.class)
-    void lateComputationCannotOverwriteTheRecoveredEmptyTable() throws Exception {
+    void timeoutSkipsTheDependentCacheAndPreventsLateOverwrite() throws Exception {
         CalciteSchema schema = ConcurrentCalciteSchema.createRootSchema();
         CountDownLatch started = new CountDownLatch(1), release = new CountDownLatch(1);
         AtomicReference<Thread> worker = new AtomicReference<>();
@@ -69,6 +69,15 @@ class CacheNodeExecutionTest {
             assertTrue(started.await(2, TimeUnit.SECONDS));
             assertTrue(child.get().isCancelled());
             assertEquals(0, storedRows(schema));
+
+            var consumer = mock(BindableInterface.class);
+            when(consumer.getReturnDataFields()).thenReturn(FIELDS);
+            when(consumer.getReadTables()).thenReturn(Set.of("output"));
+            var downstream = new CacheTableBindable("downstream", consumer);
+            downstream.setIgnoreException(true);
+            assertArrayEquals(new Object[]{"downstream", 0L}, ProxyAllBindable.wrap(downstream).bind(context).single());
+            verify(consumer, never()).bind(any());
+
             release.countDown();
             worker.get().join(2000);
             assertFalse(worker.get().isAlive());

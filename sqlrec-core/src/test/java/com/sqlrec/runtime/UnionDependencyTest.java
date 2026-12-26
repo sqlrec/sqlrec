@@ -1,6 +1,7 @@
 package com.sqlrec.runtime;
 
 import com.sqlrec.common.config.SqlRecConfigs;
+import com.sqlrec.common.runtime.ExecuteContext;
 import com.sqlrec.common.schema.CacheTable;
 import com.sqlrec.common.internal.utils.SilenceLoggers;
 import com.sqlrec.compiler.CompileManager;
@@ -8,6 +9,7 @@ import com.sqlrec.compiler.SqlFunctionCache;
 import com.sqlrec.schema.CalciteSchemaFactory;
 import com.sqlrec.schema.ConcurrentCalciteSchema;
 import com.sqlrec.schema.JavaFunctionUtils;
+import com.sqlrec.utils.ExecutorServiceUtils;
 import org.apache.calcite.jdbc.CalciteSchema;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -15,8 +17,12 @@ import org.junit.jupiter.api.Test;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 
 import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.spy;
 
 class UnionDependencyTest {
     private boolean originalParallelism;
@@ -64,6 +70,261 @@ class UnionDependencyTest {
                         "RETURN branch_table");
                 assertResultInBothModes(timein, List.of(2));
             }
+        }
+    }
+
+    @Test
+    @SilenceLoggers(ProxyAllBindable.class)
+    void allFailedBranchesProduceAnEmptyUnion() throws Exception {
+        var function = compile(
+                "CACHE TABLE seed_table AS SELECT 1 AS id",
+                "CACHE TABLE branch_a AS CALL dependency_fail(seed_table)",
+                "CACHE TABLE branch_b AS CALL dependency_fail(seed_table)",
+                "RETURN SELECT * FROM branch_a UNION ALL SELECT * FROM branch_b");
+
+        assertResultInBothModes(function, List.of());
+    }
+
+    @Test
+    @SilenceLoggers(ProxyAllBindable.class)
+    void twoIndependentFailuresKeepTheThirdBranch() throws Exception {
+        var function = compile(
+                "CACHE TABLE seed_a AS SELECT 1 AS id",
+                "CACHE TABLE seed_b AS SELECT 2 AS id",
+                "CACHE TABLE branch_a AS CALL dependency_fail(seed_a)",
+                "CACHE TABLE branch_b AS CALL dependency_fail(seed_b)",
+                "CACHE TABLE branch_c AS SELECT 3 AS id",
+                "RETURN SELECT * FROM branch_a UNION ALL SELECT * FROM branch_b UNION ALL SELECT * FROM branch_c");
+
+        assertResultInBothModes(function, List.of(3));
+    }
+
+    @Test
+    @SilenceLoggers(ProxyAllBindable.class)
+    void outerUnionDiscardsTheEntireFailedComplexCacheBranch() throws Exception {
+        var function = compile(
+                "CACHE TABLE seed_table AS SELECT 1 AS id",
+                "CACHE TABLE failed_input AS CALL dependency_fail(seed_table)",
+                "CACHE TABLE combined AS SELECT s.id FROM seed_table s JOIN failed_input f ON s.id = f.id "
+                        + "UNION ALL SELECT 3 AS id",
+                "RETURN SELECT * FROM combined UNION ALL SELECT 4 AS id");
+
+        // Running the inner UNION with an empty input would incorrectly retain 3.
+        assertResultInBothModes(function, List.of(4));
+    }
+
+    @Test
+    @SilenceLoggers(ProxyAllBindable.class)
+    void projectionFilterAndLimitAllowUnionRecovery() throws Exception {
+        var function = compile(
+                "CACHE TABLE seed_table AS SELECT 1 AS id UNION ALL SELECT 2 AS id",
+                "CACHE TABLE failed_input AS CALL dependency_fail(seed_table)",
+                "RETURN SELECT id + 1 AS id FROM failed_input WHERE id > 0 "
+                        + "UNION ALL SELECT id + 1 AS id FROM seed_table WHERE id > 0 ORDER BY id LIMIT 1");
+
+        assertResultInBothModes(function, List.of(2));
+    }
+
+    @Test
+    @SilenceLoggers(ProxyAllBindable.class)
+    void unionDistinctStillDeduplicatesHealthyRowsAfterRecovery() throws Exception {
+        var function = compile(
+                "CACHE TABLE seed_table AS SELECT 1 AS id",
+                "CACHE TABLE failed_input AS CALL dependency_fail(seed_table)",
+                "RETURN SELECT * FROM failed_input UNION SELECT * FROM seed_table UNION SELECT 1 AS id");
+
+        assertResultInBothModes(function, List.of(1));
+    }
+
+    @Test
+    void disablingRecoveryPropagatesTheOriginalFailureThroughMultipleStages() throws Exception {
+        var function = compile(
+                "SET 'IGNORE_UNION_EXCEPTION' = 'false'",
+                "CACHE TABLE seed_table AS SELECT 1 AS id",
+                "CACHE TABLE failed_input AS CALL dependency_fail(seed_table)",
+                "CACHE TABLE copied AS SELECT * FROM failed_input",
+                "CACHE TABLE counted AS SELECT CAST(COUNT(*) AS INT) AS id FROM copied",
+                "RETURN SELECT * FROM counted UNION ALL SELECT 3 AS id");
+
+        assertTrue(function.getBindableList().get(2).isIgnoreException());
+        assertFailsInBothModes(function);
+    }
+
+    @Test
+    @SilenceLoggers(ProxyAllBindable.class)
+    void failedBranchSkipsJavaSideEffectsAndDoesNotAffectTheNextCall() throws Exception {
+        var function = compileProbedBranch();
+        for (boolean parallel : List.of(false, true)) {
+            SqlRecConfigs.PARALLELISM_EXEC.setDefaultValue(parallel);
+            var context = new ExecuteContextImpl(ConcurrentCalciteSchema.createRootSchema());
+            context.setVariable("source_fun", "dependency_fail");
+            assertEquals(List.of(3), ids(function, context));
+            assertNull(context.getVariable("probe_ran"));
+
+            context.setVariable("source_fun", "shuffle");
+            assertEquals(List.of(1, 3), ids(function, context));
+            assertEquals("true", context.getVariable("probe_ran"));
+        }
+    }
+
+    @Test
+    @SilenceLoggers(ProxyAllBindable.class)
+    void concurrentCallsOfOnePlanKeepFailureStateSeparate() throws Exception {
+        var function = compileProbedBranch();
+        for (boolean parallel : List.of(false, true)) {
+            SqlRecConfigs.PARALLELISM_EXEC.setDefaultValue(parallel);
+            var schema = spy(ConcurrentCalciteSchema.createRootSchema());
+            var healthy = new ExecuteContextImpl(schema);
+            var failing = new ExecuteContextImpl(ConcurrentCalciteSchema.createRootSchema());
+            failing.setVariable("source_fun", "dependency_fail");
+
+            // Wait on a read so the healthy request holds no cache publication lock.
+            var started = new CountDownLatch(1);
+            var release = new CountDownLatch(1);
+            doAnswer(invocation -> {
+                started.countDown();
+                assertTrue(release.await(10, TimeUnit.SECONDS));
+                return invocation.callRealMethod();
+            }).when(schema).getTable("seed_table", false);
+
+            var result = ExecutorServiceUtils.submit(() -> ids(function, healthy));
+            try {
+                assertTrue(started.await(5, TimeUnit.SECONDS));
+                assertEquals(List.of(3), ids(function, failing));
+                assertNull(failing.getVariable("probe_ran"));
+            } finally {
+                release.countDown();
+            }
+            assertEquals(List.of(1, 3), result.get(5, TimeUnit.SECONDS));
+            assertEquals("true", healthy.getVariable("probe_ran"));
+        }
+    }
+
+    private SqlFunctionBindable compileProbedBranch() throws Exception {
+        JavaFunctionUtils.registerTableFunction("default", "branch_probe", BranchProbe.class);
+        return compile(
+                "CACHE TABLE seed_table AS SELECT 1 AS id",
+                "CACHE TABLE source_table AS CALL GET('source_fun', 'shuffle')(seed_table) LIKE seed_table",
+                "CACHE TABLE probed AS CALL branch_probe(source_table) LIKE seed_table",
+                "RETURN SELECT * FROM probed UNION ALL SELECT 3 AS id");
+    }
+
+    public static class BranchProbe {
+        public CacheTable evaluate(ExecuteContext context, CacheTable input) {
+            context.setVariable("probe_ran", "true");
+            return input;
+        }
+    }
+
+    @Test
+    @SilenceLoggers(ProxyAllBindable.class)
+    void sharedFailureSkipsDependentJoinsAndAggregatesUntilTheMerge() throws Exception {
+        SqlFunctionBindable function = compile(
+                "CACHE TABLE seed_table AS SELECT 1 AS id",
+                "CACHE TABLE Blocked AS CALL dependency_fail(seed_table)",
+                "CACHE TABLE filtered AS SELECT s.id FROM seed_table s "
+                        + "LEFT JOIN blocked b ON s.id = b.id WHERE b.id IS NULL",
+                "CACHE TABLE counted AS SELECT CAST(COUNT(*) AS INT) AS id FROM filtered",
+                "CACHE TABLE other_branch AS SELECT CAST(COUNT(*) AS INT) AS id FROM BLOCKED",
+                "RETURN SELECT * FROM counted UNION ALL SELECT * FROM other_branch UNION ALL SELECT 3 AS id");
+
+        assertResultInBothModes(function, List.of(3));
+    }
+
+    @Test
+    void successfulEmptyInputStillRunsTheNextStatement() throws Exception {
+        SqlFunctionBindable function = compile(
+                "CACHE TABLE empty_input AS SELECT 1 AS id LIMIT 0",
+                "CACHE TABLE counted AS SELECT CAST(COUNT(*) AS INT) AS id FROM empty_input",
+                "RETURN SELECT * FROM counted UNION ALL SELECT 3 AS id");
+
+        assertResultInBothModes(function, List.of(0, 3));
+    }
+
+    @Test
+    @SilenceLoggers(ProxyAllBindable.class)
+    void failurePropagationStopsAtSqlAndWeightedMerges() throws Exception {
+        for (String merge : List.of(
+                "SELECT * FROM counted UNION ALL SELECT * FROM seed_table",
+                "CALL weighted_merge('', '1,1', 10, counted, seed_table) LIKE seed_table")) {
+            SqlFunctionBindable function = compile(
+                    "CACHE TABLE seed_table AS SELECT 1 AS id",
+                    "CACHE TABLE failed_input AS CALL dependency_fail(seed_table)",
+                    "CACHE TABLE counted AS SELECT CAST(COUNT(*) AS INT) AS id FROM failed_input",
+                    "CACHE TABLE merged AS " + merge,
+                    "CACHE TABLE shifted AS SELECT id + 1 AS id FROM merged",
+                    "RETURN SELECT * FROM shifted UNION ALL SELECT 3 AS id");
+
+            assertResultInBothModes(function, List.of(2, 3));
+        }
+    }
+
+    @Test
+    void joinOrAggregateDisablesRecoveryForAllUnionInputs() throws Exception {
+        for (String branch : List.of(
+                "SELECT s.id FROM seed_table s LEFT JOIN blocked b ON s.id = b.id WHERE b.id IS NULL",
+                "SELECT CAST(COUNT(*) AS INT) AS id FROM blocked")) {
+            SqlFunctionBindable function = compile(
+                    "CACHE TABLE seed_table AS SELECT 1 AS id",
+                    "CACHE TABLE blocked AS CALL dependency_fail(seed_table)",
+                    "CACHE TABLE healthy AS SELECT 3 AS id",
+                    "RETURN " + branch + " UNION ALL SELECT * FROM healthy");
+
+            assertFalse(function.getBindableList().get(1).isIgnoreException());
+            assertFalse(function.getBindableList().get(2).isIgnoreException());
+            assertFailsInBothModes(function);
+        }
+    }
+
+    @Test
+    void simpleBranchFailureAlsoFailsTheWholeComplexUnion() throws Exception {
+        SqlFunctionBindable function = compile(
+                "CACHE TABLE seed_table AS SELECT 1 AS id",
+                "CACHE TABLE failed_input AS CALL dependency_fail(seed_table)",
+                "CACHE TABLE merged AS SELECT * FROM failed_input UNION ALL "
+                        + "SELECT CAST(COUNT(*) AS INT) AS id FROM seed_table",
+                "RETURN merged");
+
+        assertFailsInBothModes(function);
+    }
+
+    @Test
+    @SilenceLoggers(ProxyAllBindable.class)
+    void requiredInputCanComeFromAnEarlierSuccessfulMerge() throws Exception {
+        SqlFunctionBindable function = compile(
+                "CACHE TABLE seed_table AS SELECT 1 AS id",
+                "CACHE TABLE failed_input AS CALL dependency_fail(seed_table)",
+                "CACHE TABLE merged AS SELECT * FROM failed_input UNION ALL SELECT 2 AS id",
+                "RETURN SELECT CAST(COUNT(*) AS INT) AS id FROM merged UNION ALL SELECT 3 AS id");
+
+        assertTrue(function.getBindableList().get(1).isIgnoreException());
+        assertFalse(function.getBindableList().get(2).isIgnoreException());
+        assertResultInBothModes(function, List.of(1, 3));
+    }
+
+    @Test
+    @SilenceLoggers(ProxyAllBindable.class)
+    void skippedCallHasNoSideEffectsAndFailedNamesStayLocalToTheCaller() throws Exception {
+        new CompileManager().compileSqlFunction("side_effect_child", List.of(
+                "CREATE SQL FUNCTION side_effect_child", "DEFINE INPUT TABLE items(id integer)",
+                "SET 'child_ran' = 'true'", "RETURN items"));
+        new CompileManager().compileSqlFunction("healthy_child", List.of(
+                "CREATE SQL FUNCTION healthy_child",
+                "CACHE TABLE failed_input AS SELECT 2 AS id",
+                "CACHE TABLE copied AS SELECT * FROM failed_input",
+                "RETURN SELECT * FROM copied UNION ALL SELECT 3 AS id"));
+        SqlFunctionBindable function = compile(
+                "CACHE TABLE seed_table AS SELECT 1 AS id",
+                "CACHE TABLE failed_input AS CALL dependency_fail(seed_table)",
+                "CACHE TABLE skipped AS CALL side_effect_child(failed_input)",
+                "CACHE TABLE healthy AS CALL healthy_child()",
+                "RETURN SELECT * FROM skipped UNION ALL SELECT * FROM healthy");
+
+        for (boolean parallel : List.of(false, true)) {
+            SqlRecConfigs.PARALLELISM_EXEC.setDefaultValue(parallel);
+            var context = new ExecuteContextImpl(ConcurrentCalciteSchema.createRootSchema());
+            assertEquals(List.of(2, 3), function.bind(context).select(row -> (Integer) row[0]).toList());
+            assertNull(context.getVariable("child_ran"));
         }
     }
 
@@ -407,7 +668,7 @@ class UnionDependencyTest {
 
     @Test
     @SilenceLoggers(ProxyAllBindable.class)
-    void aCalleeConditionDoesNotProtectAnOptionalCallerInput() throws Exception {
+    void failedInputSkipsTheStaticCalleeInsteadOfRunningItsEmptyInputBranch() throws Exception {
         new CompileManager().compileSqlFunction("condition_child", List.of(
                 "CREATE SQL FUNCTION condition_child",
                 "DEFINE INPUT TABLE input1(id integer)",
@@ -421,12 +682,12 @@ class UnionDependencyTest {
                 "RETURN SELECT * FROM branch_table UNION ALL SELECT 3 AS id");
 
         assertTrue(function.getBindableList().get(1).isIgnoreException());
-        assertResultInBothModes(function, List.of(2, 3));
+        assertResultInBothModes(function, List.of(3));
     }
 
     @Test
     @SilenceLoggers(ProxyAllBindable.class)
-    void aDynamicCalleeConditionDoesNotProtectAnOptionalCallerInput() throws Exception {
+    void failedInputSkipsTheDynamicCalleeInsteadOfRunningItsEmptyInputBranch() throws Exception {
         new CompileManager().compileSqlFunction("dynamic_condition_child", List.of(
                 "CREATE SQL FUNCTION dynamic_condition_child",
                 "DEFINE INPUT TABLE input1(id integer)",
@@ -440,7 +701,7 @@ class UnionDependencyTest {
                 "RETURN SELECT * FROM branch_table UNION ALL SELECT 3 AS id");
 
         assertTrue(function.getBindableList().get(1).isIgnoreException());
-        assertResultInBothModes(function, List.of(2, 3));
+        assertResultInBothModes(function, List.of(3));
     }
 
     @Test
@@ -716,9 +977,12 @@ class UnionDependencyTest {
         for (boolean parallel : List.of(false, true)) {
             SqlRecConfigs.PARALLELISM_EXEC.setDefaultValue(parallel);
             CalciteSchema schema = ConcurrentCalciteSchema.createRootSchema();
-            assertEquals(expected, function.bind(new ExecuteContextImpl(schema))
-                    .select(row -> (Integer) row[0]).toList(), "parallel=" + parallel);
+            assertEquals(expected, ids(function, new ExecuteContextImpl(schema)), "parallel=" + parallel);
         }
+    }
+
+    private static List<Integer> ids(SqlFunctionBindable function, ExecuteContextImpl context) {
+        return function.bind(context).select(row -> (Integer) row[0]).toList();
     }
 
     public static class ThrowableFunction {

@@ -252,7 +252,7 @@ public class CalciteRuleRegressionTest {
                 UNION ALL SELECT id FROM kv_table
                 ORDER BY id
                 """);
-        assertTrue(bindable.isUnionSql());
+        assertFalse(bindable.isUnionSql(), "A UNION containing a JOIN cannot recover failed inputs");
         String db = Consts.DEFAULT_SCHEMA_NAME + ".";
         assertEquals(Set.of(db + "left_table", db + "right_table", db + "kv_table"), bindable.getReadTables());
         assertTrue(bindable.getWriteTables().isEmpty());

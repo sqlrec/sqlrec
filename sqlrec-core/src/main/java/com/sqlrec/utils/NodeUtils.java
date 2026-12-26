@@ -2,6 +2,7 @@ package com.sqlrec.utils;
 
 import com.sqlrec.common.schema.CacheTable;
 import com.sqlrec.common.schema.SqlRecKvTable;
+import org.apache.calcite.adapter.enumerable.EnumerableLimit;
 import org.apache.calcite.jdbc.CalciteSchema;
 import org.apache.calcite.linq4j.tree.Expression;
 import org.apache.calcite.linq4j.tree.Expressions;
@@ -10,9 +11,14 @@ import org.apache.calcite.plan.volcano.RelSubset;
 import org.apache.calcite.prepare.CalciteCatalogReader;
 import org.apache.calcite.rel.RelNode;
 import org.apache.calcite.rel.RelVisitor;
+import org.apache.calcite.rel.core.Calc;
+import org.apache.calcite.rel.core.Filter;
+import org.apache.calcite.rel.core.Project;
+import org.apache.calcite.rel.core.Sort;
 import org.apache.calcite.rel.core.TableModify;
 import org.apache.calcite.rel.core.TableScan;
 import org.apache.calcite.rel.core.Union;
+import org.apache.calcite.rel.core.Values;
 import org.apache.calcite.rel.logical.LogicalJoin;
 import org.apache.calcite.rex.RexCall;
 import org.apache.calcite.rex.RexInputRef;
@@ -212,6 +218,22 @@ public class NodeUtils {
                 return false;
             }
             current = inputs.getFirst();
+        }
+        return false;
+    }
+
+    /** A JOIN or aggregate in any branch disables recovery for the whole UNION. */
+    public static boolean isSimpleUnion(RelNode plan) {
+        return hasUnionRoot(plan) && isSimpleUnionInput(plan);
+    }
+
+    private static boolean isSimpleUnionInput(RelNode node) {
+        if (node instanceof TableScan || node instanceof Values) {
+            return true;
+        }
+        if (node instanceof Union || node instanceof Project || node instanceof Filter
+                || node instanceof Calc || node instanceof Sort || node instanceof EnumerableLimit) {
+            return node.getInputs().stream().allMatch(NodeUtils::isSimpleUnionInput);
         }
         return false;
     }

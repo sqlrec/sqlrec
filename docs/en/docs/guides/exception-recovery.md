@@ -55,11 +55,12 @@ UNION ALL
 SELECT * FROM recall_b;
 ```
 
-A failed cache branch used only for UNION merging is treated as empty; other branches continue. Static `weighted_merge` calls also support recovery; dynamically selected `weighted_merge` calls do not.
+When a cache branch used only for UNION merging fails, SQLRec skips dependent cache statements up to the merge and combines the remaining branches. A successful empty result does not trigger skipping. Static `weighted_merge` calls also support recovery. Dynamically selected `weighted_merge` calls do not.
 
 Do not depend on automatic empty-table recovery for:
 
 - Results returned directly or also used by non-merge operations.
+- If any branch of a UNION statement contains a join, aggregate, or other complex operation, recovery is disabled for all branches of that statement. For branch recovery, run the complex operation in a separate `CACHE TABLE` statement before the UNION.
 - IF nodes in the current function, multiple writers of the same cached table, or their upstream dependencies.
 - Cancelled requests.
 

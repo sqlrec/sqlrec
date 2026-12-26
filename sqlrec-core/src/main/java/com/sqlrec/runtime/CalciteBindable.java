@@ -16,7 +16,7 @@ public class CalciteBindable extends BindableInterface {
     private final Map<String, Object> parameters;
     private final Bindable<Object[]> bindable;
     private final List<RelDataTypeField> outputFields;
-    private final boolean union;
+    private final boolean simpleUnion;
     private final NodeUtils.TableAccess tables;
 
     private final String logicalPlan;
@@ -35,7 +35,7 @@ public class CalciteBindable extends BindableInterface {
         this.parameters = parameters;
         this.bindable = bindable;
         this.outputFields = outputFields;
-        this.union = NodeUtils.hasUnionRoot(bestExp);
+        this.simpleUnion = NodeUtils.isSimpleUnion(bestExp);
         this.tables = NodeUtils.tableAccess(bestExp);
         this.logicalPlan = logicalPlan;
         this.physicalPlan = physicalPlan;
@@ -70,7 +70,7 @@ public class CalciteBindable extends BindableInterface {
 
     @Override
     public boolean isUnionSql() {
-        return union;
+        return simpleUnion;
     }
 
     public String getLogicalPlan() {

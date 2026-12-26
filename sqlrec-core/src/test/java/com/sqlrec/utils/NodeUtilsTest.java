@@ -2,11 +2,20 @@ package com.sqlrec.utils;
 
 import com.sqlrec.compiler.NormalSqlCompiler;
 import com.sqlrec.sql.parser.SqlRecSqlParser;
+import org.apache.calcite.adapter.enumerable.EnumerableLimit;
 import org.apache.calcite.jdbc.CalciteSchema;
 import org.apache.calcite.plan.RelOptSchema;
 import org.apache.calcite.plan.RelOptTable;
 import org.apache.calcite.rel.RelNode;
+import org.apache.calcite.rel.core.Aggregate;
+import org.apache.calcite.rel.core.Calc;
+import org.apache.calcite.rel.core.Filter;
+import org.apache.calcite.rel.core.Join;
+import org.apache.calcite.rel.core.Project;
+import org.apache.calcite.rel.core.Sort;
+import org.apache.calcite.rel.core.TableScan;
 import org.apache.calcite.rel.core.Union;
+import org.apache.calcite.rel.core.Values;
 import org.apache.calcite.schema.FilterableTable;
 import org.apache.calcite.schema.impl.AbstractSchema;
 import org.apache.calcite.sql.SqlNode;
@@ -19,6 +28,45 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
 public class NodeUtilsTest {
+
+    @Test
+    void simpleUnionAllowsScansValuesAndRowTransformations() {
+        RelNode scan = mock(TableScan.class);
+        RelNode values = mock(Values.class);
+        RelNode filter = mock(Filter.class);
+        RelNode project = mock(Project.class);
+        RelNode calc = mock(Calc.class);
+        RelNode union = mock(Union.class);
+        RelNode sort = mock(Sort.class);
+        RelNode limit = mock(EnumerableLimit.class);
+        when(filter.getInputs()).thenReturn(List.of(scan));
+        when(project.getInputs()).thenReturn(List.of(filter));
+        when(calc.getInputs()).thenReturn(List.of(values));
+        when(union.getInputs()).thenReturn(List.of(project, calc));
+        when(sort.getInputs()).thenReturn(List.of(union));
+        when(limit.getInputs()).thenReturn(List.of(sort));
+
+        assertTrue(NodeUtils.isSimpleUnion(limit));
+        assertFalse(NodeUtils.isSimpleUnion(project));
+        assertFalse(NodeUtils.isSimpleUnion(null));
+    }
+
+    @Test
+    void simpleUnionRejectsComplexOperatorsAnywhereInThePlan() {
+        RelNode scan = mock(TableScan.class);
+        RelNode union = mock(Union.class);
+        RelNode project = mock(Project.class);
+        for (RelNode complex : List.of(mock(Join.class), mock(Aggregate.class), mock(RelNode.class))) {
+            when(project.getInputs()).thenReturn(List.of(complex));
+            when(union.getInputs()).thenReturn(List.of(scan, project));
+            assertFalse(NodeUtils.isSimpleUnion(union));
+        }
+
+        RelNode aggregate = mock(Aggregate.class);
+        when(union.getInputs()).thenReturn(List.of(scan, scan));
+        when(aggregate.getInputs()).thenReturn(List.of(union));
+        assertFalse(NodeUtils.isSimpleUnion(aggregate));
+    }
 
     @Test
     void hasUnionRootFollowsSingleInputNodes() {
