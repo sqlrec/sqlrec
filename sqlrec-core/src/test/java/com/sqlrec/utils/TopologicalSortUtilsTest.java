@@ -626,7 +626,7 @@ public class TopologicalSortUtilsTest {
     }
 
     @Test
-    void repeatedWritersProtectOnlyTheirUpstreamNodes() {
+    void repeatedNonCacheWritesProtectOnlyTheirUpstreamNodes() {
         BindableInterface seed = tableNode(Set.of(), Set.of("seed"));
         BindableInterface firstWrite = tableNode(Set.of("seed"), Set.of("My_Table"));
         BindableInterface secondWrite = tableNode(Set.of(), Set.of("MY_TABLE"));

@@ -26,7 +26,7 @@ IF TIMEIN (SELECT 100) THEN (
 - A successful result within the budget uses THEN.
 - A timeout or execution failure uses ELSE, including errors and interruptions during execution.
 - A non-positive budget skips THEN and uses ELSE directly.
-- Request cancellation or an outer node timeout prevents ELSE. Failures in ELSE still propagate.
+- SQLRec skips ELSE if the request is cancelled or the entire IF statement times out.
 
 Both branches must write the same cached table with compatible schemas, or both must use `RETURN`. A late or failed THEN result cannot overwrite the fallback. See [IF syntax](../reference/sql.md#if).
 
@@ -55,16 +55,16 @@ UNION ALL
 SELECT * FROM recall_b;
 ```
 
-When a cache branch used only for UNION merging fails, SQLRec skips dependent cache statements up to the merge and combines the remaining branches. A successful empty result does not trigger skipping. Static `weighted_merge` calls also support recovery. Dynamically selected `weighted_merge` calls do not.
+In this example, if `recall_a` fails, SQLRec still returns the rows from `recall_b`. It skips cache statements that depend on the failed result. A successful empty result does not cause a skip.
 
-Do not depend on automatic empty-table recovery for:
+Recovery applies to cached results used only for a simple UNION or a static `weighted_merge` call. This includes function results, repeated `CACHE TABLE` writes, and tables cached by `IF`. If the primary branch of `IF TIMEIN` fails, SQLRec tries ELSE before treating the result as empty.
 
-- Results returned directly or also used by non-merge operations.
-- If any branch of a UNION statement contains a join, aggregate, or other complex operation, recovery is disabled for all branches of that statement. For branch recovery, run the complex operation in a separate `CACHE TABLE` statement before the UNION.
-- IF nodes in the current function, multiple writers of the same cached table, or their upstream dependencies.
-- Cancelled requests.
+**When automatic recovery does not apply**
 
-A callee's failure is handled according to how its caller uses the result. Even an error from an IF inside a callee can be treated as empty when the whole call is used only by an eligible merge branch. Unrelated merge branches in the same function remain eligible.
+- The result is needed outside the merge, for example as a direct return value or to evaluate an IF condition or TIMEIN duration.
+- Any branch of the UNION contains a join, aggregate, or other complex operation. To enable recovery, perform that work in a separate `CACHE TABLE` statement before the UNION.
+- The same table is written multiple times and at least one write appends data, as with INSERT.
+- The request was cancelled.
 
 Set `IGNORE_UNION_EXCEPTION=false` for required recall results, or use `IF TIMEIN` to define an explicit fallback.
 

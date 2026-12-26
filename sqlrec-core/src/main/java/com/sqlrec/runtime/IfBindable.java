@@ -114,6 +114,9 @@ public class IfBindable extends BindableInterface {
     @Override
     public Enumerable<Object[]> bind(ExecuteContextImpl context) {
         Object value = getSingleConditionValue(context);
+        if (context.isCancelled()) {
+            throw new RuntimeException("if node " + getName() + " cancelled");
+        }
         return timein ? bindWithTimein(context, value) : bindWithCondition(context, value);
     }
 
@@ -144,14 +147,21 @@ public class IfBindable extends BindableInterface {
                 .increment();
 
         if (selectedClause != null) {
-            return selectedClause.bind(context);
+            return bindSelectedClause(context, selectedClause);
         }
 
-        // no else clause and condition is false: keep the cache table visible as an empty table
+        // Preserve the previous result (including a failure), or create an empty table.
         if (thenClause instanceof CacheTableBindable thenCache) {
             thenCache.ensureTable(context);
         }
         return Linq4j.emptyEnumerable();
+    }
+
+    private Enumerable<Object[]> bindSelectedClause(ExecuteContextImpl context, BindableInterface clause) {
+        if (ProxyAllBindable.shouldSkip(context, clause, isIgnoreException())) {
+            return CacheTableBindable.publishFailure(context, this);
+        }
+        return clause.bind(context);
     }
 
     private Enumerable<Object[]> bindWithTimein(ExecuteContextImpl context, Object value) {
@@ -159,13 +169,10 @@ public class IfBindable extends BindableInterface {
             throw new RuntimeException("condition must return a numeric value for timein mode");
         }
 
-        if (context.isCancelled()) {
-            throw new RuntimeException("if node " + getName() + " cancelled");
-        }
         long timeout = number.longValue();
-        if (timeout <= 0) {
+        if (timeout <= 0 || ProxyAllBindable.shouldSkip(context, thenClause, isIgnoreException())) {
             recordTimeinOutcome(context, "direct");
-            return elseClause.bind(context);
+            return bindSelectedClause(context, elseClause);
         }
         return executeThen(context, timeout);
     }
@@ -197,7 +204,7 @@ public class IfBindable extends BindableInterface {
             }
             // ELSE starts after the failed THEN's interruption has been handled.
             Thread.interrupted();
-            return elseClause.bind(context);
+            return bindSelectedClause(context, elseClause);
         }
 
         recordTimeinOutcome(context, "primary_success");
@@ -233,6 +240,10 @@ public class IfBindable extends BindableInterface {
         Set<String> readTables = collectBranchNames(BindableInterface::getReadTables);
         readTables.addAll(condition.getReadTables());
         return readTables;
+    }
+
+    public Set<String> getConditionReadTables() {
+        return condition.getReadTables();
     }
 
     @Override

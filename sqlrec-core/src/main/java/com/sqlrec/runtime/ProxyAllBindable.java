@@ -42,6 +42,20 @@ public class ProxyAllBindable extends ForwardingBindable {
         return delegate;
     }
 
+    // IF checks only its selected clause. Merges can consume failed inputs as empty tables.
+    static boolean shouldSkip(ExecuteContextImpl context, BindableInterface statement, boolean allowRecovery) {
+        if (!allowRecovery || !(statement instanceof CacheTableBindable) || statement.isUnionSql()) {
+            return false;
+        }
+        for (String name : statement.getReadTables()) {
+            CacheTable table = SchemaUtils.tryGetCacheTable(name, context.getSchema());
+            if (table != null && !table.isReady()) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     @Override
     public Enumerable<Object[]> bind(ExecuteContextImpl context) {
         if (context.isCancelled()) {
@@ -66,11 +80,9 @@ public class ProxyAllBindable extends ForwardingBindable {
         Throwable error = null;
         try {
             Enumerable<Object[]> result;
-            // Only the merge may consume an empty table produced by a failed branch.
-            if (delegate instanceof CacheTableBindable && delegate.isIgnoreException()
-                    && !delegate.isUnionSql() && context.hasFailedInput(delegate)) {
+            if (shouldSkip(context, delegate, delegate.isIgnoreException())) {
                 status = "skipped";
-                result = publishFailedCache(context);
+                result = CacheTableBindable.publishFailure(context, delegate);
             } else {
                 result = executeWithRecovery(context, traceContext);
             }
@@ -177,15 +189,7 @@ public class ProxyAllBindable extends ForwardingBindable {
                 .counter(Consts.METRICS_CACHE_TABLE_IGNORE_EXCEPTION, tags)
                 .increment();
 
-        return publishFailedCache(context);
-    }
-
-    private Enumerable<Object[]> publishFailedCache(ExecuteContextImpl context) {
-        String table = delegate.getCacheTableName();
-        var receipt = CacheTableBindable.publishRows(
-                context, table, delegate.getCacheTableDataFields(), delegate.getSql(), List.of());
-        context.markTableFailed(table);
-        return receipt;
+        return CacheTableBindable.publishFailure(context, delegate);
     }
 
     private void recordCancelled(ExecuteContext context, String phase) {

@@ -36,20 +36,21 @@ public class CacheTableBindable extends ForwardingBindable {
         Enumerable<Object[]> enumerable = bindable.bind(context);
         // Finish lazy results inside the execution budget, before publishing any table.
         List<Object[]> rows = enumerable == null ? Collections.emptyList() : enumerable.toList();
-        return publishRows(context, tableName, bindable.getReturnDataFields(), getSql(), rows);
+        CacheTable table = CacheTable.fromRows(tableName, rows, getCacheTableDataFields());
+        return publishResult(context, table, getSql(), rows.size());
     }
 
-    static Enumerable<Object[]> publishRows(
-            ExecuteContextImpl context,
-            String tableName,
-            List<RelDataTypeField> fields,
-            String sql,
-            List<Object[]> rows
+    static Enumerable<Object[]> publishFailure(ExecuteContextImpl context, BindableInterface statement) {
+        CacheTable table = CacheTable.failed(statement.getCacheTableName(), statement.getCacheTableDataFields());
+        return publishResult(context, table, statement.getSql(), 0);
+    }
+
+    private static Enumerable<Object[]> publishResult(
+            ExecuteContextImpl context, CacheTable table, String sql, long count
     ) {
-        CacheTable cacheTable = CacheTable.fromRows(tableName, rows, fields);
-        cacheTable.setCreateSql(sql);
-        publish(context, cacheTable);
-        return Linq4j.singletonEnumerable(new Object[]{tableName, (long) rows.size()});
+        table.setCreateSql(sql);
+        publish(context, table);
+        return Linq4j.singletonEnumerable(new Object[]{table.getTableName(), count});
     }
 
     void ensureTable(ExecuteContextImpl context) {

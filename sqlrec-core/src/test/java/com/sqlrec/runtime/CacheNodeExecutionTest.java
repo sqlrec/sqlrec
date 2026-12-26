@@ -5,7 +5,10 @@ import com.sqlrec.common.schema.CacheTable;
 import com.sqlrec.common.utils.DataTypeUtils;
 import com.sqlrec.common.internal.utils.SilenceLoggers;
 import com.sqlrec.schema.ConcurrentCalciteSchema;
+import com.sqlrec.sql.parser.SqlCallSqlFunction;
+import com.sqlrec.sql.parser.SqlRecSqlParser;
 import com.sqlrec.utils.ExecutorServiceUtils;
+import com.sqlrec.utils.SchemaUtils;
 import org.apache.calcite.jdbc.CalciteSchema;
 import org.apache.calcite.linq4j.Enumerable;
 import org.apache.calcite.linq4j.Linq4j;
@@ -44,7 +47,100 @@ class CacheNodeExecutionTest {
         ExecuteContextImpl context = context(schema, 5000);
         assertArrayEquals(new Object[]{"output", 1L}, proxy.bind(context).single());
         assertEquals(1, storedRows(schema));
+        assertTrue(SchemaUtils.getCacheTable("output", schema).isReady());
         assertFalse(context.isCancelled());
+    }
+
+    @Test
+    void failedInputSkipsSqlCallBeforePartitioningAndInputConversion() throws Exception {
+        var schema = ConcurrentCalciteSchema.createRootSchema();
+        var extra = DataTypeUtils.getRelDataTypeField("extra", 1, SqlTypeName.INTEGER);
+        var input = spy(CacheTable.failed("seed_table", List.of(FIELDS.getFirst(), extra)));
+        schema.add("seed_table", input);
+
+        var child = mock(SqlFunctionBindable.class);
+        when(child.getInputTables()).thenReturn(List.of(new SqlFunctionBindable.InputTable("items", FIELDS)));
+        when(child.getReturnDataFields()).thenReturn(FIELDS);
+        var call = spy(new CallSqlFunctionBindable(List.of("SEED_TABLE"), child));
+        var sql = (SqlCallSqlFunction) SqlRecSqlParser.parse("CALL echo_id(seed_table) PARTITION BY seed_table SIZE 1");
+        var partitioned = spy(new FunctionProxyBindable(sql, call));
+        for (var target : List.of(call, partitioned)) {
+            var output = new CacheTableBindable("output", target);
+            output.setIgnoreException(true);
+            ProxyAllBindable.wrap(output).bind(context(schema, 0));
+            assertFalse(SchemaUtils.getCacheTable("output", schema).isReady());
+            assertEquals(0, storedRows(schema));
+        }
+
+        verify(partitioned, never()).bind(any());
+        verify(input, never()).scan(any());
+        verify(call, never()).bind(any());
+        verify(input, never()).getDataFields();
+    }
+
+    @Test
+    void externalTableAndReadyCacheAllowExecution() {
+        var schema = ConcurrentCalciteSchema.createRootSchema();
+        schema.add("external_source", mock(Table.class));
+        schema.add("cached_input", CacheTable.fromRows("cached_input", List.of(), FIELDS));
+        var proxy = recoverable(new Source() {
+            @Override public Set<String> getReadTables() { return Set.of("external_source", "cached_input"); }
+            @Override public Enumerable<Object[]> bind(ExecuteContextImpl c) { return rows(); }
+        });
+
+        assertArrayEquals(new Object[]{"output", 1L}, proxy.bind(context(schema, 0)).single());
+        assertTrue(SchemaUtils.getCacheTable("output", schema).isReady());
+    }
+
+    @Test
+    void successfulEmptyOverwriteReplacesTheFailedTable() {
+        var schema = ConcurrentCalciteSchema.createRootSchema();
+        var failed = CacheTable.failed("output", FIELDS);
+        schema.add("output", failed);
+        var proxy = recoverable(new Source() {
+            @Override public Enumerable<Object[]> bind(ExecuteContextImpl c) { return Linq4j.emptyEnumerable(); }
+        });
+
+        proxy.bind(context(schema, 0));
+
+        assertFalse(failed.isReady());
+        assertTrue(SchemaUtils.getCacheTable("output", schema).isReady());
+        assertEquals(0, storedRows(schema));
+    }
+
+    @Test
+    @SilenceLoggers(ProxyAllBindable.class)
+    void ifNodeTimeoutRecoversDuringConditionOrBranchExecution() {
+        for (boolean slowCondition : List.of(true, false)) {
+            var schema = ConcurrentCalciteSchema.createRootSchema();
+            var context = context(schema, 250);
+            var blocked = new CountDownLatch(1);
+            var phase = new AtomicReference<String>();
+            var condition = mock(CalciteBindable.class);
+            when(condition.bind(any())).thenAnswer(invocation -> {
+                phase.set("condition");
+                if (slowCondition) await(blocked);
+                return Linq4j.singletonEnumerable(new Object[]{true});
+            });
+            var branch = new CacheTableBindable("output", new Source() {
+                @Override public Enumerable<Object[]> bind(ExecuteContextImpl c) {
+                    phase.set("then");
+                    await(blocked);
+                    return rows();
+                }
+            });
+            var node = ProxyAllBindable.wrap(new IfBindable(condition, branch, null, false));
+            node.setIgnoreException(true);
+            try {
+                assertArrayEquals(new Object[]{"output", 0L}, node.bind(context).single());
+                assertEquals(slowCondition ? "condition" : "then", phase.get());
+                assertEquals(0, storedRows(schema));
+                assertFalse(SchemaUtils.getCacheTable("output", schema).isReady());
+                assertFalse(context.isCancelled());
+            } finally {
+                blocked.countDown();
+            }
+        }
     }
 
     @Test
@@ -77,6 +173,7 @@ class CacheNodeExecutionTest {
             downstream.setIgnoreException(true);
             assertArrayEquals(new Object[]{"downstream", 0L}, ProxyAllBindable.wrap(downstream).bind(context).single());
             verify(consumer, never()).bind(any());
+            assertFalse(SchemaUtils.getCacheTable("downstream", schema).isReady());
 
             release.countDown();
             worker.get().join(2000);

@@ -12,13 +12,29 @@ import org.checkerframework.checker.nullness.qual.Nullable;
 import java.util.List;
 
 public class CacheTable extends SqlRecTable implements ScannableTable {
-    private Enumerable<Object[]> enumerable;
-    private List<RelDataTypeField> dataFields;
+    private final Enumerable<Object[]> enumerable;
+    private final List<RelDataTypeField> dataFields;
+    private final boolean ready;
 
     public CacheTable(String tableName, Enumerable<Object[]> enumerable, List<RelDataTypeField> dataFields) {
+        this(tableName, enumerable, dataFields, true);
+    }
+
+    private CacheTable(String tableName, Enumerable<Object[]> enumerable, List<RelDataTypeField> dataFields,
+            boolean ready) {
         this.name = tableName;
         this.enumerable = enumerable;
         this.dataFields = dataFields;
+        this.ready = ready;
+    }
+
+    /** A failed or skipped branch is empty but distinct from a successful empty result. */
+    public static CacheTable failed(String tableName, List<RelDataTypeField> fields) {
+        return new CacheTable(tableName, Linq4j.emptyEnumerable(), fields, false);
+    }
+
+    public boolean isReady() {
+        return ready;
     }
 
     /** Creates a schema-only table for compilation. */

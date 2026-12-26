@@ -142,31 +142,46 @@ public class TopologicalSortUtils {
 
     /**
      * Uses direct read edges, never execution barriers or transitive reduction.
-     * Local conditional nodes and all writers of a repeatedly written table must
-     * not recover automatically, nor may their upstream producers in this function.
-     * Other branches and the internals of called functions keep their own policy.
+     * A cache IF without ELSE can retain the previous result. In-place writes
+     * can combine several results, so protect all their writers and inputs.
      */
     public static Set<Integer> findRecoverableUnionSources(List<BindableInterface> bindableList) {
-        Map<String, Set<Integer>> tableWriters = new HashMap<>();
+        Map<String, LinkedHashSet<Integer>> tableWriters = new HashMap<>();
+        Set<String> nonReplacingWrites = new HashSet<>();
         Map<Integer, Set<Integer>> readDependencies = new HashMap<>();
         Set<Integer> protectedNodes = new HashSet<>();
         for (int i = 0; i < bindableList.size(); i++) {
             BindableInterface bindable = bindableList.get(i);
-            if (isIfNode(bindable)) {
-                protectedNodes.add(i);
-            }
+            String cacheName = NodeUtils.normalizeTableName(bindable.getCacheTableName());
             Set<Integer> producers = new HashSet<>();
             for (String tableName : bindable.getReadTables()) {
-                producers.addAll(tableWriters.getOrDefault(
-                        NodeUtils.normalizeTableName(tableName), Set.of()));
+                addLastWriter(tableWriters, tableName, producers);
+            }
+            IfBindable conditional = getIfNode(bindable);
+            if (conditional != null) {
+                if (cacheName == null) {
+                    protectedNodes.add(i);
+                } else {
+                    for (String name : conditional.getConditionReadTables()) {
+                        addLastWriter(tableWriters, name, protectedNodes);
+                    }
+                    if (conditional.getElseClause() == null) {
+                        addLastWriter(tableWriters, cacheName, producers);
+                    }
+                }
             }
             readDependencies.put(i, producers);
-            // Register writes after reads to avoid a self-dependency.
+            // A CACHE reading its own table consumes the preceding write.
             for (String tableName : bindable.getWriteTables()) {
-                tableWriters.computeIfAbsent(NodeUtils.normalizeTableName(tableName), k -> new HashSet<>()).add(i);
+                String name = NodeUtils.normalizeTableName(tableName);
+                tableWriters.computeIfAbsent(name, k -> new LinkedHashSet<>()).add(i);
+                if (!name.equals(cacheName)) {
+                    nonReplacingWrites.add(name);
+                }
             }
         }
-        for (Set<Integer> writers : tableWriters.values()) {
+        for (String name : nonReplacingWrites) {
+            Set<Integer> writers = tableWriters.get(name);
             if (writers.size() > 1) {
                 protectedNodes.addAll(writers);
             }
@@ -201,12 +216,20 @@ public class TopologicalSortUtils {
         return unionSources;
     }
 
-    private static boolean isIfNode(BindableInterface bindable) {
+    private static void addLastWriter(Map<String, LinkedHashSet<Integer>> tableWriters,
+            String name, Set<Integer> target) {
+        var writers = tableWriters.get(NodeUtils.normalizeTableName(name));
+        if (writers != null) {
+            target.add(writers.getLast());
+        }
+    }
+
+    private static IfBindable getIfNode(BindableInterface bindable) {
         // Unwrap execution proxies only; a CALL is a separate function boundary.
         while (bindable instanceof ProxyAllBindable proxy) {
             bindable = proxy.getDelegate();
         }
-        return bindable instanceof IfBindable;
+        return bindable instanceof IfBindable conditional ? conditional : null;
     }
 
     public static Map<Integer, Set<Integer>> getReverseBindableDependency(

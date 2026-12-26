@@ -7,7 +7,6 @@ import com.sqlrec.common.model.ServiceConf;
 import com.sqlrec.common.runtime.ExecuteContext;
 import com.sqlrec.model.ModelControllerFactory;
 import com.sqlrec.model.ServiceManager;
-import com.sqlrec.utils.NodeUtils;
 import org.apache.calcite.jdbc.CalciteSchema;
 import org.apache.calcite.linq4j.Enumerable;
 
@@ -16,13 +15,11 @@ import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
-import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 
 public class ExecuteContextImpl implements ExecuteContext {
     private final Map<String, String> variableMap;
-    private final Set<String> failedTables;
     private final List<String> callPath;
     private Object traceContext;
     private final FunctionReturnState functionReturnState;
@@ -34,7 +31,6 @@ public class ExecuteContextImpl implements ExecuteContext {
     public ExecuteContextImpl(CalciteSchema schema) {
         executionSchema = Objects.requireNonNull(schema, "schema");
         variableMap = new ConcurrentHashMap<>();
-        failedTables = ConcurrentHashMap.newKeySet();
         variableMap.put(Consts.LOG_ID, UUID.randomUUID().toString());
         callPath = List.of();
         functionReturnState = null;
@@ -43,10 +39,9 @@ public class ExecuteContextImpl implements ExecuteContext {
 
     private ExecuteContextImpl(
             ExecuteContextImpl parentContext, CalciteSchema schema,
-            FunctionReturnState functionReturnState, List<String> callPath, Set<String> failedTables
+            FunctionReturnState functionReturnState, List<String> callPath
     ) {
         variableMap = parentContext.variableMap;
-        this.failedTables = failedTables;
         this.callPath = callPath;
         traceContext = parentContext.traceContext;
         this.functionReturnState = functionReturnState;
@@ -107,29 +102,12 @@ public class ExecuteContextImpl implements ExecuteContext {
         }
         var path = new ArrayList<>(callPath);
         path.add(name);
-        return new ExecuteContextImpl(this, executionSchema, new FunctionReturnState(), List.copyOf(path),
-                ConcurrentHashMap.newKeySet());
-    }
-
-    void markTableFailed(String name) {
-        failedTables.add(NodeUtils.normalizeTableName(name));
-    }
-
-    boolean hasFailedInput(BindableInterface statement) {
-        if (failedTables.isEmpty()) {
-            return false;
-        }
-        for (String name : statement.getReadTables()) {
-            if (failedTables.contains(NodeUtils.normalizeTableName(name))) {
-                return true;
-            }
-        }
-        return false;
+        return new ExecuteContextImpl(this, executionSchema, new FunctionReturnState(), List.copyOf(path));
     }
 
     /** Starts a new RETURN scope while sharing session variables and ancestor cancellation. */
     public ExecuteContextImpl childWithIsolatedReturn() {
-        return new ExecuteContextImpl(this, executionSchema, new FunctionReturnState(), callPath, failedTables);
+        return new ExecuteContextImpl(this, executionSchema, new FunctionReturnState(), callPath);
     }
 
     public void commitFunctionReturnFrom(ExecuteContextImpl isolatedContext) {
@@ -194,7 +172,7 @@ public class ExecuteContextImpl implements ExecuteContext {
 
     /** Uses a different schema while retaining the parent's RETURN state and cancellation. */
     ExecuteContextImpl child(CalciteSchema schema) {
-        return new ExecuteContextImpl(this, schema, functionReturnState, callPath, failedTables);
+        return new ExecuteContextImpl(this, schema, functionReturnState, callPath);
     }
 
     private static class FunctionReturnState {
