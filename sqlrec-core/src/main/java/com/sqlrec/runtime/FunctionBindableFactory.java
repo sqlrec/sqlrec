@@ -5,6 +5,7 @@ import com.sqlrec.common.utils.DataTypeUtils;
 import com.sqlrec.compiler.CompileManager;
 import com.sqlrec.schema.JavaFunctionUtils;
 import com.sqlrec.sql.parser.SqlCallSqlFunction;
+import com.sqlrec.utils.NodeUtils;
 import com.sqlrec.utils.SchemaUtils;
 import org.apache.calcite.jdbc.CalciteSchema;
 import org.apache.calcite.jdbc.JavaTypeFactoryImpl;
@@ -26,8 +27,11 @@ final class FunctionBindableFactory {
             CalciteSchema schema,
             CompileManager compileManager
     ) throws Exception {
-        List<RelDataTypeField> returnFields = resolveReturnFields(call, schema, compileManager);
+        for (String table : NodeUtils.inputTableNames(call.getInputTableList())) {
+            SchemaUtils.getCacheTable(table, schema);
+        }
 
+        List<RelDataTypeField> returnFields = resolveReturnFields(call, schema, compileManager);
         if (call.getFuncNameVariable() != null) {
             return new FunctionProxyBindable(call, returnFields);
         }

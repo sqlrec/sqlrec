@@ -140,12 +140,12 @@ public class SchemaUtils {
     }
 
     public static CacheTable getCacheTable(String inputTableName, CalciteSchema schema) {
-        Table table = Objects.requireNonNull(
-                schema.getTable(inputTableName, false),
-                "input table not found: " + inputTableName
-        ).getTable();
+        Table table = getTableObj(schema, inputTableName);
+        if (table == null) {
+            throw new IllegalArgumentException("function input table not found: " + inputTableName);
+        }
         if (!(table instanceof CacheTable cacheTable)) {
-            throw new RuntimeException("input table must be cache table for table function");
+            throw new IllegalArgumentException("input table must be a cache table: " + inputTableName);
         }
         return cacheTable;
     }

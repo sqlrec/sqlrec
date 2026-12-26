@@ -1,5 +1,6 @@
 package com.sqlrec.runtime;
 
+import com.sqlrec.common.runtime.ReadonlyContext;
 import com.sqlrec.udf.scalar.GetFunction;
 import org.apache.calcite.jdbc.CalciteSchema;
 import org.junit.jupiter.api.Test;
@@ -12,6 +13,21 @@ class ExecuteContextImplVariableTest {
     private final CalciteSchema schema = CalciteSchema.createRootSchema(false);
     private final ExecuteContextImpl context = new ExecuteContextImpl(schema);
     private final SqlRecDataContextImpl dataContext = new SqlRecDataContextImpl(Map.of(), context);
+
+    @Test
+    void variableViewIsReadOnlyAndReflectsUpdatesAcrossContexts() {
+        ReadonlyContext child = context.child();
+        var variables = child.getVariables();
+        context.setVariable("key", "value");
+        assertEquals("value", variables.get("key"));
+        assertThrows(UnsupportedOperationException.class, () -> variables.put("key", "changed"));
+        assertThrows(UnsupportedOperationException.class, () -> variables.remove("key"));
+        assertThrows(UnsupportedOperationException.class, () -> variables.clear());
+        assertEquals("value", context.getVariable("key"));
+
+        context.setVariable("key", null);
+        assertFalse(variables.containsKey("key"));
+    }
 
     @Test
     void executionVariablesIgnoreProcessEnvironment() {

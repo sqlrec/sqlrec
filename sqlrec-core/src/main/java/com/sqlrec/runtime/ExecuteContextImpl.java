@@ -11,6 +11,7 @@ import org.apache.calcite.jdbc.CalciteSchema;
 import org.apache.calcite.linq4j.Enumerable;
 
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -66,7 +67,7 @@ public class ExecuteContextImpl implements ExecuteContext {
 
     @Override
     public Map<String, String> getVariables() {
-        return variableMap;
+        return Collections.unmodifiableMap(variableMap);
     }
 
     @Override

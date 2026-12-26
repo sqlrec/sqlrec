@@ -127,6 +127,27 @@ public class JavaFunctionBindableTest {
     }
 
     @Test
+    void explicitSchemaChecksEveryTableArgumentAndSkipsScalars() throws Exception {
+        var schema = CalciteSchema.createRootSchema(false);
+        var fields = createStringField("result");
+        schema.add("t1", CacheTable.placeholder("t1", fields));
+        schema.add("t2", new TypeSupportTest.MyTable());
+        JavaFunctionUtils.registerTableFunction("default", "string_then_tables_fun", TestStringThenTablesFun.class);
+        var call = (SqlCallSqlFunction) SqlRecSqlParser.parse(
+                "CALL string_then_tables_fun(GET('prefix'), t1, t2) LIKE t1");
+        var compiler = new CompileManager();
+        var error = assertThrows(IllegalArgumentException.class,
+                () -> FunctionBindableFactory.create(call, schema, compiler));
+        assertTrue(error.getMessage().contains("input table must be a cache table: t2"));
+
+        schema.add("t2", CacheTable.placeholder("t2", fields));
+        var bindable = FunctionBindableFactory.create(call, schema, compiler);
+        var context = new ExecuteContextImpl(schema);
+        context.setVariable("prefix", "items");
+        assertArrayEquals(new Object[]{"items: 2 tables"}, bindable.bind(context).single());
+    }
+
+    @Test
     public void disabledSchemaInferenceSupportsCacheTableWithLike() throws Exception {
         SqlRecConfigs.ENABLE_JAVA_FUNCTION_SCHEMA_INFERENCE.setDefaultValue(false);
         CalciteSchema schema = CalciteSchema.createRootSchema(false);

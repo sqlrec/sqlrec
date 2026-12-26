@@ -43,6 +43,23 @@ class SqlCallResultSchemaTest {
     }
 
     @Test
+    void callsRejectMissingInputTablesDuringCompilation() throws Exception {
+        compile("result_shape", "RETURN SELECT 1 AS id");
+        compile("echo_input", "DEFINE INPUT TABLE items(id INT)", "RETURN items");
+        for (String call : List.of(
+                "echo_input(missing_input)",
+                "shuffle(missing_input)",
+                "shuffle(missing_input) LIKE template",
+                "shuffle(missing_input) LIKE FUNCTION 'result_shape'",
+                "GET('target')(missing_input) LIKE template")) {
+            var error = assertThrows(IllegalArgumentException.class, () -> compile("missing_input_caller",
+                    "CACHE TABLE template AS SELECT 1 AS id",
+                    "RETURN CALL " + call));
+            assertEquals("function input table not found: missing_input", error.getMessage());
+        }
+    }
+
+    @Test
     void rejectsBoxedVoidWithLikeForStaticAndDynamicCalls() throws Exception {
         var error = assertThrows(IllegalArgumentException.class, () -> compile("static_void_call",
                 "CACHE TABLE template AS SELECT 1 AS id",

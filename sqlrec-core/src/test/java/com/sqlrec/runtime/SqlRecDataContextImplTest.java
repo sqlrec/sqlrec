@@ -79,7 +79,7 @@ class SqlRecDataContextImplTest {
         assertSame(parameter, context.get("?0"));
         assertNull(context.get("missing"));
         assertEquals("test-request", context.getVariable("request_id"));
-        assertSame(executionContext.getVariables(), context.getVariables());
+        assertEquals(executionContext.getVariables(), context.getVariables());
     }
 
     @Test

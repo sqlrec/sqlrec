@@ -13,6 +13,7 @@ public interface ReadonlyContext {
 
     String getVariable(String key);
 
+    /** A live, read-only view of the execution variables. */
     Map<String, String> getVariables();
 
     String getLogId();

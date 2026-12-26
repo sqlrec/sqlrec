@@ -9,7 +9,6 @@ import com.sqlrec.utils.SchemaUtils;
 import org.apache.calcite.jdbc.CalciteSchema;
 import org.apache.calcite.linq4j.Enumerable;
 import org.apache.calcite.rel.type.RelDataTypeField;
-import org.apache.calcite.schema.Table;
 
 import java.util.*;
 
@@ -43,15 +42,7 @@ public class CallSqlFunctionBindable extends BindableInterface {
 
     private void resolveInputTables(CalciteSchema schema, CalciteSchema calleeSchema) {
         for (int i = 0; i < tablePlaceholders.size(); i++) {
-            String inputTable = inputTables.get(i);
-            Table table = SchemaUtils.getTableObj(schema, inputTable);
-            if (table == null) {
-                throw new RuntimeException("function input table not found: " + inputTable);
-            }
-            if (!(table instanceof CacheTable cacheTable)) {
-                throw new RuntimeException("only support cache table as function input table now, " +
-                        "but got: " + table.getClass().getName() + " for table: " + inputTable);
-            }
+            CacheTable cacheTable = SchemaUtils.getCacheTable(inputTables.get(i), schema);
             InputTable parameter = tablePlaceholders.get(i);
             if (calleeSchema == null) {
                 DataTypeUtils.checkTableSchemaCompatible(parameter.fields(), cacheTable.getDataFields());
