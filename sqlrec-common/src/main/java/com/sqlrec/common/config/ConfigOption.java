@@ -88,7 +88,7 @@ public class ConfigOption<T> {
     }
 
     private T getFromStr(String value) {
-        if (value == null) {
+        if (value == null || (type != String.class && value.isEmpty())) {
             return defaultValue;
         }
         if (type == String.class) {

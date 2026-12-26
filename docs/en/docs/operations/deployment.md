@@ -255,7 +255,11 @@ kubectl exec -n "${NAMESPACE}" deployment/sqlrec -- sh -ec '
 '
 ```
 
-For Flink forwarding, set `FLINK_SQL_GATEWAY_ADDRESS` and `FLINK_SQL_GATEWAY_PORT`. Configure Milvus, Redis and Kafka through connector options in your table DDL. Use `sqlrec/uninstall.sh` only in development.
+SQLRec uses the declared default for numeric and boolean settings when the variable is unset or empty. String settings preserve empty strings.
+
+For Flink forwarding, set `FLINK_SQL_GATEWAY_ADDRESS`. The default `FLINK_SQL_GATEWAY_PORT` is `30018`. Even with `TRACE_ENDPOINT` configured, `DEBUG_TRACE` defaults to `false`.
+
+Configure Milvus, Redis and Kafka through connector options in your table DDL. Use `sqlrec/uninstall.sh` only in development.
 
 ### Dependencies
 
@@ -316,7 +320,7 @@ Direct server startup disables authentication by default. The full deployment en
 
 | Environment variable | Server default | Description |
 | --- | --- | --- |
-| `AUTH_ENABLED` | `false` | Enable HTTP Basic and JDBC/Thrift SASL PLAIN |
+| `AUTH_ENABLED` | `false` | Enable HTTP Basic and JDBC/Thrift SASL PLAIN. An empty string disables authentication on direct startup. The standalone deployment script requires an explicit `true` or `false`. |
 | `AUTH_USERNAME` | Empty | Comma-separated usernames |
 | `AUTH_PASSWORD` | Empty | Passwords paired with usernames by position |
 

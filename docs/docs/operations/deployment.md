@@ -255,7 +255,11 @@ kubectl exec -n "${NAMESPACE}" deployment/sqlrec -- sh -ec '
 '
 ```
 
-如需 Flink 转发，设置 `FLINK_SQL_GATEWAY_ADDRESS` 和 `FLINK_SQL_GATEWAY_PORT`。Milvus、Redis 和 Kafka 通过建表 SQL 的 Connector 参数接入。`sqlrec/uninstall.sh` 仅用于开发环境。
+SQLRec 读取数值和布尔配置时，变量未设置或为空字符串都会使用配置的默认值。字符串配置保留空字符串。
+
+如需 Flink 转发，设置 `FLINK_SQL_GATEWAY_ADDRESS`。`FLINK_SQL_GATEWAY_PORT` 默认值为 `30018`。配置 `TRACE_ENDPOINT` 后，`DEBUG_TRACE` 仍默认为 `false`。
+
+Milvus、Redis 和 Kafka 通过建表 SQL 的 Connector 参数接入。`sqlrec/uninstall.sh` 仅用于开发环境。
 
 ### 依赖服务
 
@@ -316,7 +320,7 @@ SQL 和函数 REST API 默认在响应的 `params` 字段中返回执行变量�
 
 | 环境变量 | 服务默认值 | 说明 |
 | --- | --- | --- |
-| `AUTH_ENABLED` | `false` | 开启 HTTP Basic 和 JDBC/Thrift SASL PLAIN |
+| `AUTH_ENABLED` | `false` | 开启 HTTP Basic 和 JDBC/Thrift SASL PLAIN。直接启动时，空字符串会关闭认证。独立部署脚本要求明确设置 `true` 或 `false`。 |
 | `AUTH_USERNAME` | 空字符串 | 逗号分隔的用户名 |
 | `AUTH_PASSWORD` | 空字符串 | 与用户名按位置配对的密码 |
 

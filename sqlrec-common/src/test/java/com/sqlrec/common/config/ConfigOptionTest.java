@@ -368,6 +368,38 @@ public class ConfigOptionTest {
     }
 
     @Test
+    public void emptyStringUsesDefaultForNumbersAndBooleans() {
+        Map<String, String> options = Map.of("key", "");
+        for (ConfigOption<?> option : List.of(
+                new ConfigOption<>("key", 30018, "", null, Integer.class),
+                new ConfigOption<>("key", 10L, "", null, Long.class),
+                new ConfigOption<>("key", 1.5d, "", null, Double.class),
+                new ConfigOption<>("key", 1.5f, "", null, Float.class),
+                new ConfigOption<>("key", (short) 2, "", null, Short.class),
+                new ConfigOption<>("key", (byte) 3, "", null, Byte.class),
+                new ConfigOption<>("key", true, "", null, Boolean.class))) {
+            assertEquals(option.getDefaultValue(), option.getValue(options));
+            assertEquals(option.getDefaultValue(), option.getValueOrNull(options));
+            assertEquals(option.getDefaultValue(), option.getValueWithEnvFallback(options));
+        }
+    }
+
+    @Test
+    public void emptyStringRemainsAnExplicitStringValue() {
+        var option = new ConfigOption<>("key", "default", "", null, String.class);
+        assertEquals("", option.getValue(Map.of("key", "")));
+    }
+
+    @Test
+    public void emptyNumberWithoutDefaultIsMissing() {
+        var option = new ConfigOption<>("port", null, "", null, Integer.class);
+        Map<String, String> options = Map.of("port", "");
+        assertNull(option.getValueOrNull(options));
+        var error = assertThrows(IllegalArgumentException.class, () -> option.getValue(options));
+        assertEquals("port is not set", error.getMessage());
+    }
+
+    @Test
     public void testInvalidIntegerValue() {
         ConfigOption<Integer> option = new ConfigOption<>(
                 "test.int", 0, "Test integer", null, Integer.class);
@@ -381,7 +413,7 @@ public class ConfigOptionTest {
         ConfigOption<Boolean> option = new ConfigOption<>(
                 "test.boolean", true, "Test boolean", null, Boolean.class);
 
-        for (String value : List.of("not-a-boolean", "tru", "1", "0", "", " true ")) {
+        for (String value : List.of("not-a-boolean", "tru", "1", "0", " ", " true ")) {
             IllegalArgumentException error = assertThrows(IllegalArgumentException.class,
                     () -> option.getValue(Map.of("test.boolean", value)));
             assertTrue(error.getMessage().contains("test.boolean"));
