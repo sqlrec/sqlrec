@@ -23,6 +23,7 @@ import org.apache.calcite.schema.Table;
 import org.apache.calcite.schema.impl.AbstractSchema;
 import org.apache.calcite.sql.SqlNode;
 import org.apache.calcite.sql.type.SqlTypeName;
+import org.apache.commons.lang3.exception.ExceptionUtils;
 import org.checkerframework.checker.nullness.qual.Nullable;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -40,6 +41,7 @@ import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 public class SqlRecVectorJoinRuleTest {
@@ -92,6 +94,22 @@ public class SqlRecVectorJoinRuleTest {
         assertEquals("movie", vectorTable.requests.get(1).getLeftRow()[1]);
         assertTrue(vectorTable.requests.stream()
                 .allMatch(request -> request.getFilterCondition() != null));
+    }
+
+    @Test
+    public void zeroOffsetPreservesPerRowTopKAndNonzeroOffsetFailsBeforeScan() throws Exception {
+        String sql = "select left_table.id as user_id, vector_table.id as item_id, "
+                + "ip(left_table.embedding, vector_table.embedding) as score "
+                + "from left_table join vector_table on 1=1 order by score desc limit 2 offset ";
+
+        var error = assertThrows(RuntimeException.class, () -> compile(sql + "1"));
+        assertTrue(ExceptionUtils.getRootCauseMessage(error).contains("Vector lookup only supports OFFSET 0"));
+
+        var bindable = compile(sql + "0");
+        var rows = bindable.bind(new ExecuteContextImpl(schema)).toList();
+        assertEquals(List.of(1, 1, 2, 2), rows.stream().map(row -> row[0]).toList());
+        assertEquals(2, vectorTable.requests.size());
+        assertEquals(0, vectorTable.scanCount);
     }
 
     @Test

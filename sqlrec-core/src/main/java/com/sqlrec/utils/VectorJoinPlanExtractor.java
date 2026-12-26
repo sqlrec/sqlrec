@@ -24,6 +24,7 @@ import org.apache.calcite.rex.RexShuttle;
 import org.apache.calcite.rex.RexUtil;
 import org.apache.calcite.util.ImmutableBitSet;
 
+import java.math.BigDecimal;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
@@ -52,7 +53,7 @@ public final class VectorJoinPlanExtractor {
 
         RelOptTable rightTable = rightScan.getTable();
         VectorSearchable vectorTable = rightTable.unwrap(VectorSearchable.class);
-        if (vectorTable == null || sort.offset != null) {
+        if (vectorTable == null) {
             return Optional.empty();
         }
 
@@ -81,6 +82,11 @@ public final class VectorJoinPlanExtractor {
         EmbeddingColumns embeddingColumns = extractEmbeddingColumns(scoreCall, join);
         if (embeddingColumns == null) {
             return Optional.empty();
+        }
+
+        // Falling back here would apply a global limit instead of per-row Top-K.
+        if (sort.offset != null && !isZeroOffset(sort.offset)) {
+            throw new IllegalArgumentException("Vector lookup only supports OFFSET 0");
         }
 
         int topKPerLeftRow = 0;
@@ -115,6 +121,12 @@ public final class VectorJoinPlanExtractor {
                 project.getProjects(),
                 project.getRowType(),
                 sort.getCollation()));
+    }
+
+    private static boolean isZeroOffset(RexNode offset) {
+        return offset instanceof RexLiteral literal
+                && literal.getValue() instanceof BigDecimal value
+                && value.signum() == 0;
     }
 
     private static LogicalTableScan findLogicalTableScan(RelNode node) {

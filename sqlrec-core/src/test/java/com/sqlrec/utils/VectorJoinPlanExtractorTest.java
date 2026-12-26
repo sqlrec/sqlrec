@@ -38,6 +38,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
@@ -217,11 +218,21 @@ public class VectorJoinPlanExtractorTest {
     }
 
     @Test
-    public void rejectsOffsetMultipleSortFieldsAndSameSideIp() {
-        PlanFixture offset = planFixture(true);
-        offset.offset = integer(1);
-        assertFalse(offset.extract().isPresent());
+    public void acceptsOnlyZeroOffsetForVectorLookup() {
+        PlanFixture fixture = planFixture(true);
+        fixture.offset = integer(0);
+        assertEquals(3, fixture.extract().orElseThrow().getTopKPerLeftRow());
 
+        fixture.offset = integer(1);
+        assertThrows(IllegalArgumentException.class, fixture::extract);
+        fixture.offset = rexBuilder.makeExactLiteral(BigDecimal.valueOf(1L << 32));
+        assertThrows(IllegalArgumentException.class, fixture::extract);
+        fixture.offset = rexBuilder.makeDynamicParam(rexBuilder.getTypeFactory().createSqlType(SqlTypeName.INTEGER), 0);
+        assertThrows(IllegalArgumentException.class, fixture::extract);
+    }
+
+    @Test
+    public void rejectsMultipleSortFieldsAndSameSideIp() {
         PlanFixture multipleSortFields = planFixture(true);
         multipleSortFields.collation = RelCollations.of(Arrays.asList(
                 new RelFieldCollation(0), new RelFieldCollation(1)));
@@ -229,6 +240,7 @@ public class VectorJoinPlanExtractorTest {
 
         PlanFixture sameSide = planFixture(true);
         sameSide.setScoreCall(1, 0);
+        sameSide.offset = integer(1);
         assertFalse(sameSide.extract().isPresent());
     }
 

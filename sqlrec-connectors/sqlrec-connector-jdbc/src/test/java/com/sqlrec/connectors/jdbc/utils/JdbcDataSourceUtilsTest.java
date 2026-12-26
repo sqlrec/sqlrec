@@ -1,6 +1,7 @@
 package com.sqlrec.connectors.jdbc.utils;
 
 import com.sqlrec.connectors.jdbc.config.JdbcConfig;
+import com.sqlrec.connectors.jdbc.config.JdbcOptions;
 import com.zaxxer.hikari.HikariDataSource;
 import org.junit.jupiter.api.Test;
 
@@ -17,6 +18,23 @@ import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mockConstruction;
 
 class JdbcDataSourceUtilsTest {
+    @Test
+    void usesDatabaseDefaultUnlessSchemaIsSpecified() throws Exception {
+        JdbcConfig config = JdbcOptions.getJdbcConfig(Map.of(
+                "url", "jdbc:h2:mem:pool-schema;INIT=CREATE SCHEMA IF NOT EXISTS APP",
+                "table-name", "users", "username", "sa"));
+        try {
+            for (String schema : new String[]{config.schema, "   ", "APP"}) {
+                config.schema = schema;
+                try (var connection = JdbcDataSourceUtils.getOrCreate(config).getConnection()) {
+                    assertEquals(schema.isBlank() ? "PUBLIC" : "APP", connection.getSchema());
+                }
+            }
+        } finally {
+            JdbcDataSourceUtils.closeAll();
+        }
+    }
+
     @Test
     void sharesMatchingPoolsAndRecreatesThemAfterClose() throws Exception {
         JdbcConfig first = connectionConfig();

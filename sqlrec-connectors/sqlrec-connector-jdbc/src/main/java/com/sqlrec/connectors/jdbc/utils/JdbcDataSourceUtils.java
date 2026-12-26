@@ -131,7 +131,7 @@ public final class JdbcDataSourceUtils {
         }
 
         // set schema if specified (for PostgreSQL etc.)
-        if (jdbcConfig.schema != null) {
+        if (jdbcConfig.schema != null && !jdbcConfig.schema.isBlank()) {
             hikariConfig.setSchema(jdbcConfig.schema);
         }
 
