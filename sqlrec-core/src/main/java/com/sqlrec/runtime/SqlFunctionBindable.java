@@ -25,6 +25,7 @@ public class SqlFunctionBindable extends BindableInterface {
     private final List<RelDataTypeField> returnDataFields;
     private final Set<String> readTables;
     private final Set<String> writeTables;
+    private final boolean parallelizable;
     private final TopologicalSortUtils.DependencyPlan dependencyPlan;
     private final Map<String, String> dependencyPaths;
 
@@ -40,6 +41,7 @@ public class SqlFunctionBindable extends BindableInterface {
         this.returnDataFields = returnDataFields == null ? null : List.copyOf(returnDataFields);
         this.readTables = externalTables(BindableInterface::getReadTables);
         this.writeTables = externalTables(BindableInterface::getWriteTables);
+        this.parallelizable = this.bindableList.stream().allMatch(BindableInterface::isParallelizable);
         this.dependencyPlan = TopologicalSortUtils.topologicalSort(this.bindableList);
         this.dependencyPaths = collectDependencyPaths(name);
 
@@ -101,12 +103,7 @@ public class SqlFunctionBindable extends BindableInterface {
 
     @Override
     public boolean isParallelizable() {
-        for (BindableInterface bindable : bindableList) {
-            if (!bindable.isParallelizable()) {
-                return false;
-            }
-        }
-        return true;
+        return parallelizable;
     }
 
     @Override

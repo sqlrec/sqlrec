@@ -33,6 +33,26 @@ class SqlFunctionBindableStructureTest {
     }
 
     @Test
+    void repeatedCallsReuseCompiledParallelizability() throws Exception {
+        for (boolean parallelizable : List.of(true, false)) {
+            var statement = mock(BindableInterface.class);
+            when(statement.isParallelizable()).thenReturn(parallelizable);
+            var function = new SqlFunctionBindable("leaf", List.of(), List.of(statement, new ReturnBindable()), null);
+            clearInvocations(statement);
+
+            for (int i = 0; i < 3; i++) {
+                function = new SqlFunctionBindable("caller" + i, List.of(), List.of(
+                        new CallSqlFunctionBindable(List.of(), function),
+                        new CallSqlFunctionBindable(List.of(), function),
+                        new ReturnBindable()), null);
+            }
+
+            assertEquals(parallelizable, function.isParallelizable());
+            verify(statement, never()).isParallelizable();
+        }
+    }
+
+    @Test
     void functionExposesExternalTablesAndCallAddsActualInputs() throws Exception {
         var fields = DataTypeUtils.getStringTypeField("id");
         var statement = mock(BindableInterface.class);
