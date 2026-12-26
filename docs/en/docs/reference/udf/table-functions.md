@@ -331,9 +331,9 @@ Reorders recommendation results with user-defined window rules. Use it to constr
 | `window_size` | Integer | Window size |
 | `window_start` | Integer | Window start position (1-based) |
 | `window_num` | Integer | Number of sliding windows (1 = no sliding) |
-| `diversity_column` | String | Column name in target table for diversification |
+| `diversity_column` | String | Column name in target table for diversification. Each distinct array value counts once per item. |
 | `diversity_value` | String | Value to match (empty/null = constraint applies to each distinct value) |
-| `op` | String | Comparison operator (`>`, `=`, `<`) |
+| `op` | String | Comparison operator (`>`, `>=`, `=`, `<`, `<=`). Unknown operators raise an error. |
 | `diversity_num` | Integer | Constraint threshold |
 | `weight` | Double | Rule weight, higher weight = higher priority |
 

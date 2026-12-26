@@ -61,7 +61,7 @@ public class ConfigOption<T> {
     }
 
     public boolean isSet(Map<String, String> options) {
-        return getOptionValue(options) != null;
+        return !isMissing(getOptionValue(options));
     }
 
     public T getValue() {
@@ -87,8 +87,12 @@ public class ConfigOption<T> {
         return options == null ? null : options.get(key);
     }
 
+    private boolean isMissing(String value) {
+        return value == null || (type != String.class && value.isEmpty());
+    }
+
     private T getFromStr(String value) {
-        if (value == null || (type != String.class && value.isEmpty())) {
+        if (isMissing(value)) {
             return defaultValue;
         }
         if (type == String.class) {

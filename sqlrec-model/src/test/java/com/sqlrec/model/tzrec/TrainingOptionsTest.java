@@ -122,6 +122,7 @@ class TrainingOptionsTest {
                 new CheckpointCase(Map.of("save_checkpoints_steps", "50"), 50, null),
                 new CheckpointCase(Map.of("save_checkpoints_steps", "50", "save_checkpoints_epochs", "0"), 50, null),
                 new CheckpointCase(Map.of("save_checkpoints_epochs", "2"), 0, 2),
+                new CheckpointCase(Map.of("save_checkpoints_steps", "", "save_checkpoints_epochs", "2"), 0, 2),
                 new CheckpointCase(Map.of("save_checkpoints_steps", "0", "save_checkpoints_epochs", "2"), 0, 2))) {
             ModelConf model = model();
             model.getParams().putAll(test.params());

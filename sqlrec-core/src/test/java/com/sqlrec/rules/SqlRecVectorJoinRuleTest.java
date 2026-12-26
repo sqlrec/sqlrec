@@ -97,6 +97,21 @@ public class SqlRecVectorJoinRuleTest {
     }
 
     @Test
+    public void rejectsMultipleVectorSortFieldsBeforeScan() {
+        String sql = "select vector_table.id as item_id, "
+                + "ip(left_table.embedding, vector_table.embedding) as score "
+                + "from left_table join vector_table on 1=1 order by ";
+        for (String order : List.of("score desc, item_id limit 2", "item_id, score desc limit 2 offset 0",
+                "score desc, item_id limit 2 offset 1")) {
+            var error = assertThrows(RuntimeException.class, () -> compile(sql + order));
+            assertTrue(ExceptionUtils.getRootCauseMessage(error)
+                    .contains("Vector lookup only supports one ORDER BY expression"));
+        }
+        assertEquals(0, vectorTable.scanCount);
+        assertTrue(vectorTable.requests.isEmpty());
+    }
+
+    @Test
     public void zeroOffsetPreservesPerRowTopKAndNonzeroOffsetFailsBeforeScan() throws Exception {
         String sql = "select left_table.id as user_id, vector_table.id as item_id, "
                 + "ip(left_table.embedding, vector_table.embedding) as score "

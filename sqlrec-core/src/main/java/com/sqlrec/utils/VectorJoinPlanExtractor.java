@@ -29,6 +29,7 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import java.util.Locale;
+import java.util.Objects;
 import java.util.Optional;
 
 /** Extracts the supported vector lookup shape from a Calcite logical plan. */
@@ -58,33 +59,19 @@ public final class VectorJoinPlanExtractor {
         }
 
         List<RelFieldCollation> sortFields = sort.getCollation().getFieldCollations();
+        List<RexNode> projects = project.getProjects();
+        VectorSort vectorSort = sortFields.stream()
+                .mapToInt(RelFieldCollation::getFieldIndex)
+                .filter(index -> index >= 0 && index < projects.size())
+                .mapToObj(index -> extractVectorSort(projects.get(index), join))
+                .filter(Objects::nonNull)
+                .findFirst().orElse(null);
+        if (vectorSort == null) {
+            return Optional.empty();
+        }
         if (sortFields.size() != 1) {
-            return Optional.empty();
+            throw new IllegalArgumentException("Vector lookup only supports one ORDER BY expression");
         }
-        int sortedProjectIndex = sortFields.get(0).getFieldIndex();
-        if (sortedProjectIndex < 0 || sortedProjectIndex >= project.getProjects().size()) {
-            return Optional.empty();
-        }
-
-        RexNode sortedExpression = project.getProjects().get(sortedProjectIndex);
-        if (!(sortedExpression instanceof RexCall scoreCall)) {
-            return Optional.empty();
-        }
-        VectorSearchMetric metric = switch (scoreCall.getOperator().getName().toLowerCase(Locale.ROOT)) {
-            case "ip" -> VectorSearchMetric.INDEX_DEFAULT;
-            case "cosine" -> VectorSearchMetric.COSINE;
-            case "l2" -> VectorSearchMetric.L2;
-            default -> null;
-        };
-        if (metric == null) {
-            return Optional.empty();
-        }
-        EmbeddingColumns embeddingColumns = extractEmbeddingColumns(scoreCall, join);
-        if (embeddingColumns == null) {
-            return Optional.empty();
-        }
-
-        // Falling back here would apply a global limit instead of per-row Top-K.
         if (sort.offset != null && !isZeroOffset(sort.offset)) {
             throw new IllegalArgumentException("Vector lookup only supports OFFSET 0");
         }
@@ -111,14 +98,14 @@ public final class VectorJoinPlanExtractor {
 
         return Optional.of(new VectorLookupPlan(
                 rightScan,
-                embeddingColumns.leftIndex,
-                embeddingColumns.rightName,
+                vectorSort.leftIndex(),
+                vectorSort.rightName(),
                 topKPerLeftRow,
-                metric,
+                vectorSort.metric(),
                 filterSplit.getLeftFilter(),
                 filterSplit.getPushedFilter(),
-                scoreCall,
-                project.getProjects(),
+                vectorSort.score(),
+                projects,
                 project.getRowType(),
                 sort.getCollation()));
     }
@@ -184,15 +171,27 @@ public final class VectorJoinPlanExtractor {
         return conditions.isEmpty() ? null : RexUtil.composeConjunction(rexBuilder, conditions);
     }
 
-    private static EmbeddingColumns extractEmbeddingColumns(RexCall call, LogicalJoin join) {
-        if (call.getOperands().size() != 2
-                || !(call.getOperands().get(0) instanceof RexInputRef)
-                || !(call.getOperands().get(1) instanceof RexInputRef)) {
+    private record VectorSort(RexCall score, VectorSearchMetric metric, int leftIndex, String rightName) {}
+
+    private static VectorSort extractVectorSort(RexNode expression, LogicalJoin join) {
+        if (!(expression instanceof RexCall call) || call.getOperands().size() != 2
+                || !(call.getOperands().get(0) instanceof RexInputRef a)
+                || !(call.getOperands().get(1) instanceof RexInputRef b)) {
             return null;
         }
 
-        int first = ((RexInputRef) call.getOperands().get(0)).getIndex();
-        int second = ((RexInputRef) call.getOperands().get(1)).getIndex();
+        VectorSearchMetric metric = switch (call.getOperator().getName().toLowerCase(Locale.ROOT)) {
+            case "ip" -> VectorSearchMetric.INDEX_DEFAULT;
+            case "cosine" -> VectorSearchMetric.COSINE;
+            case "l2" -> VectorSearchMetric.L2;
+            default -> null;
+        };
+        if (metric == null) {
+            return null;
+        }
+
+        int first = a.getIndex();
+        int second = b.getIndex();
         int leftFieldCount = join.getLeft().getRowType().getFieldCount();
         int rightFieldCount = join.getRight().getRowType().getFieldCount();
 
@@ -212,17 +211,7 @@ public final class VectorJoinPlanExtractor {
         }
 
         String rightName = join.getRight().getRowType().getFieldNames().get(rightIndex);
-        return new EmbeddingColumns(leftIndex, rightName);
-    }
-
-    private static final class EmbeddingColumns {
-        private final int leftIndex;
-        private final String rightName;
-
-        private EmbeddingColumns(int leftIndex, String rightName) {
-            this.leftIndex = leftIndex;
-            this.rightName = rightName;
-        }
+        return new VectorSort(call, metric, leftIndex, rightName);
     }
 
     public static final class FilterSplit {

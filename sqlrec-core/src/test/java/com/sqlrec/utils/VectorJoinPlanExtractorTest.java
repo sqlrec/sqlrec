@@ -232,11 +232,14 @@ public class VectorJoinPlanExtractorTest {
     }
 
     @Test
-    public void rejectsMultipleSortFieldsAndSameSideIp() {
-        PlanFixture multipleSortFields = planFixture(true);
-        multipleSortFields.collation = RelCollations.of(Arrays.asList(
+    public void ignoresOrdinaryMultiColumnSortAndSameSideIp() {
+        PlanFixture ordinary = planFixture(true);
+        when(ordinary.project.getRowType()).thenReturn(rexBuilder.getTypeFactory().builder()
+                .add("user_id", SqlTypeName.INTEGER).add("item_id", SqlTypeName.INTEGER).build());
+        when(ordinary.project.getProjects()).thenReturn(Arrays.asList(input(0), input(2)));
+        ordinary.collation = RelCollations.of(Arrays.asList(
                 new RelFieldCollation(0), new RelFieldCollation(1)));
-        assertFalse(multipleSortFields.extract().isPresent());
+        assertFalse(ordinary.extract().isPresent());
 
         PlanFixture sameSide = planFixture(true);
         sameSide.setScoreCall(1, 0);

@@ -378,6 +378,7 @@ public class ConfigOptionTest {
                 new ConfigOption<>("key", (short) 2, "", null, Short.class),
                 new ConfigOption<>("key", (byte) 3, "", null, Byte.class),
                 new ConfigOption<>("key", true, "", null, Boolean.class))) {
+            assertFalse(option.isSet(options));
             assertEquals(option.getDefaultValue(), option.getValue(options));
             assertEquals(option.getDefaultValue(), option.getValueOrNull(options));
             assertEquals(option.getDefaultValue(), option.getValueWithEnvFallback(options));
@@ -387,6 +388,7 @@ public class ConfigOptionTest {
     @Test
     public void emptyStringRemainsAnExplicitStringValue() {
         var option = new ConfigOption<>("key", "default", "", null, String.class);
+        assertTrue(option.isSet(Map.of("key", "")));
         assertEquals("", option.getValue(Map.of("key", "")));
     }
 
@@ -394,6 +396,7 @@ public class ConfigOptionTest {
     public void emptyNumberWithoutDefaultIsMissing() {
         var option = new ConfigOption<>("port", null, "", null, Integer.class);
         Map<String, String> options = Map.of("port", "");
+        assertFalse(option.isSet(options));
         assertNull(option.getValueOrNull(options));
         var error = assertThrows(IllegalArgumentException.class, () -> option.getValue(options));
         assertEquals("port is not set", error.getMessage());

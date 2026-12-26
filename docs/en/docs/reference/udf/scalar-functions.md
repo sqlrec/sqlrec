@@ -267,7 +267,7 @@ LIMIT 300;
 
 Use `cosine(...)` or `l2(...)` in the example's `ORDER BY` to search Milvus with `COSINE` or `L2`. The vector field's index must use the matching metric. `LIMIT` still selects Top‑K per left row. A search triggered by `ip(...)` continues to use the Milvus index metric.
 
-For vector lookups, omit `OFFSET` or specify `OFFSET 0`. A nonzero offset fails during planning to prevent a full table scan.
+For vector lookups, use a single vector score expression in `ORDER BY`. Omit `OFFSET` or specify `OFFSET 0`. Multiple sort keys or a nonzero offset cause a planning error to prevent a full table scan.
 
 ---
 

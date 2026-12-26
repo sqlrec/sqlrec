@@ -331,9 +331,9 @@ CALL dpp_diversity(rec_item, 'item_embedding', 'score', 0.5, 20);
 | `window_size` | Integer | 窗口大小 |
 | `window_start` | Integer | 窗口起始位置（从 1 开始） |
 | `window_num` | Integer | 滑动窗口数量（1 表示不滑动） |
-| `diversity_column` | String | 目标表中用于打散的列名 |
+| `diversity_column` | String | 目标表中用于打散的列名。同一条记录的数组中，重复值只计一次 |
 | `diversity_value` | String | 匹配值（为空时约束适用于每个不同的值） |
-| `op` | String | 比较运算符（`>`、`=`、`<`） |
+| `op` | String | 比较运算符（`>`、`>=`、`=`、`<`、`<=`），不支持的运算符会报错 |
 | `diversity_num` | Integer | 约束阈值 |
 | `weight` | Double | 规则权重，权重越高优先级越高 |
 

@@ -286,23 +286,46 @@ public class RuleDiversityTest {
     }
 
     @Test
-    public void testUnknownOpSkipped() {
-        CacheTable targetTable = createTargetTable(new Object[][]{
-                {"item1", "A"},
-                {"item2", "B"},
-                {"item3", "A"}
-        });
-        CacheTable ruleTable = createRuleTable(new Object[][]{
-                {3, 1, 1, "category", "A", "unknown_op", 1, 1.0}
-        });
+    public void rejectsUnknownOperators() {
+        CacheTable target = createTargetTable(new Object[][]{{"item1", "A"}});
+        for (String op : List.of("unknown_op", " ", "!=")) {
+            CacheTable rules = createRuleTable(new Object[][]{
+                    {3, 1, 1, "category", "A", op, 1, 1.0}
+            });
+            var error = assertThrows(IllegalArgumentException.class, () -> greedy.evaluate(target, rules, 1));
+            assertTrue(error.getMessage().contains("Unsupported rule operator"));
+            assertThrows(IllegalArgumentException.class, () -> greedy.evaluate(target, rules, 0));
+        }
+    }
 
-        CacheTable output = greedy.evaluate(targetTable, ruleTable, 3);
-        List<Object[]> result = collectRows(output);
-        assertEquals(3, result.size());
-        // Unknown op skipped, greedy preserves original order
-        assertEquals("item1", result.get(0)[0]);
-        assertEquals("item2", result.get(1)[0]);
-        assertEquals("item3", result.get(2)[0]);
+    @Test
+    public void inclusiveOperatorsAllowEquality() {
+        for (String op : List.of(">=", "ge", " GTE ")) {
+            CacheTable target = createTargetTable(new Object[][]{{"1", "B"}, {"2", "A"}, {"3", "A"}});
+            CacheTable rules = createRuleTable(new Object[][]{{2, 1, 1, "category", "A", op, 1, 1.0}});
+            List<Object[]> rows = collectRows(greedy.evaluate(target, rules, 2));
+            assertEquals("2", rows.get(0)[0], op);
+            assertEquals("1", rows.get(1)[0], op);
+        }
+        for (String op : List.of("<=", "le", " LTE ")) {
+            CacheTable target = createTargetTable(new Object[][]{{"1", "A"}, {"2", "A"}, {"3", "B"}});
+            CacheTable rules = createRuleTable(new Object[][]{{2, 1, 1, "category", "A", op, 1, 1.0}});
+            List<Object[]> rows = collectRows(greedy.evaluate(target, rules, 2));
+            assertEquals("1", rows.get(0)[0], op);
+            assertEquals("3", rows.get(1)[0], op);
+        }
+    }
+
+    @Test
+    public void duplicateCategoriesCountOncePerItem() {
+        CacheTable target = createTargetTableWithListCategory(new Object[][]{
+                {"1", Arrays.asList("A", null, "A")}, {"2", List.of("A")}, {"3", List.of("B")}
+        });
+        CacheTable rules = createRuleTable(new Object[][]{{2, 1, 1, "category", null, "<=", 1, 1.0}});
+        List<Object[]> rows = collectRows(greedy.evaluate(target, rules, 2));
+        assertEquals("1", rows.get(0)[0]);
+        assertEquals("3", rows.get(1)[0]);
+        assertEquals(Arrays.asList("A", null, "A"), rows.get(0)[1]);
     }
 
     @Test

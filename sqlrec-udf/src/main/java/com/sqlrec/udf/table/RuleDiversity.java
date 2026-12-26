@@ -24,12 +24,12 @@ import java.util.stream.Collectors;
  * - window_num: number of sliding windows (1 = no sliding)
  * - diversity_column: column name in target table to diversify on
  * - diversity_value: value to match (null/empty = constraint applies to each distinct value)
- * - op: comparison operator (">", "=", "<", "<=")
+ * - op: comparison operator (">", ">=", "=", "<", "<=")
  * - diversity_num: threshold for the constraint
  * - weight: rule weight (float), higher weight = higher priority
  * <p>
  * The diversity column may contain a single value or a list of values.
- * When it's a list, each value in the list is treated as a separate attribute.
+ * When it's a list, each distinct value counts once per item.
  * <p>
  * When diversity_value is null/empty, the constraint applies to each distinct attribute value
  * in the window: every distinct value's count must satisfy the op/diversity_num constraint.
@@ -76,13 +76,13 @@ public final class RuleDiversity {
         if (maxReturn == null) {
             throw new IllegalArgumentException("maxReturn cannot be null");
         }
+        List<Rule> rules = parseRules(ruleTable, targetTable.getDataFields());
         List<Object[]> targetRows = RowTransformUtils.materializeRows(targetTable);
         int limit = Math.min(maxReturn, targetRows.size());
         if (limit <= 0) {
             return resultTable(targetTable, Collections.emptyList());
         }
 
-        List<Rule> rules = parseRules(ruleTable, targetTable.getDataFields());
         List<Map<Integer, List<String>>> itemValues = extractItemValues(targetRows, rules);
         List<List<WindowInfo>> windowsPerPosition = buildWindowsPerPosition(rules, limit);
         int[] selectedIndexes = greedyAssign(targetRows.size(), limit, itemValues, windowsPerPosition);
@@ -142,9 +142,6 @@ public final class RuleDiversity {
             windowsPerPosition.add(new ArrayList<>());
         }
         for (Rule rule : rules) {
-            if (!rule.isValidOp()) {
-                continue;
-            }
             for (int offset = 0; offset < rule.windowNum; offset++) {
                 int start = rule.windowStart - 1 + offset;
                 int end = Math.min(start + rule.windowSize, limit);
@@ -226,7 +223,7 @@ public final class RuleDiversity {
 
     /**
      * Convert a column value to a list of strings.
-     * If the value is a List, each non-null element is converted to string.
+     * If the value is a List, each distinct non-null value is counted once.
      * If the value is a single non-null object, it's wrapped in a singleton list.
      * If the value is null, returns an empty list.
      */
@@ -238,6 +235,7 @@ public final class RuleDiversity {
             return ((List<?>) val).stream()
                     .filter(Objects::nonNull)
                     .map(Object::toString)
+                    .distinct()
                     .collect(Collectors.toList());
         }
         return Collections.singletonList(val.toString());
@@ -272,29 +270,31 @@ public final class RuleDiversity {
 
     private static String normalizeOp(String op) {
         if (op == null) {
-            return null;
+            throw new IllegalArgumentException("op must not be null");
         }
-        switch (op.trim().toLowerCase()) {
+        switch (op.trim().toLowerCase(Locale.ROOT)) {
             case ">":
             case "gt":
-            case "gte":
-            case "ge":
             case "greater":
                 return Rule.OP_GT;
+            case ">=":
+            case "gte":
+            case "ge":
+                return Rule.OP_GTE;
             case "=":
             case "eq":
             case "equal":
                 return Rule.OP_EQ;
             case "<":
             case "lt":
-            case "lte":
-            case "le":
             case "less":
                 return Rule.OP_LT;
             case "<=":
+            case "lte":
+            case "le":
                 return OP_LTE;
             default:
-                return op;
+                throw new IllegalArgumentException("Unsupported rule operator: " + op);
         }
     }
 
@@ -340,6 +340,7 @@ public final class RuleDiversity {
 
     private static final class Rule {
         static final String OP_GT = ">";
+        static final String OP_GTE = ">=";
         static final String OP_EQ = "=";
         static final String OP_LT = "<";
 
@@ -403,9 +404,6 @@ public final class RuleDiversity {
             if (diversityColumn == null || diversityColumn.isEmpty()) {
                 throw new IllegalArgumentException("diversity_column must not be null or empty");
             }
-            if (op == null) {
-                throw new IllegalArgumentException("op must not be null");
-            }
             if (diversityNum < 0) {
                 throw new IllegalArgumentException("diversity_num must be >= 0, got " + diversityNum);
             }
@@ -422,14 +420,12 @@ public final class RuleDiversity {
                     diversityNum, weight, columnIndex);
         }
 
-        boolean isValidOp() {
-            return OP_GT.equals(op) || OP_LT.equals(op) || OP_LTE.equals(op) || OP_EQ.equals(op);
-        }
-
         double calcViolation(int count) {
             switch (op) {
                 case OP_GT:
-                    return Math.max(0, diversityNum + 1 - count);
+                    return Math.max(0, diversityNum + 1.0 - count);
+                case OP_GTE:
+                    return Math.max(0, diversityNum - count);
                 case OP_LT:
                     return Math.max(0, count - Math.max(0, diversityNum - 1));
                 case OP_LTE:
@@ -437,7 +433,7 @@ public final class RuleDiversity {
                 case OP_EQ:
                     return Math.abs(count - diversityNum);
                 default:
-                    return 0;
+                    throw new IllegalStateException("Unsupported rule operator: " + op);
             }
         }
     }
