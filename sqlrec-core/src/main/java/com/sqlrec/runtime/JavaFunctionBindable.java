@@ -30,6 +30,7 @@ public class JavaFunctionBindable extends BindableInterface {
     private final List<RelDataTypeField> returnDataFields;
     private final Method evalMethod;
     private final Parameter[] parameters;
+    private final boolean returnsVoid;
 
     public JavaFunctionBindable(
             String functionName,
@@ -42,6 +43,10 @@ public class JavaFunctionBindable extends BindableInterface {
         this.inputTableList = inputTableList;
         this.evalMethod = JavaFunctionMethodMatcher.selectEvalMethod(functionName, tableFunction.getClass(), inputTableList);
         this.parameters = evalMethod.getParameters();
+        this.returnsVoid = Primitives.wrap(evalMethod.getReturnType()) == Void.class;
+        if (returnsVoid && returnDataFields != null) {
+            throw new IllegalArgumentException("Java function " + functionName + " returns void and cannot use LIKE");
+        }
 
         List<RelDataTypeField> resolvedReturnDataFields = returnDataFields;
         if (resolvedReturnDataFields == null && CacheTable.class.isAssignableFrom(evalMethod.getReturnType())) {
@@ -51,9 +56,6 @@ public class JavaFunctionBindable extends BindableInterface {
                         + "ENABLE_JAVA_FUNCTION_SCHEMA_INFERENCE is false");
             }
             Object outputTable = callEvalMethod(new ExecuteContextImpl(schema));
-            if (outputTable == null) {
-                throw new RuntimeException("table function return null");
-            }
             resolvedReturnDataFields = ((CacheTable) outputTable).getDataFields();
         }
         this.returnDataFields = resolvedReturnDataFields;
@@ -129,11 +131,17 @@ public class JavaFunctionBindable extends BindableInterface {
             throw new RuntimeException("input parameter count not match");
         }
 
+        Object result;
         try {
-            return evalMethod.invoke(tableFunction, arguments);
+            result = evalMethod.invoke(tableFunction, arguments);
         } catch (Exception e) {
             throw new RuntimeException(e);
         }
+        if (result == null && !returnsVoid) {
+            throw new IllegalStateException("Java table function " + evalMethod.getDeclaringClass().getName()
+                    + " returned null");
+        }
+        return result;
     }
 
     @Override

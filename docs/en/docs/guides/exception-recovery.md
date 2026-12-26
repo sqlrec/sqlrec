@@ -98,7 +98,7 @@ CALL rank_partition(items)
 PARTITION BY items SIZE GET('partition_size', 100);
 ```
 
-By default, any failed partition fails the call. With this option enabled, successful partitions are merged and failed ones discarded. At least one partition must succeed; if all fail, the call still fails. Cancellation, timeouts, and serious errors are not ignored as ordinary partition failures.
+By default, the call fails if any partition fails. With this option enabled, if some partitions fail or time out, the call may return only the results from successful partitions. The call still fails if all partitions fail. Enable this option only when partial results are acceptable.
 
 Empty input returns an empty result. Avoid `ASYNC` when the caller needs to observe completion. See [CALL](../reference/sql.md#call) for partition sizes and invocation rules.
 

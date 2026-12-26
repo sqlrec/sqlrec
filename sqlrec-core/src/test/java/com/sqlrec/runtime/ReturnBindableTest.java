@@ -90,6 +90,16 @@ class ReturnBindableTest {
     }
 
     @Test
+    void invalidReturnDoesNotExecuteItsDelegate() {
+        var calls = new AtomicInteger();
+        var bindable = new ReturnBindable(new MetadataBindable(calls, null));
+        var context = new ExecuteContextImpl(CalciteSchema.createRootSchema(false));
+
+        assertThrows(RuntimeException.class, () -> bindable.bind(context));
+        assertEquals(0, calls.get());
+    }
+
+    @Test
     void bindRejectsEngineContextWithoutFunctionFrame() {
         CalciteSchema schema = CalciteSchema.createRootSchema(false);
         ReturnBindable bindable = new ReturnBindable();

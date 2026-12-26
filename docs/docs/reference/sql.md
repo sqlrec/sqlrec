@@ -202,7 +202,9 @@ CALL my_function(t1) LIKE t1 PARTITION BY t1 SIZE 100;
 
 Java 标量参数支持 `String`、`Integer`、`Long`、`Double`、`Boolean` 及对应基本类型。重载优先选择精确类型，整数可以向 BIGINT、DOUBLE 扩展。通过 `GET` 传入数字或布尔参数时，需要提供对应类型的默认值；这些位置暂不支持任意表达式。
 
-未通过 `LIKE` 指定返回模式时，默认在编译期调用返回 `CacheTable` 的 Java 方法来推断模式。启动服务前设置环境变量 `ENABLE_JAVA_FUNCTION_SCHEMA_INFERENCE=false` 可关闭此调用；SQL `SET` 和请求 `params` 不能覆盖该配置。关闭后，调用返回 `CacheTable` 的 Java 方法必须通过 `LIKE table` 或 `LIKE FUNCTION` 显式指定模式，否则编译时直接报错，不调用方法。返回 `void` 的方法无需指定模式。
+省略 `LIKE` 时，SQLRec 默认会在编译时调用 Java 表函数来推断返回结构。启动前设置环境变量 `ENABLE_JAVA_FUNCTION_SCHEMA_INFERENCE=false` 可关闭推断，关闭后必须使用 `LIKE table` 或 `LIKE FUNCTION` 指定返回结构。SQL `SET` 和请求 `params` 不能覆盖此配置。
+
+无返回值的 Java 函数不能使用 `LIKE`。`LIKE FUNCTION` 引用的 SQL 函数必须返回表。Java 表函数没有数据时应返回空表，返回 `null` 会报错。
 
 **语法：**
 

@@ -53,7 +53,11 @@ final class FunctionBindableFactory {
         }
 
         String functionName = SchemaUtils.getValueOfStringLiteral(likeFunction);
-        return compileManager.requireSqlFunction(functionName).getReturnDataFields();
+        var fields = compileManager.requireSqlFunction(functionName).getReturnDataFields();
+        if (fields == null || fields.isEmpty()) {
+            throw new IllegalArgumentException("LIKE FUNCTION requires a function that returns a table: " + functionName);
+        }
+        return fields;
     }
 
     static BindableInterface createByName(

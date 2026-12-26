@@ -121,10 +121,14 @@ public class ExecuteContextImpl implements ExecuteContext {
         }
     }
 
-    public void returnFromFunction(Enumerable<Object[]> result) {
+    void requireFunctionFrame() {
         if (functionReturnState == null) {
             throw new RuntimeException("return statement must execute inside a SQL function");
         }
+    }
+
+    public void returnFromFunction(Enumerable<Object[]> result) {
+        requireFunctionFrame();
         functionReturnState.complete(result);
     }
 

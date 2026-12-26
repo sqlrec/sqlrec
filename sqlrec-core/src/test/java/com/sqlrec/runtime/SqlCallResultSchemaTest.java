@@ -43,6 +43,30 @@ class SqlCallResultSchemaTest {
     }
 
     @Test
+    void rejectsBoxedVoidWithLikeForStaticAndDynamicCalls() throws Exception {
+        var error = assertThrows(IllegalArgumentException.class, () -> compile("static_void_call",
+                "CACHE TABLE template AS SELECT 1 AS id",
+                "CACHE TABLE output_table AS CALL sleep(1) LIKE template",
+                "RETURN output_table"));
+        assertTrue(error.getMessage().contains("cannot use LIKE"));
+
+        compile("result_shape", "RETURN SELECT 1 AS id");
+        var caller = compile("dynamic_void_call",
+                "RETURN CALL GET('target', 'sleep')(1) LIKE FUNCTION 'result_shape'");
+        var failure = assertThrows(RuntimeException.class,
+                () -> caller.bind(context(CalciteSchemaFactory.createCalciteSchema())));
+        assertTrue(hasMessage(failure, "cannot use LIKE"), failure.toString());
+    }
+
+    @Test
+    void rejectsLikeFunctionWithoutAResultSchema() throws Exception {
+        compile("empty_template", "RETURN");
+        var error = assertThrows(IllegalArgumentException.class, () -> compile("invalid_template",
+                "CALL sleep(1) LIKE FUNCTION 'empty_template'", "RETURN"));
+        assertTrue(error.getMessage().contains("empty_template"));
+    }
+
+    @Test
     void incompatibleDynamicResultsFailBeforeExecutingTheChild() throws Exception {
         for (boolean parallel : List.of(false, true)) {
             // The child changes a variable if it runs. Schema errors must be detected first.

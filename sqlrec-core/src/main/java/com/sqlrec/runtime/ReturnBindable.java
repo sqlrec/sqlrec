@@ -39,6 +39,7 @@ public class ReturnBindable extends ForwardingBindable {
 
     @Override
     public Enumerable<Object[]> bind(ExecuteContextImpl context) {
+        context.requireFunctionFrame();
         Enumerable<Object[]> result = null;
         if (tableName != null) {
             CacheTable cacheTable = SchemaUtils.getCacheTable(tableName, context.getSchema());

@@ -31,6 +31,7 @@ import java.util.*;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.mockConstruction;
+import static org.mockito.Mockito.when;
 
 public class JavaFunctionBindableTest {
     private final boolean originalSchemaInference =
@@ -81,6 +82,31 @@ public class JavaFunctionBindableTest {
         assertNull(bindable.getReturnDataFields());
         assertNull(bindable.bind(new ExecuteContextImpl(schema)));
         assertEquals(1, function.calls);
+    }
+
+    @Test
+    void rejectsLikeOnVoidMethodsBeforeInvocation() {
+        var function = new TestEmptyFun();
+        var schema = CalciteSchema.createRootSchema(false);
+        var error = assertThrows(IllegalArgumentException.class, () -> new JavaFunctionBindable(
+                "empty", function, List.of(), createStringField("result"), schema));
+
+        assertTrue(error.getMessage().contains("cannot use LIKE"));
+        assertEquals(0, function.calls);
+    }
+
+    @Test
+    void nullTableFailsInferenceAndCannotBeCachedAsAnEmptyTable() {
+        var schema = CalciteSchema.createRootSchema(false);
+        var function = new NullTableFun();
+        var error = assertThrows(IllegalStateException.class,
+                () -> new JavaFunctionBindable("null_table", function, List.of(), null, schema));
+        assertTrue(error.getMessage().contains("returned null"));
+
+        var call = new JavaFunctionBindable("null_table", function, List.of(), createStringField("result"), schema);
+        var cache = new CacheTableBindable("output", call);
+        assertThrows(IllegalStateException.class, () -> cache.bind(new ExecuteContextImpl(schema)));
+        assertNull(schema.getTable("output", false));
     }
 
     @Test
@@ -484,10 +510,11 @@ public class JavaFunctionBindableTest {
         var bindable = FunctionBindableFactory.create(call, schema, new CompileManager());
         var context = new ExecuteContextImpl(schema);
 
-        try (var instances = mockConstruction(TestOverloadFun.class)) {
+        try (var instances = mockConstruction(TestOverloadFun.class,
+                (mock, ignored) -> when(mock.evaluate()).thenCallRealMethod())) {
             assertTrue(bindable.isTimeoutAble(context));
             assertEquals(0, instances.constructed().size());
-            bindable.bind(context);
+            assertArrayEquals(new Object[]{"no_args"}, bindable.bind(context).single());
             assertEquals(1, instances.constructed().size());
         }
     }
@@ -520,6 +547,12 @@ public class JavaFunctionBindableTest {
             calls++;
             return new CacheTable("output", Linq4j.singletonEnumerable(new Object[]{"result"}),
                     createStringField("result"));
+        }
+    }
+
+    public static class NullTableFun {
+        public CacheTable evaluate() {
+            return null;
         }
     }
 

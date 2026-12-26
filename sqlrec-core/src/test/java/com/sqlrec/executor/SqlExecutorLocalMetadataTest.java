@@ -16,6 +16,7 @@ import com.sqlrec.entity.Service;
 import com.sqlrec.k8s.K8sManager;
 import com.sqlrec.schema.CacheManager;
 import com.sqlrec.schema.CalciteSchemaFactory;
+import com.sqlrec.schema.JavaFunctionUtils;
 import com.sqlrec.sql.parser.SqlRecSqlParser;
 import com.sqlrec.utils.TableFactoryUtils;
 import org.apache.calcite.jdbc.CalciteSchema;
@@ -46,6 +47,20 @@ class SqlExecutorLocalMetadataTest {
     @AfterEach
     void tearDown() {
         CalciteSchemaFactory.setGlobalSchema(null);
+    }
+
+    @Test
+    void rejectsStandaloneReturnsBeforeResolvingAnyFunction() {
+        var executor = new SqlExecutor();
+        try (var functions = mockStatic(JavaFunctionUtils.class)) {
+            for (String sql : List.of("RETURN CALL side_effect()",
+                    "IF (SELECT FALSE) THEN (RETURN CALL side_effect())",
+                    "IF TIMEIN (SELECT 100) THEN (RETURN CALL side_effect()) ELSE (RETURN SELECT 1)")) {
+                var error = assertThrows(IllegalArgumentException.class, () -> executor.executeSqlAsync(sql));
+                assertTrue(error.getMessage().contains("inside a SQL function"), sql);
+            }
+            functions.verifyNoInteractions();
+        }
     }
 
     @Test

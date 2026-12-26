@@ -202,7 +202,9 @@ Call an SQL function or a registered Java UDF. Explicit table arguments for tabl
 
 Java scalar parameters support `String`, `Integer`, `Long`, `Double`, `Boolean` and their primitive types. Exact type matches take priority; integers may widen to BIGINT or DOUBLE. For numeric or Boolean `GET` arguments, provide a typed default. Arbitrary expressions are not supported in these arguments.
 
-When no return schema is specified with `LIKE`, Java methods returning `CacheTable` are invoked at compile time by default to infer the schema. Set the server environment variable `ENABLE_JAVA_FUNCTION_SCHEMA_INFERENCE=false` before startup to disable this invocation; SQL `SET` and request `params` cannot override it. With inference disabled, calls to Java methods returning `CacheTable` require an explicit schema through `LIKE table` or `LIKE FUNCTION`; otherwise compilation fails without invoking the method. Methods returning `void` do not require a schema.
+If you omit `LIKE`, SQLRec calls the Java table function at compile time by default to infer its return schema. Set `ENABLE_JAVA_FUNCTION_SCHEMA_INFERENCE=false` in the server environment before startup to disable inference. You must then specify the schema with `LIKE table` or `LIKE FUNCTION`. SQL `SET` and request `params` cannot override this setting.
+
+Java functions with no return value cannot use `LIKE`. The SQL function named in `LIKE FUNCTION` must return a table. Java table functions should return an empty table when there is no data. Returning `null` causes an error.
 
 **Syntax:**
 

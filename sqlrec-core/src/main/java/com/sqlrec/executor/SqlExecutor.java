@@ -18,8 +18,10 @@ import com.sqlrec.sql.parser.SqlCreateSqlFunction;
 import com.sqlrec.sql.parser.SqlDropSqlFunction;
 import com.sqlrec.sql.parser.SqlDropApi;
 import com.sqlrec.sql.parser.SqlFlush;
+import com.sqlrec.sql.parser.SqlIfCache;
 import com.sqlrec.sql.parser.SqlRecStatement;
 import com.sqlrec.sql.parser.SqlRecSqlParser;
+import com.sqlrec.sql.parser.SqlReturn;
 import org.apache.calcite.linq4j.Enumerable;
 import org.apache.calcite.sql.SqlNode;
 import org.apache.flink.sql.parser.ddl.SqlCreateTable;
@@ -149,6 +151,14 @@ public class SqlExecutor {
     }
 
     private static void validateSupportedStatement(SqlNode node) {
+        // Schema inference can invoke a Java function while compiling a RETURN CALL.
+        if (node instanceof SqlReturn) {
+            throw new IllegalArgumentException("return statement must execute inside a SQL function");
+        }
+        if (node instanceof SqlIfCache conditional) {
+            validateSupportedStatement(conditional.getThenClause());
+            validateSupportedStatement(conditional.getElseClause());
+        }
         if (node instanceof SqlUseCatalog) {
             throw new UnsupportedOperationException("USE CATALOG is not supported; SQLRec uses the configured Hive catalog");
         }
