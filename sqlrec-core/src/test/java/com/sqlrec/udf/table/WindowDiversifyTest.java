@@ -8,6 +8,7 @@ import org.apache.calcite.sql.type.SqlTypeName;
 import org.junit.jupiter.api.Test;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -36,6 +37,19 @@ public class WindowDiversifyTest {
         List<Object[]> result = collectRows(output);
         // The first two A's fit. The third must wait until a B enters the window.
         assertEquals(List.of(1, 2, 4, 3, 5, 6), result.stream().map(row -> row[0]).toList());
+    }
+
+    @Test
+    public void ignoresNullElementsInCategoryArrays() {
+        var fields = List.of(DataTypeUtils.getRelDataTypeField("id", 0, "INT"),
+                DataTypeUtils.getRelDataTypeField("category", 1, "ARRAY<STRING>"));
+        CacheTable input = CacheTable.fromRows("test", List.of(
+                new Object[]{1, Arrays.asList("A", null)},
+                new Object[]{2, List.of("A")},
+                new Object[]{3, Arrays.asList("B", null)}), fields);
+
+        var result = collectRows(new WindowDiversify().evaluate(input, "category", 2, 1, 3));
+        assertEquals(List.of(1, 3, 2), result.stream().map(row -> row[0]).toList());
     }
 
     @Test

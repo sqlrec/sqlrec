@@ -57,7 +57,10 @@ public final class FilterUtils {
         if (filters == null || filters.size() != 1 || primaryKeyIndex < 0) {
             return null;
         }
-        RexNode filter = filters.get(0);
+        return extractPrimaryKeyValue(filters.get(0), primaryKeyIndex);
+    }
+
+    private static Object extractPrimaryKeyValue(RexNode filter, int primaryKeyIndex) {
         if (!filter.isA(SqlKind.EQUALS)) {
             return null;
         }
@@ -86,7 +89,7 @@ public final class FilterUtils {
             return Collections.emptyList();
         }
         for (RexNode filter : filters) {
-            if (filter.isA(SqlKind.EQUALS) && referencesField((RexCall) filter, primaryKeyIndex)) {
+            if (extractPrimaryKeyValue(filter, primaryKeyIndex) != null) {
                 return Collections.singletonList(filter);
             }
             if (filter.isA(SqlKind.AND)) {
@@ -98,10 +101,5 @@ public final class FilterUtils {
             }
         }
         return Collections.emptyList();
-    }
-
-    private static boolean referencesField(RexCall call, int fieldIndex) {
-        return call.getOperands().stream().anyMatch(operand -> operand instanceof RexInputRef
-                && ((RexInputRef) operand).getIndex() == fieldIndex);
     }
 }

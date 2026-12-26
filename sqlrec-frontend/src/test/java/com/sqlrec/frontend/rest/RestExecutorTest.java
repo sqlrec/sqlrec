@@ -164,8 +164,8 @@ class RestExecutorTest {
         try (FunctionFixture fixture = new FunctionFixture()) {
             var fields = List.of(DataTypeUtils.getRelDataTypeField("score", 0, "DOUBLE"),
                     DataTypeUtils.getRelDataTypeField("id", 1, "BIGINT"));
-            var attributes = DataTypeUtils.getRelDataTypeField("attributes", 2, "ANY");
-            var nested = Collections.singletonMap("missing", null);
+            var attributes = DataTypeUtils.getRelDataTypeField("attributes", 2, "MAP<INT, STRING>");
+            var nested = Collections.singletonMap(1, null);
             when(fixture.proxy.getReturnDataFields()).thenReturn(List.of(fields.get(0), fields.get(1), attributes));
             when(fixture.proxy.bind(any())).thenReturn(Linq4j.asEnumerable(
                     List.of(new Object[]{null, 1L, nested}, new Object[]{null, 2L, nested})));
@@ -181,7 +181,7 @@ class RestExecutorTest {
                 assertTrue(row.containsKey("score"));
                 assertNull(row.get("score"));
                 assertEquals(i + 1L, row.get("id"));
-                assertEquals(Map.of(), row.get("attributes"));
+                assertEquals(Collections.singletonMap("1", null), row.get("attributes"));
             }
 
             var call = new CallSqlRecApiFunction((url, data, params) -> response);
@@ -417,6 +417,21 @@ class RestExecutorTest {
 
             postFunctionApi("{\"data\":{\"input\":[]}}", HttpResponseStatus.OK);
             assertTrue(((CacheTable) fixture.schema.plus().getTable("input")).scan(null).toList().isEmpty());
+        }
+    }
+
+    @Test
+    void rejectsInvalidInputRowsBeforeExecutingTheFunction() throws Exception {
+        try (FunctionFixture fixture = new FunctionFixture()) {
+            var fields = List.of(DataTypeUtils.getRelDataTypeField("day_value", 0, "DATE"),
+                    DataTypeUtils.getRelDataTypeField("tags", 1, "MAP<INT, STRING>"));
+            when(fixture.function.getInputTables()).thenReturn(List.of(new InputTable("input", fields)));
+
+            for (String row : List.of("null", "{\"day_value\":\"2025-02-29\"}",
+                    "{\"tags\":1}", "{\"tags\":[]}", "{\"tags\":{\"01\":null,\"1\":\"b\"}}")) {
+                postFunctionApi("{\"data\":{\"input\":[" + row + "]}}", HttpResponseStatus.BAD_REQUEST);
+            }
+            fixture.preparation.verifyNoInteractions();
         }
     }
 

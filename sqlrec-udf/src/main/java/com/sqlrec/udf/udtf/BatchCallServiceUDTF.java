@@ -207,7 +207,7 @@ public class BatchCallServiceUDTF extends TableFunction<Row> {
         for (int i = 0; i < buffer.size(); i++) {
             result.forEachValue(i, buffer.get(i)::put);
         }
-        Map<String, ArrayType> numericArrayTypes = inferNumericArrayTypes(buffer);
+        Map<String, ArrayType> arrayTypes = inferArrayTypes(buffer);
 
         // Convert the whole batch before emitting any rows.
         List<Row> output = new ArrayList<>(buffer.size());
@@ -215,19 +215,19 @@ public class BatchCallServiceUDTF extends TableFunction<Row> {
             OutputFields fields = new OutputFields();
             for (Map.Entry<String, Object> entry : values.entrySet()) {
                 String field = entry.getKey();
-                fields.add(field, entry.getValue(), numericArrayTypes.get(field));
+                fields.add(field, entry.getValue(), arrayTypes.get(field));
             }
             output.add(fields.toRow());
         }
         output.forEach(this::collect);
     }
 
-    private static Map<String, ArrayType> inferNumericArrayTypes(List<Map<String, Object>> rows) {
-        Map<String, ArrayType> numericArrayTypes = new LinkedHashMap<>();
+    private static Map<String, ArrayType> inferArrayTypes(List<Map<String, Object>> rows) {
+        Map<String, ArrayType> arrayTypes = new LinkedHashMap<>();
         for (Map<String, Object> values : rows) {
             for (Map.Entry<String, Object> entry : values.entrySet()) {
                 String field = entry.getKey();
-                if (numericArrayTypes.get(field) == ArrayType.DOUBLE) {
+                if (arrayTypes.get(field) == ArrayType.DOUBLE) {
                     continue;
                 }
                 Object value = entry.getValue();
@@ -237,11 +237,13 @@ public class BatchCallServiceUDTF extends TableFunction<Row> {
                     type = ArrayType.DOUBLE;
                 }
                 if (type == ArrayType.BIGINT || type == ArrayType.DOUBLE) {
-                    numericArrayTypes.put(field, type);
+                    arrayTypes.put(field, type);
+                } else if (type == ArrayType.STRING) {
+                    arrayTypes.putIfAbsent(field, type);
                 }
             }
         }
-        return numericArrayTypes;
+        return arrayTypes;
     }
 
     private static boolean isInteger(Object value) {
@@ -319,7 +321,7 @@ public class BatchCallServiceUDTF extends TableFunction<Row> {
         private final Map<String, Double[]> doubleArrays = new LinkedHashMap<>();
         private final Map<String, String[]> stringArrays = new LinkedHashMap<>();
 
-        private void add(String key, Object value, ArrayType batchNumericType) {
+        private void add(String key, Object value, ArrayType batchArrayType) {
             if (isInteger(value)) {
                 longs.put(key, toLong(value));
             } else if (isFloatingPoint(value)) {
@@ -329,7 +331,7 @@ public class BatchCallServiceUDTF extends TableFunction<Row> {
             } else {
                 ArrayType type = arrayType(value);
                 if (type == ArrayType.BIGINT || type == ArrayType.EMPTY) {
-                    type = batchNumericType;
+                    type = batchArrayType;
                 }
                 if (type != null) {
                     addArray(key, value, type);

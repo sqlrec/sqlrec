@@ -207,6 +207,19 @@ class MongoHandlerBatchUnitTest {
     }
 
     @Test
+    @SuppressWarnings("unchecked")
+    void encodesIntegerMapKeysAsBsonFieldNames() {
+        config.fieldSchemas = List.of(new FieldSchema("id", "string"), new FieldSchema("tags", "MAP<INT, STRING>"));
+        handler.upsertBatch(Collections.singletonList(new Object[]{"k1", Map.of(7, "blue")}));
+
+        ArgumentCaptor<List<WriteModel<Document>>> captor = ArgumentCaptor.forClass((Class) List.class);
+        verify(mockCollection).bulkWrite(captor.capture());
+        var replace = (ReplaceOneModel<Document>) captor.getValue().get(0);
+        var tags = replace.getReplacement().toBsonDocument().getDocument("tags");
+        assertEquals("blue", tags.getString("7").getValue());
+    }
+
+    @Test
     void testUpsertBatchSendsReplaceOneWithUpsert() {
         assertTrue(handler.upsertBatch(Arrays.asList(
                 new Object[]{"k1", "v1"},

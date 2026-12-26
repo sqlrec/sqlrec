@@ -52,18 +52,26 @@ public final class VectorMathUtils {
     }
 
     /**
-     * L2 normalize a double array in place when its norm exceeds 1e-10.
+     * L2 normalize a nonzero double array in place.
      */
     public static void l2Normalize(double[] vec) {
-        double norm = 0.0;
+        double scale = 0;
         for (double v : vec) {
-            norm += v * v;
+            scale = Math.max(scale, Math.abs(v));
         }
-        norm = Math.sqrt(norm);
-        if (norm > 1e-10) {
-            for (int i = 0; i < vec.length; i++) {
-                vec[i] /= norm;
-            }
+        if (scale == 0) {
+            return;
+        }
+
+        // Scale before squaring to avoid overflow and underflow in the norm.
+        double sum = 0;
+        for (int i = 0; i < vec.length; i++) {
+            vec[i] /= scale;
+            sum += vec[i] * vec[i];
+        }
+        double norm = Math.sqrt(sum);
+        for (int i = 0; i < vec.length; i++) {
+            vec[i] /= norm;
         }
     }
 

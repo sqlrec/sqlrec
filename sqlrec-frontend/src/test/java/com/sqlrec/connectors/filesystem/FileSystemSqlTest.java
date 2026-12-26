@@ -77,6 +77,19 @@ class FileSystemSqlTest {
     }
 
     @Test
+    void evaluatesPrimaryKeyExpressionsAndCorrelatedSubqueries() throws Exception {
+        CalciteSchema schema = csvSchema();
+        new SqlTestCase("select name from t1 where id = 1 + 1",
+                Collections.singletonList(new Object[]{"Bob"})).test(schema);
+
+        String subquery = "(select 1 from t1 where t1.id = t2.id and t1.age = 25)";
+        new SqlTestCase("select name from t2 where exists " + subquery,
+                Collections.singletonList(new Object[]{"Bob"})).test(schema);
+        new SqlTestCase("select name from t2 where not exists " + subquery + " order by id",
+                List.of(new Object[]{"Alice"}, new Object[]{"Charlie"})).test(schema);
+    }
+
+    @Test
     void changesCsvRowsInMemoryAndPreservesTheSourceFile() throws Exception {
         CalciteSchema schema = csvSchema();
         // The primary key is a lookup key, so another row with the same key is retained.

@@ -226,7 +226,7 @@ public final class RuleDiversity {
 
     /**
      * Convert a column value to a list of strings.
-     * If the value is a List, each element is converted to string.
+     * If the value is a List, each non-null element is converted to string.
      * If the value is a single non-null object, it's wrapped in a singleton list.
      * If the value is null, returns an empty list.
      */
@@ -236,6 +236,7 @@ public final class RuleDiversity {
         }
         if (val instanceof List) {
             return ((List<?>) val).stream()
+                    .filter(Objects::nonNull)
                     .map(Object::toString)
                     .collect(Collectors.toList());
         }

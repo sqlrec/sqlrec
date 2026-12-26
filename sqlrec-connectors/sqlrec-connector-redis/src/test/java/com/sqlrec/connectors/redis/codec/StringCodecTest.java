@@ -60,6 +60,15 @@ class StringCodecTest {
     }
 
     @Test
+    void rejectsNullStringValueButAcceptsEmptyString() {
+        StringCodec codec = new StringCodec();
+        codec.init(twoFields("string", "string"), 0);
+
+        assertThrows(IllegalArgumentException.class, () -> codec.encode(new Object[]{"key", null}));
+        assertArrayEquals(new byte[0], codec.encode(new Object[]{"key", ""}));
+    }
+
+    @Test
     void testDecodeRoundTrip() {
         StringCodec codec = new StringCodec();
         codec.init(twoFields("string", "string"), 0);

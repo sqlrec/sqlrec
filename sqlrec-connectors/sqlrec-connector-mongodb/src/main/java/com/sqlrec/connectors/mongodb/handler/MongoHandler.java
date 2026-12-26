@@ -204,9 +204,13 @@ public class MongoHandler implements Serializable {
                     .collect(Collectors.toList());
         }
         if (type.getSqlTypeName() == SqlTypeName.MAP && value instanceof Map) {
-            Map<Object, Object> converted = new LinkedHashMap<>();
-            ((Map<?, ?>) value).forEach((key, element) ->
-                    converted.put(key, adaptColumn(element, type.getValueType(), adapter)));
+            Map<String, Object> converted = new LinkedHashMap<>();
+            ((Map<?, ?>) value).forEach((key, element) -> {
+                if (key == null) {
+                    throw new IllegalArgumentException("MongoDB map keys cannot be null");
+                }
+                converted.put(key.toString(), adaptColumn(element, type.getValueType(), adapter));
+            });
             return converted;
         }
         return adapter.apply(value, type.getSqlTypeName());

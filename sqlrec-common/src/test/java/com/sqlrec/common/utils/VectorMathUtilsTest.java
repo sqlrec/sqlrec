@@ -125,6 +125,10 @@ class VectorMathUtilsTest {
             List<Double> result = VectorMathUtils.l2NormalizeList(List.of(magnitude, -magnitude));
             assertEquals(1 / Math.sqrt(2), result.get(0), 1e-12);
             assertEquals(-1 / Math.sqrt(2), result.get(1), 1e-12);
+
+            double[] vector = {magnitude, -magnitude};
+            VectorMathUtils.l2Normalize(vector);
+            assertArrayEquals(new double[]{1 / Math.sqrt(2), -1 / Math.sqrt(2)}, vector, 1e-12);
         }
     }
 

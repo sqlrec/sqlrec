@@ -39,6 +39,9 @@ public class StringCodec implements AbstractCodec {
     @Override
     public byte[] encode(Object[] objects) {
         int valueIndex = 1 - primaryKeyIndex;
+        if (objects[valueIndex] == null) {
+            throw new IllegalArgumentException("Redis string value cannot be null");
+        }
         return objects[valueIndex].toString().getBytes(StandardCharsets.UTF_8);
     }
 }

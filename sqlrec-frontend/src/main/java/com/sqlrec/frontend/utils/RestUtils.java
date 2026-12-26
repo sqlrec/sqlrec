@@ -79,31 +79,21 @@ public class RestUtils {
     }
 
     private static Gson createFunctionResponseGson() {
-        Gson gson = JsonUtils.getGson();
+        // Preserve nulls throughout result rows while omitting null fields in the response envelope.
+        Gson rowGson = JsonUtils.getGson().newBuilder().serializeNulls().create();
         TypeToken<Map<String, Object>> rowType = new TypeToken<>() {};
-        // Keep nulls in result rows without changing the response envelope or nested values.
         TypeAdapter<Map<String, Object>> rowAdapter = new TypeAdapter<>() {
             @Override
             public void write(JsonWriter writer, Map<String, Object> row) throws IOException {
-                writer.beginObject();
-                for (Map.Entry<String, Object> cell : row.entrySet()) {
-                    writer.name(cell.getKey());
-                    Object value = cell.getValue();
-                    if (value == null) {
-                        writer.jsonValue("null");
-                    } else {
-                        gson.toJson(value, value.getClass(), writer);
-                    }
-                }
-                writer.endObject();
+                rowGson.toJson(row, rowType.getType(), writer);
             }
 
             @Override
             public Map<String, Object> read(JsonReader reader) throws IOException {
-                return gson.getAdapter(rowType).read(reader);
+                return rowGson.getAdapter(rowType).read(reader);
             }
         };
-        return gson.newBuilder().registerTypeAdapter(rowType.getType(), rowAdapter.nullSafe()).create();
+        return JsonUtils.getGson().newBuilder().registerTypeAdapter(rowType.getType(), rowAdapter.nullSafe()).create();
     }
 
     private static FullHttpResponse build(HttpResponseStatus status, byte[] content, String contentType, Map<String, String> extraHeaders) {

@@ -10,6 +10,7 @@ import org.apache.calcite.sql.type.SqlTypeName;
 
 import java.lang.reflect.Array;
 import java.math.BigDecimal;
+import java.time.DateTimeException;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
@@ -79,8 +80,15 @@ public final class RowTransformUtils {
     ) {
         List<Object[]> list = new ArrayList<>();
         for (Map<String, Object> map : data) {
-            list.add(projectRow(dataFields,
-                    field -> convertValue(map.get(field.getName()), field.getType())));
+            if (map == null) {
+                throw new IllegalArgumentException("Input row " + list.size() + " must be an object");
+            }
+            try {
+                list.add(projectRow(dataFields,
+                        field -> convertValue(map.get(field.getName()), field.getType())));
+            } catch (DateTimeException | ArithmeticException e) {
+                throw new IllegalArgumentException("Invalid value in input row " + list.size() + ": " + e.getMessage(), e);
+            }
         }
 
         return Linq4j.asEnumerable(list);
@@ -318,10 +326,19 @@ public final class RowTransformUtils {
         if (value == null) {
             return null;
         }
-        if (target.getSqlTypeName() == SqlTypeName.MAP && value instanceof Map) {
+        if (target.getSqlTypeName() == SqlTypeName.MAP) {
+            if (!(value instanceof Map)) {
+                throw new IllegalArgumentException("Cannot convert " + value.getClass().getName()
+                        + " to " + target + ": expected a Map");
+            }
             Map<Object, Object> converted = new LinkedHashMap<>();
-            ((Map<?, ?>) value).forEach((key, entry) -> converted.put(
-                    convertValue(key, target.getKeyType()), convertValue(entry, target.getValueType())));
+            ((Map<?, ?>) value).forEach((key, entry) -> {
+                Object convertedKey = convertValue(key, target.getKeyType());
+                if (converted.containsKey(convertedKey)) {
+                    throw new IllegalArgumentException("Duplicate map key after conversion: " + convertedKey);
+                }
+                converted.put(convertedKey, convertValue(entry, target.getValueType()));
+            });
             return converted;
         }
         if (target.getSqlTypeName() != SqlTypeName.ARRAY) {

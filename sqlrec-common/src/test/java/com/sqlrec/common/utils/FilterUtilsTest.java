@@ -68,6 +68,17 @@ class FilterUtilsTest {
     }
 
     @Test
+    void skipsNonLiteralKeyEqualityWhenLookingForALookupValue() {
+        RexNode key = input(0, SqlTypeName.INTEGER);
+        RexNode otherColumn = rexBuilder.makeCall(SqlStdOperatorTable.EQUALS, key, input(1, SqlTypeName.INTEGER));
+        RexNode literal = rexBuilder.makeCall(SqlStdOperatorTable.EQUALS, key, integer(7));
+        RexNode both = rexBuilder.makeCall(SqlStdOperatorTable.AND, otherColumn, literal);
+
+        assertEquals(Collections.singletonList(literal),
+                FilterUtils.getPrimaryKeyFilters(Collections.singletonList(both), 0));
+    }
+
+    @Test
     void rejectsNonPrimaryKeyPredicates() {
         RexNode condition = rexBuilder.makeCall(
                 SqlStdOperatorTable.GREATER_THAN,

@@ -392,6 +392,19 @@ public class DppDiversityTest {
     }
 
     @Test
+    public void selectsOppositeDirectionBeforeOrthogonalAtExtremeScales() {
+        for (double scale : new double[]{1e200, 1e-14}) {
+            CacheTable input = createTable(new Object[][]{
+                    {"first", 1.0, List.of(scale, 0.0)},
+                    {"orthogonal", 1.0, List.of(0.0, scale)},
+                    {"opposite", 1.0, List.of(-scale, 0.0)}
+            });
+            assertEquals(List.of("first", "opposite", "orthogonal"),
+                    selectedNames(function.evaluate(input, "embedding", "score", 0.0, 3)));
+        }
+    }
+
+    @Test
     public void testRejectsNonFiniteThetaScoreAndEmbedding() {
         CacheTable valid = createTable(new Object[][]{
                 {"item1", 1.0, Arrays.asList(1.0, 0.0)},

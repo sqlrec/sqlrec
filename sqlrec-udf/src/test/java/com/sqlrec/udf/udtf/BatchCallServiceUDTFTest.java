@@ -177,7 +177,8 @@ class BatchCallServiceUDTFTest {
     @Test
     void modelJsonVectorsKeepMixedNumbersAndNullableElements() throws Exception {
         BatchCallServiceUDTF function = new BatchCallServiceUDTF((url, body) -> JsonUtils.parseJsonToMap(
-                "{\"embedding\":[[1,0.25,null],[null,0.5,2]],\"labels\":[[null,\"a\"],[\"b\",null]]}"));
+                "{\"embedding\":[[1,0.25,null],[null,0.5,2]],\"labels\":[[null,\"a\"],[\"b\",null]],"
+                        + "\"tags\":[[\"a\"],[]],\"names\":[[null],[\"b\"]]}"));
         List<Row> output = new ArrayList<>();
         function.setCollector(new ListCollector(output));
         function.open(null);
@@ -194,6 +195,8 @@ class BatchCallServiceUDTFTest {
                 (String[]) ((Map<?, ?>) output.get(0).getField(5)).get("labels"));
         assertArrayEquals(new String[]{"b", null},
                 (String[]) ((Map<?, ?>) output.get(1).getField(5)).get("labels"));
+        assertArrayEquals(new String[0], (String[]) ((Map<?, ?>) output.get(1).getField(5)).get("tags"));
+        assertArrayEquals(new String[]{null}, (String[]) ((Map<?, ?>) output.get(0).getField(5)).get("names"));
     }
 
     @Test
