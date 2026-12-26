@@ -26,6 +26,7 @@ import org.apache.calcite.plan.volcano.VolcanoPlanner;
 import org.apache.calcite.prepare.CalciteCatalogReader;
 import org.apache.calcite.rel.RelNode;
 import org.apache.calcite.rel.RelRoot;
+import org.apache.calcite.rel.core.SetOp;
 import org.apache.calcite.rel.metadata.DefaultRelMetadataProvider;
 import org.apache.calcite.rel.type.RelDataType;
 import org.apache.calcite.rel.type.RelDataTypeSystem;
@@ -128,7 +129,22 @@ public class NormalSqlCompiler {
                 cluster,
                 StandardConvertletTable.INSTANCE,
                 config
-        );
+        ) {
+            @Override
+            protected RelNode convertSetOp(SqlCall call) {
+                SetOp setOp = (SetOp) super.convertSetOp(call);
+                if (setOp.isHomogeneous(false)) {
+                    return setOp;
+                }
+
+                // Calcite infers a common row type but can leave inputs as different Java types.
+                RelDataType rowType = setOp.getRowType();
+                List<RelNode> inputs = setOp.getInputs().stream()
+                        .map(input -> RelOptUtil.createCastRel(input, rowType, false))
+                        .toList();
+                return setOp.copy(setOp.getTraitSet(), inputs);
+            }
+        };
         return converter.convertQuery(validated, false, true);
     }
 
