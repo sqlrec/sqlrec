@@ -3,6 +3,7 @@ package com.sqlrec.udf.inference;
 import com.sqlrec.common.internal.http.JsonHttpTransport;
 import com.sqlrec.common.internal.http.JdkJsonHttpTransport;
 import com.sqlrec.common.internal.utils.JsonUtils;
+import com.sqlrec.common.internal.utils.MetricsUtils;
 import okhttp3.OkHttpClient;
 
 import java.io.IOException;
@@ -48,6 +49,7 @@ public final class PredictionClient {
             } else {
                 responseBody = JsonHttpTransport.post(clientWithServiceTimeouts(serviceParams), serviceUrl, jsonData);
             }
+            MetricsUtils.recordServiceBytes("prediction", jsonData, responseBody);
             return JsonUtils.parseJsonToMap(responseBody);
         } catch (IOException e) {
             throw new RuntimeException("Failed to call prediction service: " + e.getMessage(), e);

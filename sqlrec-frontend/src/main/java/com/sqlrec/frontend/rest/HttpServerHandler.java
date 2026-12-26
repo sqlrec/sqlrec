@@ -1,14 +1,11 @@
 package com.sqlrec.frontend.rest;
 
-import com.sqlrec.common.config.Consts;
 import com.sqlrec.common.config.SqlRecConfigs;
 import com.sqlrec.common.rest.ExecuteDataList;
 import com.sqlrec.common.internal.utils.JsonUtils;
-import com.sqlrec.common.internal.utils.MetricsUtils;
 import com.sqlrec.frontend.auth.Authentication;
 import com.sqlrec.frontend.utils.PrometheusMetricsUtils;
 import com.sqlrec.frontend.utils.RestUtils;
-import io.micrometer.core.instrument.Tags;
 import io.netty.channel.ChannelFuture;
 import io.netty.channel.ChannelFutureListener;
 import io.netty.channel.ChannelHandler;
@@ -23,7 +20,7 @@ import org.slf4j.LoggerFactory;
 
 import java.util.List;
 import java.util.Map;
-import java.util.concurrent.TimeUnit;
+import java.util.concurrent.RejectedExecutionException;
 
 public class HttpServerHandler extends SimpleChannelInboundHandler<FullHttpRequest> {
     private static final Logger logger = LoggerFactory.getLogger(HttpServerHandler.class);
@@ -49,16 +46,25 @@ public class HttpServerHandler extends SimpleChannelInboundHandler<FullHttpReque
     /** Answer probes on the I/O thread even when business requests have filled their queue. */
     public static ChannelHandler healthProbeHandler() {
         return new SimpleChannelInboundHandler<FullHttpRequest>() {
+            private boolean businessConnection;
+
             @Override
             protected void channelRead0(ChannelHandlerContext ctx, FullHttpRequest request) {
-                if (HttpMethod.GET.equals(request.method()) && HEALTH_PATH.equals(request.uri())) {
+                if (!businessConnection && HttpMethod.GET.equals(request.method()) && HEALTH_PATH.equals(request.uri())) {
                     long startNanos = System.nanoTime();
                     writeResponse(ctx, request, healthResponse(), HEALTH_PATH, startNanos);
                     return;
                 }
                 // Use the business handler for the rest of this connection to preserve response order.
-                ctx.pipeline().remove(this);
-                ctx.fireChannelRead(request.retain());
+                businessConnection = true;
+                var queued = new RestMetrics.QueuedRequest(request);
+                try {
+                    ctx.fireChannelRead(queued.retain());
+                } catch (RejectedExecutionException rejected) {
+                    queued.release();
+                    RestMetrics.recordRejected();
+                    ctx.close();
+                }
             }
         };
     }
@@ -70,6 +76,11 @@ public class HttpServerHandler extends SimpleChannelInboundHandler<FullHttpReque
         // Netty has already dispatched this request to the business executor.
         long startNanos = System.nanoTime();
         QueryStringDecoder decoder = new QueryStringDecoder(request.uri());
+        var response = RestMetrics.measureHttp(request, () -> handleRequest(request, decoder));
+        writeResponse(ctx, request, response, decoder.rawPath(), startNanos);
+    }
+
+    private FullHttpResponse handleRequest(FullHttpRequest request, QueryStringDecoder decoder) {
         FullHttpResponse response;
 
         try {
@@ -97,8 +108,7 @@ public class HttpServerHandler extends SimpleChannelInboundHandler<FullHttpReque
             response = RestUtils.error(HttpResponseStatus.INTERNAL_SERVER_ERROR,
                     RestUtils.errorMessage(e, "internal server error"));
         }
-
-        writeResponse(ctx, request, response, decoder.rawPath(), startNanos);
+        return response;
     }
 
     private boolean isAuthenticated(FullHttpRequest request) {
@@ -167,7 +177,7 @@ public class HttpServerHandler extends SimpleChannelInboundHandler<FullHttpReque
                     "SQL API is disabled (ENABLE_REST_SQL_API=false)");
         }
         ExecuteDataList result = RestSqlExecutor.execute(requestBody);
-        return RestUtils.ok(JsonUtils.toJson(result));
+        return RestMetrics.measureSerialization("sql", () -> RestUtils.ok(JsonUtils.toJson(result)));
     }
 
     private FullHttpResponse handleApi(String path, String requestBody) throws Exception {
@@ -183,7 +193,8 @@ public class HttpServerHandler extends SimpleChannelInboundHandler<FullHttpReque
         if (apiName.contains("/")) {
             return RestUtils.error(HttpResponseStatus.NOT_FOUND, "path not found: " + path);
         }
-        return RestUtils.okFunctionResult(RestFunctionExecutor.execute(apiName, requestBody));
+        var result = RestFunctionExecutor.execute(apiName, requestBody);
+        return RestMetrics.measureSerialization("api", () -> RestUtils.okFunctionResult(result));
     }
 
     private FullHttpResponse handleMetrics() {
@@ -206,41 +217,16 @@ public class HttpServerHandler extends SimpleChannelInboundHandler<FullHttpReque
 
     private static void writeResponse(ChannelHandlerContext ctx, FullHttpRequest request,
                                FullHttpResponse response, String path, long startNanos) {
-        Tags tags = Tags.of("path", metricsPath(path))
-                .and("method", request.method().name())
-                .and("status", String.valueOf(response.status().code()));
-
+        var listener = RestMetrics.responseListener(request, response, path, startNanos);
         boolean keepAlive = HttpUtil.isKeepAlive(request);
         response.headers().set(HttpHeaderNames.CONNECTION,
                 keepAlive ? HttpHeaderValues.KEEP_ALIVE : HttpHeaderValues.CLOSE);
         // Notify on the I/O loop so later business tasks do not delay this measurement.
         ChannelFuture written = ctx.writeAndFlush(response, ctx.channel().newPromise());
-        written.addListener(future -> MetricsUtils.getCompositeMeterRegistry()
-                .timer(Consts.METRICS_HTTP_REQUEST_DURATION, tags)
-                .record(System.nanoTime() - startNanos, TimeUnit.NANOSECONDS));
+        written.addListener(listener);
         if (!keepAlive) {
             written.addListener(ChannelFutureListener.CLOSE);
         }
-    }
-
-    private static String metricsPath(String path) {
-        if (SQL_V1_PATH.equals(path) || METRICS_PATH.equals(path) || HEALTH_PATH.equals(path)) {
-            return path;
-        }
-        if (path.startsWith(API_V1_PREFIX)) {
-            // Accepted tradeoff (2026-11-06): keep full API paths as metric labels,
-            // including unauthenticated requests. Distinct paths can grow the meter
-            // registry without bound. Intentionally deferred by the project owner;
-            // do not report this known issue again unless asked to revisit it.
-            return path;
-        }
-        if (path.startsWith(UI_STATIC_PREFIX)) {
-            return UI_STATIC_PREFIX + "*";
-        }
-        if (path.startsWith(UI_API_PREFIX)) {
-            return UI_API_PREFIX + "*";
-        }
-        return "unmatched";
     }
 
     // Connection lifecycle

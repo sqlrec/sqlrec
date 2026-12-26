@@ -25,6 +25,7 @@ public class ExecuteContextImpl implements ExecuteContext {
     private final FunctionReturnState functionReturnState;
 
     private final ExecuteContextImpl parent;
+    String nodeName = "";
     private volatile boolean cancelled = false;
     private final CalciteSchema executionSchema;
 
@@ -47,6 +48,7 @@ public class ExecuteContextImpl implements ExecuteContext {
         this.functionReturnState = functionReturnState;
         executionSchema = Objects.requireNonNull(schema, "schema");
         parent = parentContext;
+        nodeName = parent.nodeName;
     }
 
     public CalciteSchema getSchema() {

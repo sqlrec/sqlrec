@@ -5,6 +5,7 @@ import com.sqlrec.common.schema.SqlRecKvTable;
 import com.sqlrec.common.utils.MergeUtils;
 import com.sqlrec.common.utils.RowTransformUtils;
 import com.sqlrec.common.internal.SqlRecDataContext;
+import com.sqlrec.runtime.ExecutionMetrics;
 import org.apache.calcite.DataContext;
 import org.apache.calcite.jdbc.JavaTypeFactoryImpl;
 import org.apache.calcite.linq4j.Enumerable;
@@ -99,7 +100,9 @@ public class KvJoinUtils {
         } catch (RuntimeException failure) {
             if (!canIgnoreJoinFailure(context, failure)) throw failure;
             log.warn("Failed to query right table; falling back to cached primary keys", failure);
-            return table.getCachedByPrimaryKey(keys);
+            var cached = table.getCachedByPrimaryKey(keys);
+            ExecutionMetrics.recordCachedJoin(table.getTableName(), keys.size(), cached);
+            return cached;
         }
     }
 
@@ -171,6 +174,7 @@ public class KvJoinUtils {
                 }
             } catch (Exception e) {
                 if (canIgnoreJoinFailure(dataContext, e)) {
+                    ExecutionMetrics.recordJoinFallback(rightTable.getTableName(), "scan", "skip_key", 1, 0);
                     log.warn("Failed to scan right table for join key: {}", key, e);
                     continue;
                 }

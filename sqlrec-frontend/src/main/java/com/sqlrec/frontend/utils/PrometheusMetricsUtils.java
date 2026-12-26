@@ -39,9 +39,9 @@ public class PrometheusMetricsUtils {
         new ClassLoaderMetrics().bindTo(meterRegistry);
         new JvmMemoryMetrics().bindTo(meterRegistry);
         var memory = ManagementFactory.getMemoryMXBean();
-        Gauge.builder("sqlrec.jvm.heap.used.bytes", memory, bean -> bean.getHeapMemoryUsage().getUsed())
+        Gauge.builder(Consts.METRICS_JVM_HEAP_USED_BYTES, memory, bean -> bean.getHeapMemoryUsage().getUsed())
                 .description("Total JVM heap used, without summing shared pool limits").register(meterRegistry);
-        Gauge.builder("sqlrec.jvm.heap.max.bytes", memory, bean -> bean.getHeapMemoryUsage().getMax())
+        Gauge.builder(Consts.METRICS_JVM_HEAP_MAX_BYTES, memory, bean -> bean.getHeapMemoryUsage().getMax())
                 .description("JVM heap maximum; -1 means undefined").register(meterRegistry);
         JvmGcMetrics gcMetrics = new JvmGcMetrics();
         gcMetrics.bindTo(meterRegistry);

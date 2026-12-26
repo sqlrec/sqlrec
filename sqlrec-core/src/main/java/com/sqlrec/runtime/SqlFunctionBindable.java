@@ -81,8 +81,10 @@ public class SqlFunctionBindable extends BindableInterface {
         for (int index : dependencyPlan.executionOrder()) {
             var statement = bindableList.get(index);
             var dependencies = dependencyPlan.dependencies().get(index).stream().map(tasks::get).toList();
+            long scheduled = System.nanoTime();
             var task = ExecutorServiceUtils.runAfter(dependencies, () -> {
                 if (!context.hasReturnedFromFunction()) {
+                    ExecutionMetrics.recordWait(context, statement.getName(), scheduled);
                     statement.bind(context);
                 }
             });

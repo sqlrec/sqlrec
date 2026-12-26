@@ -1,5 +1,6 @@
 package com.sqlrec.udf.table;
 
+import com.sqlrec.common.internal.utils.MetricsUtils;
 import com.sqlrec.common.model.ModelController;
 import com.sqlrec.common.model.ServiceConf;
 import com.sqlrec.common.runtime.ReadonlyContext;
@@ -56,8 +57,11 @@ public class CallServiceFunction {
         }
 
         ServiceConf config = service.config;
-        Map<String, Object> predictions = predictionClient.predict(config.getUrl(), encode.apply(rows), config.getParams());
-        return CacheTable.fromRows("output", mergePredictions(rows, predictions, service.outputFields), fields);
+        return MetricsUtils.measureService("prediction", config.getServiceName(), rows.size(), () -> {
+            Map<String, Object> predictions = predictionClient.predict(
+                    config.getUrl(), encode.apply(rows), config.getParams());
+            return CacheTable.fromRows("output", mergePredictions(rows, predictions, service.outputFields), fields);
+        }, CacheTable::getKnownRowCount);
     }
 
     private static ResolvedService resolveService(ReadonlyContext context, String serviceName) {

@@ -1,6 +1,7 @@
 package com.sqlrec.db.remote;
 
 import com.sqlrec.common.config.SqlRecConfigs;
+import com.sqlrec.common.internal.utils.MetricsUtils;
 import org.apache.hadoop.conf.Configuration;
 import org.apache.hadoop.hive.conf.HiveConf;
 import org.apache.hadoop.hive.metastore.HiveMetaStoreClient;
@@ -85,6 +86,7 @@ public class HmsClient {
         try {
             return call.apply(getClient());
         } catch (TTransportException e) {
+            MetricsUtils.recordRetry("hms");
             log.warn("HMS transport error, invalidating client and retrying once: {}", e.getMessage());
             invalidateClient();
             return call.apply(getClient());

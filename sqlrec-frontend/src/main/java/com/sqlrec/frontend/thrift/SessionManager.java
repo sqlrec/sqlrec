@@ -1,8 +1,6 @@
 package com.sqlrec.frontend.thrift;
 
-import com.sqlrec.common.config.Consts;
 import com.sqlrec.common.utils.DataTypeUtils;
-import com.sqlrec.common.internal.utils.MetricsUtils;
 import com.sqlrec.executor.SqlExecutor;
 import com.sqlrec.executor.SqlProcessResult;
 import com.sqlrec.frontend.auth.Authentication;
@@ -52,13 +50,13 @@ public class SessionManager {
     }
 
     /** A registered entry is always present; only remote entries have no local result. */
-    private record OperationEntry(Session session, SqlOperation local) {
+    private record OperationEntry(Session session, SqlOperation local, ThriftMetrics metrics) {
         private static OperationEntry local(Session session, SqlOperation result) {
-            return new OperationEntry(session, result);
+            return new OperationEntry(session, result, new ThriftMetrics("local"));
         }
 
         private static OperationEntry remote(Session session) {
-            return new OperationEntry(session, null);
+            return new OperationEntry(session, null, new ThriftMetrics("gateway"));
         }
 
         private boolean isLocal() {
@@ -67,8 +65,7 @@ public class SessionManager {
     }
 
     public SessionManager() {
-        MetricsUtils.getCompositeMeterRegistry().gauge(Consts.METRICS_SESSION_ACTIVE_COUNT, sessions, Map::size);
-        MetricsUtils.getCompositeMeterRegistry().gauge(Consts.METRICS_OPERATION_ACTIVE_COUNT, operations, Map::size);
+        ThriftMetrics.registerGauges(sessions, operations);
     }
 
     public void startTimeoutChecker() {
@@ -88,6 +85,7 @@ public class SessionManager {
                 // Recheck after acquiring the lock: an in-flight request may have just finished.
                 if (sessions.get(session.id) == session && session.isIdle(timeout)) {
                     try {
+                        ThriftMetrics.sessionExpired();
                         closeSessionLocked(session);
                     } catch (TException e) {
                         logger.warn("Failed to close expired session, sessionGuid: {}", ThriftUtils.safeHandleId(session.id), e);
@@ -120,7 +118,7 @@ public class SessionManager {
         }
         Session session = new Session(id, executor, new GatewayClient(gatewayRequest));
         sessions.put(id, session);
-        MetricsUtils.getCompositeMeterRegistry().counter(Consts.METRICS_SESSION_OPEN_COUNT).increment();
+        ThriftMetrics.sessionOpened();
         logger.info("Local session opened, sessionGuid: {}", ThriftUtils.safeHandleId(id));
 
         TOpenSessionResp response = new TOpenSessionResp(successStatus(), protocol);
@@ -151,7 +149,7 @@ public class SessionManager {
         try {
             return session.gateway.closeSession();
         } finally {
-            MetricsUtils.getCompositeMeterRegistry().counter(Consts.METRICS_SESSION_CLOSE_COUNT).increment();
+            ThriftMetrics.sessionClosed();
             logger.info("Session closed, sessionGuid: {}", ThriftUtils.safeHandleId(session.id));
         }
     }
@@ -225,13 +223,13 @@ public class SessionManager {
 
     private void registerOperation(TOperationHandle handle, OperationEntry entry) {
         operations.put(handle.getOperationId().deepCopy(), entry);
-        MetricsUtils.getCompositeMeterRegistry().counter(Consts.METRICS_OPERATION_OPEN_COUNT).increment();
+        ThriftMetrics.operationOpened();
     }
 
     private void removeOperation(THandleIdentifier id, OperationEntry entry) {
         if (operations.remove(id, entry)) {
             if (entry.isLocal()) entry.local().close();
-            MetricsUtils.getCompositeMeterRegistry().counter(Consts.METRICS_OPERATION_CLOSE_COUNT).increment();
+            entry.metrics().operationClosed();
         }
     }
 
@@ -245,21 +243,24 @@ public class SessionManager {
     }
 
     private TExecuteStatementResp executeInSession(Session session, TExecuteStatementReq request) throws TException {
+        long start = System.nanoTime();
         SqlNode node;
         SqlProcessResult result;
         try {
             node = session.executor.parseStatement(request.getStatement());
             result = session.executor.executeSqlAsync(node, request.getStatement());
         } catch (Exception e) {
+            ThriftMetrics.recordLocalExecution(start, e);
             logger.error("Failed to execute local SQL", e);
             SqlOperation local = new SqlOperation(new SqlProcessResult(), ThriftUtils.getQueryId());
             local.fail(e);
             return localExecuteResponse(session, local);
         }
         if (result != null) {
+            ThriftMetrics.recordLocalExecution(start, null);
             return localExecuteResponse(session, new SqlOperation(result, ThriftUtils.getQueryId()));
         }
-        return executeRemotely(session, request, node);
+        return ThriftMetrics.measureGateway(start, () -> executeRemotely(session, request, node));
     }
 
     private TExecuteStatementResp localExecuteResponse(Session session, SqlOperation local) {
@@ -310,13 +311,16 @@ public class SessionManager {
 
     public TGetOperationStatusResp getOperationStatus(TGetOperationStatusReq request) throws TException {
         OperationEntry entry = requireOperation(request.getOperationHandle().getOperationId());
-        if (!entry.isLocal()) {
-            return entry.session().gateway.getOperationStatus(request);
+        TGetOperationStatusResp response;
+        if (entry.isLocal()) {
+            response = new TGetOperationStatusResp(successStatus());
+            response.setOperationState(entry.local().getState());
+            response.setHasResultSet(true);
+            response.setErrorMessage(entry.local().getMsg());
+        } else {
+            response = entry.session().gateway.getOperationStatus(request);
         }
-        TGetOperationStatusResp response = new TGetOperationStatusResp(successStatus());
-        response.setOperationState(entry.local().getState());
-        response.setHasResultSet(true);
-        response.setErrorMessage(entry.local().getMsg());
+        entry.metrics().observe(response);
         return response;
     }
 
@@ -332,9 +336,11 @@ public class SessionManager {
 
     public TFetchResultsResp fetchResults(TFetchResultsReq request) throws TException {
         OperationEntry entry = requireOperation(request.getOperationHandle().getOperationId());
-        if (!entry.isLocal()) {
-            return entry.session().gateway.fetchResults(request);
-        }
+        return entry.metrics().measureFetch(request, () -> entry.isLocal()
+                ? fetchLocal(entry, request) : entry.session().gateway.fetchResults(request));
+    }
+
+    private TFetchResultsResp fetchLocal(OperationEntry entry, TFetchResultsReq request) {
         TFetchResultsResp response = new TFetchResultsResp(successStatus());
         if (request.getFetchType() != 0) {
             response.setResults(ThriftUtils.convertObjectArrayToTRowSet(null, DataTypeUtils.getStringTypeField("log")));
@@ -357,6 +363,7 @@ public class SessionManager {
         if (entry == null) {
             return new TCancelOperationResp(invalidHandleStatus());
         }
+        entry.metrics().cancelRequested();
         if (!entry.isLocal()) {
             return entry.session().gateway.cancelOperation(request);
         }

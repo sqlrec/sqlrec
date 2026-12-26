@@ -47,6 +47,8 @@ final class PartitionExecutor {
         int size = resolveSize(context);
         // Non-positive SIZE runs once, even for an empty table.
         var partitions = size > 0 ? Lists.partition(rows, size) : List.of(rows);
+        var metrics = new ExecutionMetrics(context);
+        metrics.recordPartitions(partitions.size(), rows.size());
         Map<String, CacheTable> shared = partitions.isEmpty() ? Map.of() : sharedTables(schema, input.name);
         ExecuteContextImpl partitionContext = context.child();
         List<CompletableFuture<List<Object[]>>> futures = new ArrayList<>(partitions.size());
@@ -57,10 +59,11 @@ final class PartitionExecutor {
                 // The local parameter name can differ from the table name seen by Java functions.
                 partitionSchema.add(input.name, CacheTable.fromRows(
                         table.getTableName(), partition, table.getDataFields()));
-                return executePartition(partitionContext.child(partitionSchema), bindable);
+                return metrics.measurePartition(
+                        () -> executePartition(partitionContext.child(partitionSchema), bindable));
             }));
         }
-        return merge(context, partitionContext, futures);
+        return metrics.measureMerge(() -> merge(context, partitionContext, futures, partitions));
     }
 
     private static List<Object[]> executePartition(ExecuteContextImpl child, BindableInterface bindable) {
@@ -78,9 +81,10 @@ final class PartitionExecutor {
     }
 
     private Enumerable<Object[]> merge(
-            ExecuteContext context,
+            ExecuteContextImpl context,
             ExecuteContextImpl partitionContext,
-            List<CompletableFuture<List<Object[]>>> futures
+            List<CompletableFuture<List<Object[]>>> futures,
+            List<List<Object[]>> partitions
     ) {
         boolean ignoreFailures = SqlRecConfigs.IGNORE_PARTITION_EXCEPTION
                 .getValueWithEnvFallback(context.getVariables());
@@ -93,6 +97,7 @@ final class PartitionExecutor {
         }
         List<Object[]> merged = new ArrayList<>();
         List<Throwable> failures = new ArrayList<>();
+        long discardedRows = 0;
 
         for (int i = 0; i < futures.size(); i++) {
             try {
@@ -109,6 +114,7 @@ final class PartitionExecutor {
                     throw new RuntimeException("Partition execution failed", failure);
                 }
                 failures.add(failure);
+                discardedRows += partitions.get(i).size();
                 log.warn("[{}] partition {}/{} execution failed and its result is discarded: {}",
                         context.getLogId(), i + 1, futures.size(), failure.getMessage(), failure);
             }
@@ -121,6 +127,7 @@ final class PartitionExecutor {
             failures.stream().skip(1).forEach(allFailed::addSuppressed);
             throw allFailed;
         }
+        ExecutionMetrics.recordDiscarded(context, failures.size(), discardedRows);
         return Linq4j.asEnumerable(merged);
     }
 

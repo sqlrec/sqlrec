@@ -1,6 +1,5 @@
 package com.sqlrec.runtime;
 
-import com.sqlrec.common.config.Consts;
 import com.sqlrec.common.config.SqlRecConfigs;
 import com.sqlrec.common.runtime.ExecuteContext;
 import com.sqlrec.utils.ExecutorServiceUtils;
@@ -9,7 +8,6 @@ import com.sqlrec.common.internal.utils.TableTextFormatter;
 import com.sqlrec.common.internal.utils.MetricsUtils;
 import com.sqlrec.utils.SchemaUtils;
 import com.sqlrec.utils.TraceUtils;
-import io.micrometer.core.instrument.Tags;
 import io.opentelemetry.api.trace.Span;
 import org.apache.calcite.linq4j.Enumerable;
 import org.apache.calcite.rel.type.RelDataTypeField;
@@ -59,7 +57,7 @@ public class ProxyAllBindable extends ForwardingBindable {
     @Override
     public Enumerable<Object[]> bind(ExecuteContextImpl context) {
         if (context.isCancelled()) {
-            recordCancelled(context, "before_start");
+            ExecutionMetrics.recordCancelledBeforeStart(context, getName());
             throw new RuntimeException("node " + getName() + " execution cancelled before start");
         }
 
@@ -71,6 +69,7 @@ public class ProxyAllBindable extends ForwardingBindable {
         String nodeName = getName();
 
         ExecuteContextImpl traceContext = context.child();
+        traceContext.nodeName = nodeName;
         Span span = TraceUtils.startSpan(traceContext, nodeName);
 
         if (debugPrint) {
@@ -78,17 +77,20 @@ public class ProxyAllBindable extends ForwardingBindable {
         }
 
         Throwable error = null;
+        boolean hasResult = false;
         try {
             Enumerable<Object[]> result;
             if (shouldSkip(context, delegate, delegate.isIgnoreException())) {
                 status = "skipped";
                 result = CacheTableBindable.publishFailure(context, delegate);
             } else {
+                ExecutionMetrics.recordInputs(context, delegate);
                 result = executeWithRecovery(context, traceContext);
             }
             if (context.isCancelled()) {
                 throw new RuntimeException("node " + nodeName + " execution cancelled");
             }
+            hasResult = result != null;
             count = printAndCountResult(context, debugPrint, result);
 
             if (debugPrint) {
@@ -106,27 +108,15 @@ public class ProxyAllBindable extends ForwardingBindable {
                 status = "cancelled";
                 throw propagate(failure);
             }
-            boolean timeout = failure instanceof TimeoutException;
-            status = timeout ? "timeout" : "error";
-            String message = timeout
+            status = MetricsUtils.outcome(failure, false);
+            String message = failure instanceof TimeoutException
                     ? "Node " + nodeName + " execution timeout"
                     : "Node " + nodeName + " execution failed";
             throw new RuntimeException(message, failure);
         } finally {
             long duration = System.nanoTime() - startTime;
             TraceUtils.endSpan(span, logId, TimeUnit.NANOSECONDS.toMillis(duration), count, status, error);
-            Tags tags = MetricsUtils.createTags(context.getVariables(), "name", getName());
-            MetricsUtils.getCompositeMeterRegistry()
-                    .timer(Consts.METRICS_NODE_EXEC_DURATION, tags.and("outcome", status))
-                    .record(duration, TimeUnit.NANOSECONDS);
-            if ("success".equals(status)) {
-                MetricsUtils.getCompositeMeterRegistry()
-                        .summary(Consts.METRICS_NODE_ROWS, tags.and("outcome", status))
-                        .record(count);
-            } else if ("cancelled".equals(status)) {
-                MetricsUtils.getCompositeMeterRegistry()
-                        .counter(Consts.METRICS_NODE_CANCELLED, tags.and("phase", "running")).increment();
-            }
+            ExecutionMetrics.recordNode(context, nodeName, status, duration, count, hasResult);
         }
     }
 
@@ -184,19 +174,8 @@ public class ProxyAllBindable extends ForwardingBindable {
         // Recovery handles this node's interruption; later nodes may block normally.
         Thread.interrupted();
         log.warn("ignore exception when bind cache table {}: {}", cacheTableName, failure.getMessage(), failure);
-        Tags tags = MetricsUtils.createTags(context.getVariables(), "name", getName());
-        MetricsUtils.getCompositeMeterRegistry()
-                .counter(Consts.METRICS_CACHE_TABLE_IGNORE_EXCEPTION, tags)
-                .increment();
-
+        ExecutionMetrics.recordIgnoredFailure(context, getName());
         return CacheTableBindable.publishFailure(context, delegate);
-    }
-
-    private void recordCancelled(ExecuteContext context, String phase) {
-        Tags tags = MetricsUtils.createTags(context.getVariables(), "name", getName(), "phase", phase);
-        MetricsUtils.getCompositeMeterRegistry()
-                .counter(Consts.METRICS_NODE_CANCELLED, tags)
-                .increment();
     }
 
     private boolean isDebugPrintEnabled(ExecuteContext context) {

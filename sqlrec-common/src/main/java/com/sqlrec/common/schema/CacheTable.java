@@ -15,22 +15,33 @@ public class CacheTable extends SqlRecTable implements ScannableTable {
     private final Enumerable<Object[]> enumerable;
     private final List<RelDataTypeField> dataFields;
     private final boolean ready;
+    private final int knownRowCount;
 
     public CacheTable(String tableName, Enumerable<Object[]> enumerable, List<RelDataTypeField> dataFields) {
-        this(tableName, enumerable, dataFields, true);
+        this(tableName, enumerable, dataFields, -1);
+    }
+
+    public CacheTable(String tableName, Enumerable<Object[]> enumerable, List<RelDataTypeField> dataFields, int count) {
+        this(tableName, enumerable, dataFields, true, count);
     }
 
     private CacheTable(String tableName, Enumerable<Object[]> enumerable, List<RelDataTypeField> dataFields,
-            boolean ready) {
+            boolean ready, int count) {
         this.name = tableName;
         this.enumerable = enumerable;
         this.dataFields = dataFields;
         this.ready = ready;
+        this.knownRowCount = count;
     }
 
     /** A failed or skipped branch is empty but distinct from a successful empty result. */
     public static CacheTable failed(String tableName, List<RelDataTypeField> fields) {
-        return new CacheTable(tableName, Linq4j.emptyEnumerable(), fields, false);
+        return new CacheTable(tableName, Linq4j.emptyEnumerable(), fields, false, 0);
+    }
+
+    /** Unknown for arbitrary enumerables. Metrics must never consume a lazy input. */
+    public int getKnownRowCount() {
+        return knownRowCount;
     }
 
     public boolean isReady() {
@@ -44,7 +55,7 @@ public class CacheTable extends SqlRecTable implements ScannableTable {
 
     /** Wraps a list of rows without copying it. */
     public static CacheTable fromRows(String tableName, List<Object[]> rows, List<RelDataTypeField> dataFields) {
-        return new CacheTable(tableName, Linq4j.asEnumerable(rows), dataFields);
+        return new CacheTable(tableName, Linq4j.asEnumerable(rows), dataFields, rows.size());
     }
 
     @Override

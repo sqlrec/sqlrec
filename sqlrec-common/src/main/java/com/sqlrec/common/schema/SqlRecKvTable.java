@@ -162,11 +162,11 @@ public abstract class SqlRecKvTable extends SqlRecTable implements ModifiableTab
             Set<Object> convertedKeySet = RowTransformUtils.convertKeySet(keySet, primaryKeyType);
             totalCount = convertedKeySet.size();
 
-            if (cache == null) {
-                return loadRowsByPrimaryKey(convertedKeySet, primaryKeyType);
-            }
-
-            return cache.getAll(convertedKeySet, keys -> loadRowsByPrimaryKey(keys, primaryKeyType));
+            Map<Object, List<Object[]>> result = cache == null
+                    ? loadRowsByPrimaryKey(convertedKeySet, primaryKeyType)
+                    : cache.getAll(convertedKeySet, keys -> loadRowsByPrimaryKey(keys, primaryKeyType));
+            MetricsUtils.recordPrimaryKeyResult(getTableName(), convertedKeySet, result);
+            return result;
         } catch (Throwable e) {
             log.error("getByPrimaryKey table {} error", getTableName(), e);
             status = MetricsUtils.outcome(e, false);
@@ -179,7 +179,7 @@ public abstract class SqlRecKvTable extends SqlRecTable implements ModifiableTab
 
     private Map<Object, List<Object[]>> loadRowsByPrimaryKey(Set<Object> keys, SqlTypeName primaryKeyType) {
         Map<Object, List<Object[]>> result = RowTransformUtils.convertMapKeys(
-                getByPrimaryKeyImpl(keys), primaryKeyType);
+                MetricsUtils.measurePrimaryKeyLoad(getTableName(), () -> getByPrimaryKeyImpl(keys)), primaryKeyType);
         List<RelDataTypeField> fields = getRowType(new SqlTypeFactoryImpl(RelDataTypeSystem.DEFAULT)).getFieldList();
         for (List<Object[]> rows : result.values()) {
             RowTransformUtils.convertRowTypes(rows, fields);

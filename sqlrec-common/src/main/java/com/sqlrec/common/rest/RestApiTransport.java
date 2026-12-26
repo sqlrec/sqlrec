@@ -2,6 +2,7 @@ package com.sqlrec.common.rest;
 
 import com.sqlrec.common.internal.http.JsonHttpTransport;
 import com.sqlrec.common.internal.utils.JsonUtils;
+import com.sqlrec.common.internal.utils.MetricsUtils;
 import okhttp3.Credentials;
 import okhttp3.OkHttpClient;
 
@@ -31,7 +32,9 @@ final class RestApiTransport {
             throw new IllegalArgumentException("url is null or empty");
         }
         try {
-            String body = JsonHttpTransport.post(client, url, JsonUtils.toJson(request), authorization);
+            String json = JsonUtils.toJson(request);
+            String body = JsonHttpTransport.post(client, url, json, authorization);
+            MetricsUtils.recordServiceBytes("sqlrec", json, body);
             T response = JsonUtils.fromJson(body, responseType);
             return response != null ? response : emptyResponse.get();
         } catch (IOException e) {

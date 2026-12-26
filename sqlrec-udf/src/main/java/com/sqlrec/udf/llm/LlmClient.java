@@ -5,6 +5,7 @@ import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParseException;
 import com.google.gson.JsonParser;
+import com.sqlrec.common.internal.utils.MetricsUtils;
 
 import java.net.URI;
 import java.net.http.HttpClient;
@@ -46,7 +47,11 @@ public final class LlmClient {
         body.addProperty("input", text);
         body.addProperty("encoding_format", "float");
         URI uri = endpoint(endpoint, apiKey);
-        JsonObject result = post(uri, apiKey, body, options);
+        return MetricsUtils.measureService("embedding",
+                () -> textVector(post(uri, apiKey, body, options, "embedding"), options));
+    }
+
+    private static List<Double> textVector(JsonObject result, LlmOptions options) {
         JsonArray data = array(result.get("data"));
         if (data.size() != 1) {
             throw invalidResponse();
@@ -72,7 +77,11 @@ public final class LlmClient {
         body.addProperty("n", 1);
         body.addProperty("store", false);
         URI uri = endpoint(endpoint, apiKey);
-        JsonObject result = post(uri, apiKey, body, options);
+        return MetricsUtils.measureService("llm",
+                () -> completion(post(uri, apiKey, body, options, "llm")));
+    }
+
+    private static String completion(JsonObject result) {
         JsonArray choices = array(result.get("choices"));
         if (choices.size() != 1) {
             throw invalidResponse();
@@ -119,8 +128,10 @@ public final class LlmClient {
         body.add("input", inputs);
         body.addProperty("encoding_format", "float");
         URI uri = endpoint(endpoint, apiKey);
-        JsonObject result = post(uri, apiKey, body, options);
-        return vector(object(result.get("data")).get("embedding"), options);
+        return MetricsUtils.measureService("embedding", () -> {
+            JsonObject result = post(uri, apiKey, body, options, "embedding");
+            return vector(object(result.get("data")).get("embedding"), options);
+        });
     }
 
     private static JsonObject body(String model, LlmOptions options) {
@@ -154,13 +165,14 @@ public final class LlmClient {
         }
     }
 
-    private static JsonObject post(URI uri, String apiKey, JsonObject body, LlmOptions options) {
+    private static JsonObject post(URI uri, String apiKey, JsonObject body, LlmOptions options, String type) {
         long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(options.timeoutMs);
+        String json = body.toString();
         HttpRequest.Builder builder = HttpRequest.newBuilder(uri)
                 .timeout(Duration.ofMillis(options.timeoutMs))
                 .header("Content-Type", "application/json; charset=utf-8")
                 .header("Accept", "application/json")
-                .POST(HttpRequest.BodyPublishers.ofString(body.toString(), StandardCharsets.UTF_8));
+                .POST(HttpRequest.BodyPublishers.ofString(json, StandardCharsets.UTF_8));
         if ("http".equalsIgnoreCase(uri.getScheme())) {
             // Uvicorn's httptools parser can discard the POST body on an h2c upgrade.
             builder.version(HttpClient.Version.HTTP_1_1);
@@ -178,15 +190,16 @@ public final class LlmClient {
             pending = Transport.CLIENT.sendAsync(builder.build(),
                     HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
             HttpResponse<String> response = pending.get(remaining(deadline), TimeUnit.NANOSECONDS);
+            MetricsUtils.recordServiceBytes(type, json, response.body());
             return parseResponse(response);
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             throw new RuntimeException("LLM request interrupted");
         } catch (TimeoutException e) {
-            throw new RuntimeException("LLM request timed out");
+            throw new RuntimeException("LLM request timed out", new TimeoutException());
         } catch (ExecutionException e) {
             if (e.getCause() instanceof HttpTimeoutException) {
-                throw new RuntimeException("LLM request timed out");
+                throw new RuntimeException("LLM request timed out", new TimeoutException());
             }
             throw new RuntimeException("LLM HTTP transport failed");
         } finally {

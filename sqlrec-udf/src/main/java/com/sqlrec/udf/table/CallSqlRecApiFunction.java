@@ -1,5 +1,6 @@
 package com.sqlrec.udf.table;
 
+import com.sqlrec.common.internal.utils.MetricsUtils;
 import com.sqlrec.common.rest.ExecuteData;
 import com.sqlrec.common.rest.SqlRecApiClient;
 import com.sqlrec.common.runtime.ReadonlyContext;
@@ -56,8 +57,11 @@ public class CallSqlRecApiFunction {
                     rows == null ? List.of() : rows, table.getDataFields()));
         }
 
-        ExecuteData response = client.call(
-                url, inputs, context.getVariables());
+        return MetricsUtils.measureSqlRecApi(inputs,
+                () -> decode(client.call(url, inputs, context.getVariables())), CacheTable::getKnownRowCount);
+    }
+
+    private static CacheTable decode(ExecuteData response) {
         List<Map<String, Object>> dataRows = response.getData();
 
         String msg = response.getMsg();

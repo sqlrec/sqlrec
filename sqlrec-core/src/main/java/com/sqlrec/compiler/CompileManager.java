@@ -63,7 +63,8 @@ public class CompileManager {
             return Optional.empty();
         }
 
-        BindableInterface bindable = compileRawSql(node, schema, defaultSchema, originalSql);
+        BindableInterface bindable = ExecutionMetrics.measureCompile("statement",
+                () -> compileRawSql(node, schema, defaultSchema, originalSql));
         String table = bindable.getCacheTableName();
         bindable.setName(StringUtils.isNotEmpty(table)
                 ? table : SqlStatementUtils.firstWord(originalSql).toLowerCase(Locale.ROOT));
@@ -174,6 +175,7 @@ public class CompileManager {
     public SqlFunctionBindable findSqlFunction(String functionName) throws Exception {
         String name = ResourceNames.normalize(functionName);
         SqlFunctionBindable cached = functionCache.getIfPresent(name);
+        ExecutionMetrics.recordFunctionLookup(cached != null);
         if (cached == null) {
             return compileStoredSqlFunction(name);
         }
@@ -202,6 +204,11 @@ public class CompileManager {
             String functionName,
             List<String> sqlList
     ) throws Exception {
+        return ExecutionMetrics.measureCompile("function",
+                () -> compileFunction(functionName, sqlList));
+    }
+
+    private SqlFunctionBindable compileFunction(String functionName, List<String> sqlList) throws Exception {
         if (compilingSqlFunctions.contains(functionName)) {
             throw new Exception("circular dependency: " + functionName + " trace: "
                     + String.join("->", compilingSqlFunctions));

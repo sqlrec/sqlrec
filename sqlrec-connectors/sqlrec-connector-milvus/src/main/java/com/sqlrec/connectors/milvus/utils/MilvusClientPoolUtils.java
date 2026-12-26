@@ -1,5 +1,6 @@
 package com.sqlrec.connectors.milvus.utils;
 
+import com.sqlrec.common.internal.utils.MetricsUtils;
 import com.sqlrec.connectors.milvus.config.MilvusConfig;
 import io.grpc.Status;
 import io.grpc.StatusRuntimeException;
@@ -35,16 +36,21 @@ public final class MilvusClientPoolUtils {
             MilvusClientV2Pool pool = getOrCreatePool(key, config);
             MilvusClientV2 client = null;
             try {
-                client = pool.getClient(key);
-                if (client == null) {
-                    throw new IllegalStateException("Failed to get Milvus client from pool after timeout");
-                }
+                client = MetricsUtils.measurePoolAcquire("milvus", () -> {
+                    MilvusClientV2 borrowed = pool.getClient(key);
+                    if (borrowed == null) {
+                        throw new IllegalStateException("Failed to get Milvus client from pool after timeout",
+                                new java.util.concurrent.TimeoutException());
+                    }
+                    return borrowed;
+                });
                 return action.apply(client);
             } catch (RuntimeException e) {
                 boolean poolRetiredDuringBorrow = client == null && !isCurrentPool(key, pool);
                 if (attempt != 0 || (!isConnectionFailure(e) && !poolRetiredDuringBorrow)) {
                     throw e;
                 }
+                MetricsUtils.recordRetry("milvus");
                 logger.warn("Retrying Milvus operation with a fresh or replacement pool: {}", e.getMessage());
                 invalidatePool(key, pool);
             } finally {

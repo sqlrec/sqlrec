@@ -1,8 +1,11 @@
 package com.sqlrec.connectors.jdbc.utils;
 
+import com.sqlrec.common.config.Consts;
+import com.sqlrec.common.internal.utils.MetricsUtils;
 import com.sqlrec.connectors.jdbc.config.JdbcConfig;
 import com.zaxxer.hikari.HikariConfig;
 import com.zaxxer.hikari.HikariDataSource;
+import io.micrometer.core.instrument.Tags;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -20,10 +23,21 @@ public final class JdbcDataSourceUtils {
     private static final Map<List<Object>, HikariDataSource> dataSources = new ConcurrentHashMap<>();
 
     static {
+        registerPoolMetrics();
         Runtime.getRuntime().addShutdownHook(new Thread(JdbcDataSourceUtils::closeAll, "JdbcHandler-shutdown"));
     }
 
     private JdbcDataSourceUtils() {
+    }
+
+    private static void registerPoolMetrics() {
+        var registry = MetricsUtils.getCompositeMeterRegistry();
+        registry.gauge(Consts.METRICS_JDBC_POOL_CONNECTIONS, Tags.of("state", "active"), dataSources,
+                pools -> pools.values().stream().mapToInt(pool -> pool.getHikariPoolMXBean().getActiveConnections()).sum());
+        registry.gauge(Consts.METRICS_JDBC_POOL_CONNECTIONS, Tags.of("state", "idle"), dataSources,
+                pools -> pools.values().stream().mapToInt(pool -> pool.getHikariPoolMXBean().getIdleConnections()).sum());
+        registry.gauge(Consts.METRICS_JDBC_POOL_PENDING, dataSources, pools -> pools.values().stream()
+                .mapToInt(pool -> pool.getHikariPoolMXBean().getThreadsAwaitingConnection()).sum());
     }
 
     public static HikariDataSource getOrCreate(JdbcConfig jdbcConfig) {

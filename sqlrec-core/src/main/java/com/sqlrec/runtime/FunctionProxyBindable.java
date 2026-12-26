@@ -78,7 +78,9 @@ public class FunctionProxyBindable extends ForwardingBindable {
         BindableInterface targetBindable = resolveBindable(context);
 
         if (call.isAsync()) {
-            ExecutorServiceUtils.submit(() -> executeTarget(targetBindable, context));
+            var metrics = new ExecutionMetrics(context);
+            ExecutorServiceUtils.submit(() -> metrics.measureAsync(() -> executeTarget(targetBindable, context)));
+            metrics.recordAsyncSubmitted();
             return null;
         }
         return executeTarget(targetBindable, context);
@@ -98,9 +100,11 @@ public class FunctionProxyBindable extends ForwardingBindable {
 
         String functionName = resolveFunctionName(context);
         try {
-            return FunctionBindableFactory.createByName(
+            BindableInterface target = FunctionBindableFactory.createByName(
                     functionName, context.getSchema(), call.getInputTableList(), declaredReturnFields, new CompileManager()
             );
+            ExecutionMetrics.recordDynamicCall(context, functionName);
+            return target;
         } catch (Exception e) {
             throw new RuntimeException(e);
         }

@@ -5,9 +5,7 @@ import com.sqlrec.common.rest.RequestData;
 import com.sqlrec.common.schema.CacheTable;
 import com.sqlrec.common.utils.RowTransformUtils;
 import com.sqlrec.common.internal.utils.ResourceNames;
-import com.sqlrec.common.config.Consts;
 import com.sqlrec.common.config.SqlRecConfigs;
-import com.sqlrec.common.internal.utils.MetricsUtils;
 import com.sqlrec.compiler.CompileManager;
 import com.sqlrec.compiler.SqlApiCache;
 import com.sqlrec.entity.SqlApi;
@@ -27,7 +25,6 @@ import org.slf4j.LoggerFactory;
 
 import java.util.List;
 import java.util.Map;
-import java.util.concurrent.TimeUnit;
 
 public class RestFunctionExecutor {
     private static final Logger logger = LoggerFactory.getLogger(RestFunctionExecutor.class);
@@ -36,16 +33,21 @@ public class RestFunctionExecutor {
         if (StringUtils.isBlank(apiName)) {
             throw new IllegalArgumentException("API name is required");
         }
-        apiName = ResourceNames.normalize(apiName);
-
-        RequestData request = RestUtils.parseRequestData(requestBody,
-                "request body is required; expected a JSON object", "request body must be a JSON object");
-        SqlFunctionBindable function = findFunction(apiName);
-        CalciteSchema schema = CalciteSchemaFactory.createCalciteSchema();
-        addTableToSchema(schema, function, request.getData());
-
-        ExecuteContextImpl context = createExecuteContext(request, schema);
-        return executeFunction(apiName, function, context);
+        String name = ResourceNames.normalize(apiName);
+        RequestData request = RestMetrics.prepare("parse",
+                () -> RestUtils.parseRequestData(requestBody, "request body is required; expected a JSON object",
+                        "request body must be a JSON object"));
+        SqlFunctionBindable function = RestMetrics.prepare("lookup", () -> findFunction(name));
+        ExecuteContextImpl context = RestMetrics.prepare("input", name, request.getParams(),
+                () -> createExecuteContext(request, function, name));
+        try {
+            return RestMetrics.measureApi(name, context, () -> executeFunction(name, function, context));
+        } catch (Exception e) {
+            logger.error("execute function error", e);
+            context.cancel();
+            throw new RuntimeException("failed to execute API '" + name + "': "
+                    + RestUtils.errorMessage(e, "function execution failed"), e);
+        }
     }
 
     private static SqlFunctionBindable findFunction(String apiName) throws Exception {
@@ -58,7 +60,10 @@ public class RestFunctionExecutor {
         return function;
     }
 
-    private static ExecuteContextImpl createExecuteContext(RequestData request, CalciteSchema schema) {
+    private static ExecuteContextImpl createExecuteContext(RequestData request, SqlFunctionBindable function,
+                                                         String api) throws Exception {
+        CalciteSchema schema = CalciteSchemaFactory.createCalciteSchema();
+        addTableToSchema(schema, function, request, api);
         ExecuteContextImpl context = new ExecuteContextImpl(schema);
         if (request.getParams() != null) {
             request.getParams().forEach(context::setVariable);
@@ -69,40 +74,23 @@ public class RestFunctionExecutor {
     private static ExecuteData executeFunction(
             String apiName, SqlFunctionBindable function, ExecuteContextImpl context) {
         ExecuteData result = new ExecuteData();
-        long start = System.nanoTime();
-        String outcome = "success";
-        try {
-            BindableInterface bindable = ProxyAllBindable.wrap(function);
-            Enumerable<Object[]> rows = bindable.bind(context);
-            if (SqlRecConfigs.EXECUTE_RESULT_INCLUDE_PARAMS.getValue()) {
-                result.setParams(context.getVariables());
-            }
-            if (rows != null) {
-                result.setData(RestUtils.functionRows(rows, bindable.getReturnDataFields()));
-            } else {
-                result.setMsg("API '" + apiName + "' returned no result");
-            }
-        } catch (Exception e) {
-            outcome = MetricsUtils.outcome(e, context.isCancelled());
-            logger.error("execute function error", e);
-            context.cancel();
-            throw new RuntimeException("failed to execute API '" + apiName + "': "
-                    + RestUtils.errorMessage(e, "function execution failed"), e);
-        } catch (Error e) {
-            outcome = "error";
-            throw e;
-        } finally {
-            MetricsUtils.getCompositeMeterRegistry()
-                    .timer(Consts.METRICS_API_EXECUTION_DURATION,
-                            MetricsUtils.createTags(context.getVariables(), "api", apiName, "outcome", outcome))
-                    .record(System.nanoTime() - start, TimeUnit.NANOSECONDS);
+        BindableInterface bindable = ProxyAllBindable.wrap(function);
+        Enumerable<Object[]> rows = bindable.bind(context);
+        if (SqlRecConfigs.EXECUTE_RESULT_INCLUDE_PARAMS.getValue()) {
+            result.setParams(context.getVariables());
+        }
+        if (rows != null) {
+            result.setData(RestUtils.functionRows(rows, bindable.getReturnDataFields()));
+        } else {
+            result.setMsg("API '" + apiName + "' returned no result");
         }
         return result;
     }
 
     private static void addTableToSchema(
             CalciteSchema schema, SqlFunctionBindable sqlFunctionBindable,
-            Map<String, List<Map<String, Object>>> params) throws Exception {
+            RequestData request, String api) throws Exception {
+        var params = request.getData();
         for (InputTable input : sqlFunctionBindable.getInputTables()) {
             String tableName = input.name();
             List<RelDataTypeField> dataFields = input.fields();
@@ -117,8 +105,9 @@ public class RestFunctionExecutor {
             }
 
             Enumerable<Object[]> enumerable = RowTransformUtils.convertDataToEnumerable(rows, dataFields);
-            CacheTable cacheTable = new CacheTable(tableName, enumerable, dataFields);
+            CacheTable cacheTable = new CacheTable(tableName, enumerable, dataFields, rows.size());
             schema.add(tableName, cacheTable);
+            RestMetrics.recordInput(request.getParams(), api, tableName, rows.size());
         }
     }
 }

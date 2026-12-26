@@ -8,6 +8,7 @@ import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Iterator;
 import java.util.List;
+import java.util.function.BooleanSupplier;
 
 public abstract class SqlRecCollection implements Collection<Object[]> {
     private static final Logger log = LoggerFactory.getLogger(SqlRecCollection.class);
@@ -44,20 +45,12 @@ public abstract class SqlRecCollection implements Collection<Object[]> {
         if (oldRows.size() != newRows.size()) {
             throw new IllegalArgumentException("UPDATE row counts do not match");
         }
-        long startTime = System.nanoTime();
-        String status = "success";
-        try {
+        return write("update", true, newRows.size(), () -> {
             int updated = replaceAllImpl(oldRows, newRows, updateIndexes);
             size += updated;
             invalidateUpdateCache(oldRows, newRows);
             return updated > 0;
-        } catch (Throwable e) {
-            log.error("replaceAll in table {} error", tableName, e);
-            status = MetricsUtils.outcome(e, false);
-            throw e;
-        } finally {
-            recordDuration("update", "true", status, startTime);
-        }
+        });
     }
 
     /** Invalidates the cache entries for the old and new rows of an UPDATE. */
@@ -91,8 +84,13 @@ public abstract class SqlRecCollection implements Collection<Object[]> {
         return modified;
     }
 
-    private void recordDuration(String operation, String batch, String status, long startTime) {
-        MetricsUtils.recordTableWrite(tableName, operation, batch, status, System.nanoTime() - startTime);
+    private boolean write(String operation, boolean batch, int requested, BooleanSupplier action) {
+        try {
+            return MetricsUtils.measureTableWrite(tableName, operation, batch, requested, () -> size, action);
+        } catch (Throwable failure) {
+            log.error("{} in table {} error", operation, tableName, failure);
+            throw failure;
+        }
     }
 
     private void invalidateCacheIfNeeded(Object[] row) {
@@ -137,23 +135,14 @@ public abstract class SqlRecCollection implements Collection<Object[]> {
 
     @Override
     public boolean add(Object[] objects) {
-        long startTime = System.nanoTime();
-        String status = "success";
-
-        try {
+        return write("insert", false, 1, () -> {
             boolean result = addImpl(objects);
             if (result) {
                 size += 1;
             }
             invalidateCacheIfNeeded(objects);
             return result;
-        } catch (Throwable e) {
-            log.error("add to table {} error", tableName, e);
-            status = MetricsUtils.outcome(e, false);
-            throw e;
-        } finally {
-            recordDuration("insert", "false", status, startTime);
-        }
+        });
     }
 
     @Override
@@ -162,10 +151,7 @@ public abstract class SqlRecCollection implements Collection<Object[]> {
             throw new RuntimeException("SqlRecCollection only support Object[]");
         }
 
-        long startTime = System.nanoTime();
-        String status = "success";
-
-        try {
+        return write("delete", false, 1, () -> {
             boolean result = removeImpl((Object[]) o);
             // Keep the counter monotonic. Calcite compares the collection size before and
             // after TableModify; decrementing from the operation-local zero baseline would
@@ -175,13 +161,7 @@ public abstract class SqlRecCollection implements Collection<Object[]> {
             }
             invalidateCacheIfNeeded((Object[]) o);
             return result;
-        } catch (Throwable e) {
-            log.error("remove from table {} error", tableName, e);
-            status = MetricsUtils.outcome(e, false);
-            throw e;
-        } finally {
-            recordDuration("delete", "false", status, startTime);
-        }
+        });
     }
 
     @Override
@@ -191,10 +171,7 @@ public abstract class SqlRecCollection implements Collection<Object[]> {
 
     @Override
     public boolean addAll(Collection<? extends Object[]> c) {
-        long startTime = System.nanoTime();
-        String status = "success";
-
-        try {
+        return write("insert", true, c.size(), () -> {
             boolean result = addAllImpl(c);
             if (result) {
                 // A successful batch is counted as accepted rows. Individual remote
@@ -205,13 +182,7 @@ public abstract class SqlRecCollection implements Collection<Object[]> {
                 invalidateCacheIfNeeded(row);
             }
             return result;
-        } catch (Throwable e) {
-            log.error("addAll to table {} error", tableName, e);
-            status = MetricsUtils.outcome(e, false);
-            throw e;
-        } finally {
-            recordDuration("insert", "true", status, startTime);
-        }
+        });
     }
 
     @Override
@@ -222,10 +193,7 @@ public abstract class SqlRecCollection implements Collection<Object[]> {
             }
         }
 
-        long startTime = System.nanoTime();
-        String status = "success";
-
-        try {
+        return write("delete", true, c.size(), () -> {
             boolean result = removeAllImpl(c);
             if (result) {
                 // A successful batch is counted as accepted rows. The counter remains
@@ -236,13 +204,7 @@ public abstract class SqlRecCollection implements Collection<Object[]> {
                 invalidateCacheIfNeeded((Object[]) o);
             }
             return result;
-        } catch (Throwable e) {
-            log.error("removeAll from table {} error", tableName, e);
-            status = MetricsUtils.outcome(e, false);
-            throw e;
-        } finally {
-            recordDuration("delete", "true", status, startTime);
-        }
+        });
     }
 
     @Override

@@ -1,5 +1,6 @@
 package com.sqlrec.connectors.jdbc.handler;
 
+import com.sqlrec.common.internal.utils.MetricsUtils;
 import com.sqlrec.common.schema.FieldSchema;
 import com.sqlrec.common.utils.CalciteValueUtils;
 import com.sqlrec.common.utils.DataTypeUtils;
@@ -161,6 +162,7 @@ public class JdbcHandler {
                     counts = statement.executeBatch();
                 }
                 connection.commit();
+                MetricsUtils.recordJdbcAffected(jdbcConfig.tableName, counts);
                 return counts;
             } catch (SQLException | RuntimeException failure) {
                 try {
@@ -205,7 +207,7 @@ public class JdbcHandler {
         try (Connection conn = getConnection();
              PreparedStatement stmt = conn.prepareStatement(statement.getSql())) {
             statement.bindTo(stmt);
-            stmt.executeUpdate();
+            MetricsUtils.recordJdbcAffected(jdbcConfig.tableName, stmt.executeUpdate());
         } catch (SQLException e) {
             throw new RuntimeException(errorMessage, e);
         }
@@ -237,6 +239,7 @@ public class JdbcHandler {
         if (arrayColumn != null) {
             throw new UnsupportedOperationException("JDBC does not support ARRAY columns: " + arrayColumn);
         }
-        return JdbcDataSourceUtils.getOrCreate(jdbcConfig).getConnection();
+        return MetricsUtils.measurePoolAcquire("jdbc",
+                () -> JdbcDataSourceUtils.getOrCreate(jdbcConfig).getConnection());
     }
 }

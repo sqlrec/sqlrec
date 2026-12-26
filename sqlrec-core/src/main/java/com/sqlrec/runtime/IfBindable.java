@@ -1,11 +1,7 @@
 package com.sqlrec.runtime;
 
-import com.sqlrec.common.config.Consts;
-import com.sqlrec.common.runtime.ExecuteContext;
 import com.sqlrec.utils.ExecutorServiceUtils;
 import com.sqlrec.common.utils.DataTypeUtils;
-import com.sqlrec.common.internal.utils.MetricsUtils;
-import io.micrometer.core.instrument.Tags;
 import org.apache.calcite.linq4j.Enumerable;
 import org.apache.calcite.linq4j.Linq4j;
 import org.apache.calcite.rel.type.RelDataTypeField;
@@ -141,10 +137,7 @@ public class IfBindable extends BindableInterface {
         boolean matched = Boolean.TRUE.equals(value);
         BindableInterface selectedClause = matched ? thenClause : elseClause;
 
-        Tags tags = MetricsUtils.createTags(context.getVariables(), "name", getName(), "branch", matched ? "then" : "else");
-        MetricsUtils.getCompositeMeterRegistry()
-                .counter(Consts.METRICS_IF_CACHE_BRANCH, tags)
-                .increment();
+        ExecutionMetrics.recordBranch(context, getName(), matched);
 
         if (selectedClause != null) {
             return bindSelectedClause(context, selectedClause);
@@ -159,6 +152,7 @@ public class IfBindable extends BindableInterface {
 
     private Enumerable<Object[]> bindSelectedClause(ExecuteContextImpl context, BindableInterface clause) {
         if (ProxyAllBindable.shouldSkip(context, clause, isIgnoreException())) {
+            ExecutionMetrics.recordBranchSkipped(context, getName());
             return CacheTableBindable.publishFailure(context, this);
         }
         return clause.bind(context);
@@ -171,8 +165,7 @@ public class IfBindable extends BindableInterface {
 
         long timeout = number.longValue();
         if (timeout <= 0 || ProxyAllBindable.shouldSkip(context, thenClause, isIgnoreException())) {
-            recordTimeinOutcome(context, "direct");
-            return bindSelectedClause(context, elseClause);
+            return fallback(context, timeout <= 0 ? "direct" : "dependency_failed");
         }
         return executeThen(context, timeout);
     }
@@ -197,26 +190,28 @@ public class IfBindable extends BindableInterface {
             }
             if (waitingTimedOut) {
                 log.warn("thenClause execution timeout after {}ms, falling back to elseClause", timeout);
-                recordTimeinOutcome(context, "timeout");
             } else {
                 log.error("Error executing thenClause, falling back to elseClause", cause);
-                recordTimeinOutcome(context, "error");
             }
             // ELSE starts after the failed THEN's interruption has been handled.
             Thread.interrupted();
-            return bindSelectedClause(context, elseClause);
+            return fallback(context, waitingTimedOut ? "timeout" : "error");
         }
 
-        recordTimeinOutcome(context, "primary_success");
+        ExecutionMetrics.recordTimein(context, getName(), "primary_success");
         if (containsReturn) {
             context.commitFunctionReturnFrom(thenContext);
         }
         return result;
     }
 
-    private void recordTimeinOutcome(ExecuteContext context, String reason) {
-        Tags tags = MetricsUtils.createTags(context.getVariables(), "name", getName(), "reason", reason);
-        MetricsUtils.getCompositeMeterRegistry().counter(Consts.METRICS_IF_TIMEIN_OUTCOME, tags).increment();
+    private Enumerable<Object[]> fallback(ExecuteContextImpl context, String reason) {
+        ExecutionMetrics.recordTimein(context, getName(), reason);
+        if (ProxyAllBindable.shouldSkip(context, elseClause, isIgnoreException())) {
+            ExecutionMetrics.recordFallbackSkipped(context, getName(), reason);
+            return CacheTableBindable.publishFailure(context, this);
+        }
+        return ExecutionMetrics.measureFallback(context, getName(), reason, () -> elseClause.bind(context));
     }
 
     @Override

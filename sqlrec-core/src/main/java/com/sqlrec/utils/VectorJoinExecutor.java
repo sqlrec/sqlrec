@@ -6,6 +6,7 @@ import com.sqlrec.common.schema.VectorSearchRequest;
 import com.sqlrec.common.schema.VectorSearchResult;
 import com.sqlrec.common.schema.VectorSearchable;
 import com.sqlrec.common.utils.VectorMathUtils;
+import com.sqlrec.runtime.ExecutionMetrics;
 import org.apache.calcite.linq4j.Enumerable;
 import org.apache.calcite.linq4j.Linq4j;
 import org.apache.calcite.rex.RexNode;
@@ -101,6 +102,7 @@ public final class VectorJoinExecutor {
             if (!KvJoinUtils.canIgnoreJoinFailure(dataContext, e)) {
                 throw e;
             }
+            ExecutionMetrics.recordJoinFallback(rightTable.getTableName(), "vector", "empty", 1, 0);
             log.warn("Failed to execute vector lookup for one left row", e);
             return Linq4j.emptyEnumerable();
         }
