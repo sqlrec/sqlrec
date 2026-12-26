@@ -52,10 +52,18 @@ kubectl -n sqlrec get secret prometheus-grafana \
 
 | 想看什么 | 面板 |
 | --- | --- |
-| API 请求耗时、速率、状态、队列 | Service overview、API and SQL outcomes |
-| 节点耗时、状态、输出行数和降级 | Node execution |
-| 表查询、写入 QPS 与失败率、缓存命中与容量 | Tables |
-| 函数刷新、会话/句柄、特征覆盖 | Control plane and feature quality |
+| 抓取状态、指标注册失败 | Service overview |
+| HTTP 排队、请求耗时、拒绝和响应写入失败 | HTTP and business executor |
+| API 准备耗时、执行结果、输入输出行数和 SQL 状态 | API and SQL outcomes |
+| 节点等待、执行耗时、空结果和分支降级 | Node execution、IF and TIMEIN branches |
+| 动态调用目标分布、编译耗时和函数缓存 | Functions — dynamic CALL, compilation and cache |
+| 分区丢弃、异步提交与执行结果 | Partition execution、Asynchronous execution |
+| 表查询、缓存、写入和 JOIN 降级 | Table reads、Table cache、Table writes、JOIN recovery |
+| 外部服务调用、连接池和重试 | External services、Backend pools and retries |
+| Thrift 会话、操作状态、结果拉取 | Thrift sessions and operations |
+| 特征覆盖率和空批次 | Feature quality |
+
+从 **IF and TIMEIN branches** 开始的分组默认折叠，点击分组标题即可展开。查看动态调用分布时，在顶部用 `Node` 选择调用节点。**Dynamic calls/s by target** 展示每个目标函数的调用速率，**Dynamic call share by target** 展示该目标在同一节点全部动态调用中的占比。每次动态 CALL 在目标解析和校验成功后计一次，分区数量不影响计数。
 
 **SQLRec JVM** 默认展示内存、当前线程数、文件描述符等总用量；CPU 展示实例平均值和最高值，堆展示整体使用率和单实例最高使用率，FD 使用率及 GC 暂停占比展示单实例最高值。平均暂停按总耗时/总次数计算，最长暂停取最大值。内存池、线程状态等语义维度保留；uptime、历史线程峰值、类数和系统负载放在默认折叠的 Instance details 中，选择实例后展开查看。虚拟线程 scheduler Gauge 需要 Java 24+，FD 指标取决于平台；GC 事件发生前部分指标可能不存在。仓库未配置业务 SLO 告警规则。
 
@@ -172,13 +180,13 @@ sum by (name) (rate(sqlrec_node_exec_duration_seconds_count[5m]))
 指标口径：
 
 - HTTP 的 `path` 保留去掉查询参数的 API 路径，UI 和未知路径按类别归组。HTTP 耗时不含进入处理逻辑前的排队时间，也不等于客户端完整往返时间；进入处理逻辑前被拒绝的请求不计入。
-- API 结果使用 `sqlrec_api_execution_duration_seconds_*`；SQL 结果使用 `sqlrec_sql_execution_duration_seconds_*`，可发现 HTTP 200 响应内的 SQL 失败。
+- `sqlrec_api_completion_total` 包含准备阶段失败，查找 API 成功前的失败归入 `unknown`。`sqlrec_api_execution_duration_seconds_*` 只统计进入执行阶段的请求。`sqlrec_sql_execution_duration_seconds_*` 可用于发现 HTTP 200 响应内的 SQL 失败。
 - 节点和表通过 `outcome` 标记执行结果；节点的取消事件计数与耗时指标中的取消次数有重叠，不能相加。
 - 表缓存使用 `cache_gets_total{result="hit|miss"}`、`cache_size`、`cache_evictions_total`。容量是条目数而非字节；缓存重建后累计计数重新开始。UI 节点均值为当前进程成功执行的历史平均值。
 
 ### 业务标签
 
-在服务进程中设置 `METRICS_TAG_KEYS=scene,experiment` 并重启，再通过 API `params` 或 SQL `SET` 传入对应变量。API、SQL、节点、分支降级及特征指标支持这些标签；HTTP 和表指标不继承它们。
+在服务进程中设置 `METRICS_TAG_KEYS=scene,experiment` 并重启，再通过 API `params` 或 SQL `SET` 传入对应变量。业务筛选适用于 API 执行和结果、SQL、节点、分支、分区、异步及特征指标。API 准备耗时和并发数、动态 CALL 目标分布、HTTP 和表指标不继承这些标签。
 
 键须为合法的 Prometheus 标签名。缺失或空白值记为空标签，与系统标签重名时系统标签优先；请求不能改变配置的键列表。值按原样记录，不限制取值数量，宜使用场景名等有限集合，避免每请求唯一的 ID。
 

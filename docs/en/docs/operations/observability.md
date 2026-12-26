@@ -52,10 +52,18 @@ Both Grafana dashboards aggregate all instances in the selected scope by default
 
 | What to inspect | Panels |
 | --- | --- |
-| API latency, request rate, and status codes | Service overview, API and SQL outcomes |
-| Node duration, success/error rates, and output counts | Node execution |
-| Table queries, write QPS and failure ratios, and caches | Tables |
-| SQL definition updates, active sessions, and operations | Control plane and feature quality |
+| Scrape health and metric registration failures | Service overview |
+| HTTP queue wait, latency, rejections and response write failures | HTTP and business executor |
+| API preparation, results, input and output rows, SQL outcomes | API and SQL outcomes |
+| Node wait time, latency, empty results and fallbacks | Node execution, IF and TIMEIN branches |
+| Dynamic call targets, compilation and function cache | Functions — dynamic CALL, compilation and cache |
+| Discarded partitions, async submissions and completions | Partition execution, Asynchronous execution |
+| Table queries, cache, writes and JOIN fallbacks | Table reads, Table cache, Table writes, JOIN recovery |
+| External calls, connection pools and retries | External services, Backend pools and retries |
+| Thrift sessions, operation outcomes and fetches | Thrift sessions and operations |
+| Feature coverage and empty batches | Feature quality |
+
+Rows starting with **IF and TIMEIN branches** are collapsed by default. Click a row title to expand it. To inspect dynamic calls, select the calling node with the `Node` filter. **Dynamic calls/s by target** shows the rate for each target function. **Dynamic call share by target** divides that rate by the total dynamic call rate for the same node. Each dynamic CALL counts once after the target resolves and passes validation, regardless of partition count.
 
 The **SQLRec JVM** dashboard defaults to total memory, current threads and open file descriptors. CPU shows instance averages and maxima; heap utilization shows overall capacity-weighted usage and the highest instance usage. FD utilization and GC pause fraction show the highest instance value. Mean GC pause uses total duration / total collection count; maximum pauses use the maximum. Memory-pool and thread-state dimensions remain. Uptime, historical thread peaks, loaded classes and system load are in the collapsed Instance details section; select an instance before expanding it. Scheduler gauges require Java 24+, FD metrics are platform-dependent, and some GC metrics appear only after an event. Business SLO alert rules are not configured.
 
@@ -172,13 +180,13 @@ sum by (name) (rate(sqlrec_node_exec_duration_seconds_count[5m]))
 Metric interpretation:
 
 - HTTP `path` preserves the API path without query parameters; UI and unknown paths are grouped. HTTP duration excludes queue wait before the handler and is not the client's full round-trip time. Requests rejected before the handler are not counted.
-- API outcomes use `sqlrec_api_execution_duration_seconds_*`; SQL outcomes use `sqlrec_sql_execution_duration_seconds_*`. SQL statement failures can occur inside HTTP 200 responses.
+- `sqlrec_api_completion_total` includes preparation failures. Failures before a successful API lookup use the label `unknown`. The `sqlrec_api_execution_duration_seconds_*` timer covers requests that reached execution. Use `sqlrec_sql_execution_duration_seconds_*` to find SQL statement failures inside HTTP 200 responses.
 - Node and table `outcome` labels describe execution results. Node cancellation event counters and duration timers overlap; do not add them together.
 - Table cache metrics include `cache_gets_total{result="hit|miss"}`, `cache_size`, and `cache_evictions_total`. Size counts entries, not bytes; counters restart when caches are replaced. UI node averages are successful historical executions in the current process.
 
 ### Business Labels
 
-Set `METRICS_TAG_KEYS=scene,experiment` in the server process environment and restart. Supply those variables in API `params` or SQL `SET`. Labels apply to API/SQL/node, branch/fallback, and feature metrics; HTTP and table metrics do not inherit them.
+Set `METRICS_TAG_KEYS=scene,experiment` in the server process environment and restart. Supply those variables in API `params` or SQL `SET`. Business filters apply to API execution and results, SQL, nodes, branches, partitions, async tasks and features. API preparation latency and in-flight counts, dynamic call targets, HTTP and table metrics do not inherit these labels.
 
 Keys must be valid Prometheus label names. Missing or blank values produce empty labels, and system labels take precedence on name conflicts. The request cannot change the configured key list. Values are recorded unchanged without cardinality limits; choose bounded values such as scene names instead of per-request IDs.
 
