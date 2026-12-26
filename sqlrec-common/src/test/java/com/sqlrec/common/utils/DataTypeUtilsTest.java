@@ -1,5 +1,6 @@
 package com.sqlrec.common.utils;
 
+import com.sqlrec.common.schema.CacheTable;
 import org.apache.calcite.rel.type.RelDataType;
 import org.apache.calcite.rel.type.RelDataTypeFactory;
 import org.apache.calcite.rel.type.RelDataTypeField;
@@ -177,6 +178,82 @@ class DataTypeUtilsTest {
         assertEquals(SqlTypeName.INTEGER, DataTypeUtils.getRelDataType(" int ").getSqlTypeName());
         assertEquals(SqlTypeName.VARCHAR, DataTypeUtils.getRelDataType("string not null").getSqlTypeName());
         assertThrows(RuntimeException.class, () -> DataTypeUtils.getRelDataType("DECIMAL(foo, 2)"));
+    }
+
+    @Test
+    void reusesInputTableWhenColumnsAlreadyMatch() {
+        var expected = DataTypeUtils.getStringTypeFieldList(List.of("id", "category"));
+        var input = CacheTable.placeholder("items", DataTypeUtils.getStringTypeFieldList(List.of("ID", "category")));
+        assertSame(input, DataTypeUtils.adaptInputTable(input, expected));
+    }
+
+    @Test
+    void reordersColumnsWithoutDroppingAny() {
+        var expected = DataTypeUtils.getStringTypeFieldList(List.of("id", "category"));
+        var input = CacheTable.fromRows("items", List.<Object[]>of(new Object[]{"books", "7"}),
+                DataTypeUtils.getStringTypeFieldList(List.of("category", "id")));
+
+        var result = DataTypeUtils.adaptInputTable(input, expected);
+        assertEquals(expected, result.getDataFields());
+        assertArrayEquals(new Object[]{"7", "books"}, result.scan(null).single());
+    }
+
+    @Test
+    void matchesTypesByNameWhenColumnsAreReordered() {
+        var expected = factory.builder().add("id", SqlTypeName.BIGINT).add("name", SqlTypeName.VARCHAR)
+                .add("score", SqlTypeName.DOUBLE).build().getFieldList();
+        var actual = factory.builder().add("score", SqlTypeName.DOUBLE).add("id", SqlTypeName.BIGINT)
+                .add("name", SqlTypeName.VARCHAR).build().getFieldList();
+        var input = CacheTable.fromRows("items", List.<Object[]>of(new Object[]{0.85, 7L, "book"}), actual);
+
+        var result = DataTypeUtils.adaptInputTable(input, expected);
+        assertEquals(expected, result.getDataFields());
+        assertArrayEquals(new Object[]{7L, "book", 0.85}, result.scan(null).single());
+    }
+
+    @Test
+    void projectsEmptyInputToDeclaredSchema() {
+        var expected = DataTypeUtils.getStringTypeFieldList(List.of("id", "category"));
+        var input = CacheTable.fromRows("items", List.of(),
+                DataTypeUtils.getStringTypeFieldList(List.of("category", "extra", "id")));
+
+        var result = DataTypeUtils.adaptInputTable(input, expected);
+        assertEquals(expected, result.getDataFields());
+        assertEquals(0, result.scan(null).count());
+    }
+
+    @Test
+    void preservesNullValuesDuringProjection() {
+        var expected = DataTypeUtils.getStringTypeFieldList(List.of("id", "category"));
+        var input = CacheTable.fromRows("items", List.<Object[]>of(new Object[]{null, "extra", "7"}),
+                DataTypeUtils.getStringTypeFieldList(List.of("category", "extra", "id")));
+
+        var result = DataTypeUtils.adaptInputTable(input, expected);
+        assertArrayEquals(new Object[]{"7", null}, result.scan(null).single());
+    }
+
+    @Test
+    void projectsInputTableInDeclarationOrder() {
+        var expected = DataTypeUtils.getStringTypeFieldList(List.of("id", "category"));
+        var input = CacheTable.fromRows("items", List.<Object[]>of(new Object[]{"books", "extra", "7"}),
+                DataTypeUtils.getStringTypeFieldList(List.of("category", "extra", "ID")));
+
+        var result = DataTypeUtils.adaptInputTable(input, expected);
+        assertNotSame(input, result);
+        assertEquals("items", result.getTableName());
+        assertEquals(expected, result.getDataFields());
+        assertArrayEquals(new Object[]{"7", "books"}, result.scan(null).single());
+    }
+
+    @Test
+    void rejectsMissingDuplicateOrIncompatibleInputFields() {
+        var expected = DataTypeUtils.getStringTypeField("id");
+        for (var fields : List.of(DataTypeUtils.getStringTypeField("other"),
+                DataTypeUtils.getStringTypeFieldList(List.of("id", "ID")),
+                List.of(DataTypeUtils.getRelDataTypeField("id", 0, SqlTypeName.INTEGER)))) {
+            var input = CacheTable.placeholder("items", fields);
+            assertThrows(IllegalArgumentException.class, () -> DataTypeUtils.adaptInputTable(input, expected));
+        }
     }
 
     @Test

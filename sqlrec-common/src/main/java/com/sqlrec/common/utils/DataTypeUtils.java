@@ -1,5 +1,6 @@
 package com.sqlrec.common.utils;
 
+import com.sqlrec.common.schema.CacheTable;
 import com.sqlrec.common.schema.FieldSchema;
 import org.apache.calcite.avatica.util.Casing;
 import org.apache.calcite.config.CalciteConnectionConfigImpl;
@@ -34,8 +35,10 @@ import org.apache.flink.sql.parser.type.SqlMapTypeNameSpec;
 import java.io.StringReader;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Properties;
 
 /** Parses SQL types and builds and compares Calcite schemas. */
@@ -213,15 +216,60 @@ public class DataTypeUtils {
     }
 
     public static void checkTableSchemaCompatible(
+            List<RelDataTypeField> desiredFields, List<RelDataTypeField> givenFields) {
+        getTableFieldMapping(desiredFields, givenFields);
+    }
+
+    /** Validates the input and copies rows only when columns need to be reordered or removed. */
+    public static CacheTable adaptInputTable(CacheTable input, List<RelDataTypeField> fields) {
+        int[] mapping = getTableFieldMapping(fields, input.getDataFields());
+        if (mapping == null) {
+            return input;
+        }
+
+        List<Object[]> rows = new ArrayList<>();
+        for (Object[] row : input.scan(null)) {
+            Object[] result = new Object[mapping.length];
+            for (int i = 0; i < mapping.length; i++) {
+                result[i] = row[mapping[i]];
+            }
+            rows.add(result);
+        }
+        return CacheTable.fromRows(input.getTableName(), rows, fields);
+    }
+
+    /** Source column positions in declaration order, or null when rows can be reused as-is. */
+    private static int[] getTableFieldMapping(
             List<RelDataTypeField> desiredFields,
             List<RelDataTypeField> givenFields
     ) {
-        if (desiredFields.size() > givenFields.size()) {
-            throw new RuntimeException("desired fields size greater than given fields size");
+        Map<String, Integer> indexes = new HashMap<>();
+        for (int i = 0; i < givenFields.size(); i++) {
+            String name = givenFields.get(i).getName();
+            if (indexes.put(name.toLowerCase(Locale.ROOT), i) != null) {
+                throw new IllegalArgumentException("Duplicate input field: " + name);
+            }
         }
-        checkMatchingFields(desiredFields, givenFields,
-                "desired field name not equal to given field name: ",
-                "desired field type not equal to given field type: ");
+
+        int[] mapping = new int[desiredFields.size()];
+        boolean needsProjection = desiredFields.size() != givenFields.size();
+        for (int i = 0; i < desiredFields.size(); i++) {
+            RelDataTypeField expected = desiredFields.get(i);
+            Integer index = indexes.get(expected.getName().toLowerCase(Locale.ROOT));
+            if (index == null) {
+                throw new IllegalArgumentException("Missing input field: " + expected.getName());
+            }
+            RelDataType actualType = givenFields.get(index).getType();
+            if (!compatibleTypes(expected.getType(), actualType, false)) {
+                throw new IllegalArgumentException("Input field " + expected.getName() + " expects "
+                        + expected.getType() + ", got " + actualType);
+            }
+            mapping[i] = index;
+            if (index != i) {
+                needsProjection = true;
+            }
+        }
+        return needsProjection ? mapping : null;
     }
 
     /**
@@ -236,19 +284,14 @@ public class DataTypeUtils {
         if (first.size() != second.size()) {
             throw new RuntimeException("field count not equal: " + first.size() + " != " + second.size());
         }
-        checkMatchingFields(first, second, "field name not equal: ", "field type not equal: ");
-    }
-
-    private static void checkMatchingFields(
-            List<RelDataTypeField> first, List<RelDataTypeField> second, String nameMismatch, String typeMismatch) {
         for (int i = 0; i < first.size(); i++) {
             RelDataTypeField expected = first.get(i);
             RelDataTypeField actual = second.get(i);
             if (!expected.getName().equalsIgnoreCase(actual.getName())) {
-                throw new RuntimeException(nameMismatch + expected.getName() + " != " + actual.getName());
+                throw new RuntimeException("field name not equal: " + expected.getName() + " != " + actual.getName());
             }
             if (!compatibleTypes(expected.getType(), actual.getType(), false)) {
-                throw new RuntimeException(typeMismatch + expected.getType() + " != " + actual.getType());
+                throw new RuntimeException("field type not equal: " + expected.getType() + " != " + actual.getType());
             }
         }
     }

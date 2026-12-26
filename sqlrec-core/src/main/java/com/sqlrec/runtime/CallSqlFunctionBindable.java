@@ -32,23 +32,16 @@ public class CallSqlFunctionBindable extends BindableInterface {
 
     @Override
     public Enumerable<Object[]> bind(ExecuteContextImpl context) {
-        List<CacheTable> resolvedInputs = resolveInputTables(context.getSchema());
-
         CalciteSchema calleeSchema = CalciteSchemaFactory.createCalciteSchema();
-        ExecuteContextImpl calleeContext = context.child(calleeSchema);
-        for (int i = 0; i < resolvedInputs.size(); i++) {
-            calleeSchema.add(tablePlaceholders.get(i).name(), resolvedInputs.get(i));
-        }
-
-        return executionProxy.bind(calleeContext);
+        resolveInputTables(context.getSchema(), calleeSchema);
+        return executionProxy.bind(context.child(calleeSchema));
     }
 
     public void checkInputTable(CalciteSchema schema) {
-        resolveInputTables(schema);
+        resolveInputTables(schema, null);
     }
 
-    private List<CacheTable> resolveInputTables(CalciteSchema schema) {
-        List<CacheTable> resolvedInputs = new ArrayList<>(tablePlaceholders.size());
+    private void resolveInputTables(CalciteSchema schema, CalciteSchema calleeSchema) {
         for (int i = 0; i < tablePlaceholders.size(); i++) {
             String inputTable = inputTables.get(i);
             Table table = SchemaUtils.getTableObj(schema, inputTable);
@@ -59,10 +52,13 @@ public class CallSqlFunctionBindable extends BindableInterface {
                 throw new RuntimeException("only support cache table as function input table now, " +
                         "but got: " + table.getClass().getName() + " for table: " + inputTable);
             }
-            DataTypeUtils.checkTableSchemaCompatible(tablePlaceholders.get(i).fields(), cacheTable.getDataFields());
-            resolvedInputs.add(cacheTable);
+            InputTable parameter = tablePlaceholders.get(i);
+            if (calleeSchema == null) {
+                DataTypeUtils.checkTableSchemaCompatible(parameter.fields(), cacheTable.getDataFields());
+            } else {
+                calleeSchema.add(parameter.name(), DataTypeUtils.adaptInputTable(cacheTable, parameter.fields()));
+            }
         }
-        return resolvedInputs;
     }
 
     @Override

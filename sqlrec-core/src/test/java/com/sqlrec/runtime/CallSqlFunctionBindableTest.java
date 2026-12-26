@@ -2,6 +2,7 @@ package com.sqlrec.runtime;
 
 import com.sqlrec.common.config.SqlRecConfigs;
 import com.sqlrec.common.schema.CacheTable;
+import com.sqlrec.common.utils.DataTypeUtils;
 import com.sqlrec.compiler.CompileManager;
 import com.sqlrec.compiler.SqlFunctionCache;
 import com.sqlrec.schema.CalciteSchemaFactory;
@@ -17,12 +18,17 @@ import org.junit.jupiter.api.Test;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 
 import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.spy;
+import static org.mockito.Mockito.verify;
 
 class CallSqlFunctionBindableTest {
     private boolean originalParallelism;
@@ -42,6 +48,80 @@ class CallSqlFunctionBindableTest {
         SqlFunctionCache.invalidateAll();
         CalciteSchemaFactory.setGlobalSchema(null);
         JavaFunctionUtils.setSkipHmsQuery(false);
+    }
+
+    @Test
+    void trimsExtraFieldsBeforeReturningRowsToAddCol() throws Exception {
+        compile("echo_id", "DEFINE INPUT TABLE input1(id integer)", "RETURN input1");
+        var parent = compile("append_after_echo",
+                "CACHE TABLE seed_table AS SELECT 7 AS id, 99 AS score",
+                "CACHE TABLE echoed AS CALL echo_id(seed_table)",
+                "RETURN CALL add_col(echoed, 'new_col', 10)");
+
+        var context = new ExecuteContextImpl(ConcurrentCalciteSchema.createRootSchema());
+        assertArrayEquals(new Object[]{7, 10}, parent.bind(context).single());
+    }
+
+    @Test
+    void projectsInputsForStaticDynamicAndPartitionedCalls() throws Exception {
+        compile("echo_pair", "DEFINE INPUT TABLE input1(id integer, score integer)", "RETURN input1");
+        for (String call : List.of("echo_pair(seed_table)",
+                "GET('callee', 'echo_pair')(seed_table) LIKE FUNCTION 'echo_pair' PARTITION BY seed_table SIZE 1")) {
+            var parent = compile("project_inputs",
+                    "CACHE TABLE seed_table AS SELECT 90 AS score, 30 AS extra_col, 7 AS id "
+                            + "UNION ALL SELECT 80, 40, 8",
+                    "RETURN CALL " + call);
+
+            var schema = ConcurrentCalciteSchema.createRootSchema();
+            var rows = parent.bind(new ExecuteContextImpl(schema)).toList();
+            assertEquals(2, rows.size());
+            assertArrayEquals(new Object[]{7, 90}, rows.get(0));
+            assertArrayEquals(new Object[]{8, 80}, rows.get(1));
+            var original = (CacheTable) schema.getTable("seed_table", false).getTable();
+            assertArrayEquals(new Object[]{90, 30, 7}, original.scan(null).first());
+        }
+    }
+
+    @Test
+    void projectsTheSameTableIndependentlyForDifferentParameters() throws Exception {
+        compile("split_inputs",
+                "DEFINE INPUT TABLE user_rows(user_id integer)",
+                "DEFINE INPUT TABLE item_rows(item_id integer, score integer)",
+                "ASSERT SELECT user_id = 42 FROM user_rows",
+                "RETURN item_rows");
+        var parent = compile("pass_shared_input",
+                "CACHE TABLE seed_table AS SELECT 90 AS score, 42 AS user_id, 7 AS item_id",
+                "RETURN CALL split_inputs(seed_table, seed_table)");
+
+        var context = new ExecuteContextImpl(ConcurrentCalciteSchema.createRootSchema());
+        assertArrayEquals(new Object[]{7, 90}, parent.bind(context).single());
+    }
+
+    @Test
+    void validatesInputWithoutScanningRowsDuringCompilation() throws Exception {
+        var child = compile("echo_id", "DEFINE INPUT TABLE input1(id integer)", "RETURN input1");
+        var call = new CallSqlFunctionBindable(List.of("source"), child);
+        var input = spy(CacheTable.placeholder("source", List.of(
+                DataTypeUtils.getRelDataTypeField("score", 0, "DOUBLE"),
+                DataTypeUtils.getRelDataTypeField("id", 1, "INTEGER"))));
+        var schema = ConcurrentCalciteSchema.createRootSchema();
+        schema.add("source", input);
+
+        call.checkInputTable(schema);
+
+        verify(input).getDataFields();
+        verify(input, never()).scan(any());
+    }
+
+    @Test
+    void validatesMissingAndMismatchedFieldsEvenForEmptyInputs() throws Exception {
+        compile("require_pair", "DEFINE INPUT TABLE input1(id integer, score integer)", "RETURN input1");
+        for (String columns : List.of("7 AS id", "CAST(90 AS BIGINT) AS score, 7 AS id")) {
+            var error = assertThrows(IllegalArgumentException.class, () -> compile("invalid_inputs",
+                    "CACHE TABLE seed_table AS SELECT " + columns + " LIMIT 0",
+                    "RETURN CALL require_pair(seed_table)"));
+            assertTrue(error.getMessage().toLowerCase(Locale.ROOT).contains("score"), error.getMessage());
+        }
     }
 
     @Test
@@ -232,12 +312,17 @@ class CallSqlFunctionBindableTest {
                 child.getReturnDataFields()));
         call.checkInputTable(schema);
 
-        schema.add("source", new CacheTable("source", Linq4j.singletonEnumerable(new Object[]{9}),
+        Object[] currentRow = {9};
+        schema.add("source", new CacheTable("source", Linq4j.singletonEnumerable(currentRow),
                 child.getReturnDataFields()));
-        assertEquals(9, call.bind(new ExecuteContextImpl(schema)).single()[0]);
+        assertSame(currentRow, call.bind(new ExecuteContextImpl(schema)).single());
 
-        schema.add("source", new CacheTable("source", null,
-                com.sqlrec.common.utils.DataTypeUtils.getStringTypeField("different_column")));
+        var extraField = DataTypeUtils.getRelDataTypeField("different_column", 0, "VARCHAR");
+        schema.add("source", new CacheTable("source", Linq4j.singletonEnumerable(new Object[]{"extra", 11}),
+                List.of(extraField, DataTypeUtils.getRelDataTypeField("id", 1, "INTEGER"))));
+        assertArrayEquals(new Object[]{11}, call.bind(new ExecuteContextImpl(schema)).single());
+
+        schema.add("source", new CacheTable("source", null, List.of(extraField)));
         assertThrows(RuntimeException.class, () -> call.bind(new ExecuteContextImpl(schema)));
 
         schema.removeTable("source");
