@@ -321,8 +321,8 @@ public final class RowTransformUtils {
         return result;
     }
 
-    /** Calcite uses lists for ARRAY values, including nested arrays. */
-    private static Object convertValue(Object value, RelDataType target) {
+    /** Recursively converts ARRAY elements and MAP keys/values without mutating the input. */
+    public static Object convertValue(Object value, RelDataType target) {
         if (value == null) {
             return null;
         }

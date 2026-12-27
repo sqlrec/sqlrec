@@ -1,7 +1,9 @@
 package com.sqlrec.compiler;
 
 import com.sqlrec.common.config.Consts;
+import com.sqlrec.common.schema.CacheTable;
 import com.sqlrec.common.schema.SqlRecTable;
+import com.sqlrec.common.utils.DataTypeUtils;
 import com.sqlrec.common.utils.RowTransformUtils;
 import com.sqlrec.runtime.BindableInterface;
 import com.sqlrec.runtime.ExecuteContextImpl;
@@ -19,6 +21,7 @@ import org.apache.calcite.sql.type.SqlTypeName;
 import org.checkerframework.checker.nullness.qual.Nullable;
 import org.junit.jupiter.api.Test;
 
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
@@ -29,6 +32,63 @@ import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
 public class NormalSqlCompilerTest {
+    @Test
+    void stringLiteralsUseUnboundedVarcharAndExplicitCastsKeepTheirBounds() throws Exception {
+        var schema = CalciteSchema.createRootSchema(false);
+        var query = NormalSqlCompiler.getNormalSqlBindable(
+                "SELECT '', 'a ', _UTF8'召回', CAST('a' AS CHAR(3)), CAST('b' AS VARCHAR(8))",
+                schema, Consts.DEFAULT_SCHEMA_NAME);
+        var fields = query.getReturnDataFields();
+        assertUnboundedVarchar(fields.get(0).getType());
+        assertUnboundedVarchar(fields.get(1).getType());
+        assertUnboundedVarchar(fields.get(2).getType());
+        assertEquals(StandardCharsets.UTF_8, fields.get(2).getType().getCharset());
+        assertEquals(SqlTypeName.CHAR, fields.get(3).getType().getSqlTypeName());
+        assertEquals(3, fields.get(3).getType().getPrecision());
+        assertEquals(SqlTypeName.VARCHAR, fields.get(4).getType().getSqlTypeName());
+        assertEquals(8, fields.get(4).getType().getPrecision());
+        assertArrayEquals(new Object[]{"", "a ", "召回", "a  ", "b"},
+                query.bind(new ExecuteContextImpl(schema)).toList().getFirst());
+    }
+
+    @Test
+    void caseAndCoalescePreserveStringsFromValues() throws Exception {
+        var schema = CalciteSchema.createRootSchema(false);
+        var query = NormalSqlCompiler.getNormalSqlBindable("""
+                SELECT src, CASE WHEN id = 1 THEN 'a' ELSE 'abcdef' END AS label,
+                       COALESCE(CASE WHEN id = 1 THEN src END, 'fallback') AS resolved
+                FROM (VALUES (1, 'b'), (2, 'long')) AS t(id, src)
+                ORDER BY id
+                """, schema, Consts.DEFAULT_SCHEMA_NAME);
+        query.getReturnDataFields().forEach(field -> assertUnboundedVarchar(field.getType()));
+        var rows = query.bind(new ExecuteContextImpl(schema)).toList();
+        assertEquals(2, rows.size());
+        assertArrayEquals(new Object[]{"b", "a", "b"}, rows.get(0));
+        assertArrayEquals(new Object[]{"long", "abcdef", "fallback"}, rows.get(1));
+    }
+
+    @Test
+    void stringColumnsAndLiteralsAreCompatible() throws Exception {
+        var schema = CalciteSchema.createRootSchema(false);
+        schema.add("labels", CacheTable.fromRows("labels",
+                List.of(new Object[]{"a"}, new Object[]{"skip"}, new Object[]{null}),
+                List.of(DataTypeUtils.getRelDataTypeField("src", 0, "STRING"))));
+        var query = NormalSqlCompiler.getNormalSqlBindable("""
+                SELECT COALESCE(src, 'missing') AS label FROM labels
+                WHERE src IN ('a', 'long') OR src IS NULL
+                UNION ALL SELECT 'vector_recall'
+                ORDER BY label
+                """, schema, Consts.DEFAULT_SCHEMA_NAME);
+        assertUnboundedVarchar(query.getReturnDataFields().getFirst().getType());
+        assertEquals(List.of("a", "missing", "vector_recall"),
+                query.bind(new ExecuteContextImpl(schema)).select(row -> row[0]).toList());
+    }
+
+    private static void assertUnboundedVarchar(RelDataType type) {
+        assertEquals(SqlTypeName.VARCHAR, type.getSqlTypeName());
+        assertEquals(RelDataType.PRECISION_NOT_SPECIFIED, type.getPrecision());
+    }
+
     @Test
     void renamingAllColumnsPreservesAliasesInResultRows() throws Exception {
         CalciteSchema schema = CalciteSchema.createRootSchema(false);

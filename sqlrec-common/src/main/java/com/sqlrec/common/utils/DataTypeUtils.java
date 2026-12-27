@@ -290,10 +290,15 @@ public class DataTypeUtils {
             if (!expected.getName().equalsIgnoreCase(actual.getName())) {
                 throw new RuntimeException("field name not equal: " + expected.getName() + " != " + actual.getName());
             }
-            if (!compatibleTypes(expected.getType(), actual.getType(), false)) {
+            if (!sameValueType(expected.getType(), actual.getType())) {
                 throw new RuntimeException("field type not equal: " + expected.getType() + " != " + actual.getType());
             }
         }
+    }
+
+    /** Same scalar or nested value types, ignoring nullability, string widths and CHAR vs VARCHAR. */
+    public static boolean sameValueType(RelDataType first, RelDataType second) {
+        return compatibleTypes(first, second, false);
     }
 
     static boolean compatibleTypes(RelDataType first, RelDataType second, boolean allowRowConversion) {

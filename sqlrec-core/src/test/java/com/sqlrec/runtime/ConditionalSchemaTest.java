@@ -9,9 +9,11 @@ import com.sqlrec.schema.CalciteSchemaFactory;
 import com.sqlrec.schema.ConcurrentCalciteSchema;
 import com.sqlrec.udf.UdfManager;
 import org.apache.calcite.jdbc.CalciteSchema;
+import org.apache.calcite.rel.type.RelDataType;
 import org.apache.calcite.schema.Function;
 import org.apache.calcite.schema.ScalarFunction;
 import org.apache.calcite.schema.impl.AbstractSchema;
+import org.apache.calcite.sql.type.SqlTypeName;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -103,11 +105,27 @@ class ConditionalSchemaTest {
     }
 
     @Test
+    void conditionalBranchesUseUnboundedVarchar() throws Exception {
+        for (boolean parallel : List.of(false, true)) {
+            for (boolean condition : List.of(false, true)) {
+                SqlFunctionBindable function = compile("string_literals",
+                        "IF (SELECT " + condition + ") THEN (CACHE TABLE t AS SELECT 'a' AS src) "
+                                + "ELSE (CACHE TABLE t AS SELECT 'abcdef' AS src)",
+                        "RETURN SELECT src FROM t");
+                var type = function.getBindableList().getFirst().getCacheTableDataFields().getFirst().getType();
+                assertEquals(SqlTypeName.VARCHAR, type.getSqlTypeName());
+                assertEquals(RelDataType.PRECISION_NOT_SPECIFIED, type.getPrecision());
+                assertEquals(condition ? "a" : "abcdef", execute(function, parallel)[0]);
+            }
+        }
+    }
+
+    @Test
     void differentStringBoundsAreMerged() throws Exception {
         for (boolean parallel : List.of(false, true)) {
             SqlFunctionBindable function = compile("string_bounds",
-                    "IF (SELECT FALSE) THEN (CACHE TABLE output_table AS SELECT 'a' AS text_value) "
-                            + "ELSE (CACHE TABLE output_table AS SELECT 'abcdef' AS text_value)",
+                    "IF (SELECT FALSE) THEN (CACHE TABLE output_table AS SELECT CAST('a' AS VARCHAR(1)) AS text_value) "
+                            + "ELSE (CACHE TABLE output_table AS SELECT CAST('abcdef' AS VARCHAR(6)) AS text_value)",
                     "RETURN SELECT CHAR_LENGTH(text_value) AS text_length FROM output_table");
             assertEquals(6, execute(function, parallel)[0]);
             assertEquals(6, function.getBindableList().getFirst().getCacheTableDataFields().getFirst().getType().getPrecision());

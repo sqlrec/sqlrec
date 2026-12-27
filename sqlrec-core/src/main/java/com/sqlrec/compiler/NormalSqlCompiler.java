@@ -29,27 +29,27 @@ import org.apache.calcite.rel.RelRoot;
 import org.apache.calcite.rel.core.SetOp;
 import org.apache.calcite.rel.metadata.DefaultRelMetadataProvider;
 import org.apache.calcite.rel.type.RelDataType;
-import org.apache.calcite.rel.type.RelDataTypeSystem;
-import org.apache.calcite.rel.type.RelDataTypeSystemImpl;
 import org.apache.calcite.rex.RexBuilder;
 import org.apache.calcite.rex.RexNode;
 import org.apache.calcite.rex.RexProgram;
 import org.apache.calcite.runtime.Bindable;
 import org.apache.calcite.sql.SqlCall;
+import org.apache.calcite.sql.SqlCharStringLiteral;
 import org.apache.calcite.sql.SqlKind;
 import org.apache.calcite.sql.SqlNode;
 import org.apache.calcite.sql.SqlNodeList;
 import org.apache.calcite.sql.SqlOperatorTable;
-import org.apache.calcite.sql.SqlSetOperator;
 import org.apache.calcite.sql.SqlWindow;
 import org.apache.calcite.sql.fun.SqlStdOperatorTable;
 import org.apache.calcite.sql.parser.SqlParseException;
 import org.apache.calcite.sql.parser.SqlParser;
-import org.apache.calcite.sql.type.SqlTypeFactoryImpl;
+import org.apache.calcite.sql.type.SqlTypeName;
 import org.apache.calcite.sql.util.SqlBasicVisitor;
 import org.apache.calcite.sql.util.SqlOperatorTables;
 import org.apache.calcite.sql.validate.SqlConformanceEnum;
 import org.apache.calcite.sql.validate.SqlValidator;
+import org.apache.calcite.sql.validate.SqlValidatorImpl;
+import org.apache.calcite.sql.validate.SqlValidatorScope;
 import org.apache.calcite.sql.validate.SqlValidatorUtil;
 import org.apache.calcite.sql2rel.SqlToRelConverter;
 import org.apache.calcite.sql2rel.StandardConvertletTable;
@@ -70,8 +70,6 @@ import static org.apache.calcite.prepare.Prepare.THREAD_INSUBQUERY_THRESHOLD;
 
 public class NormalSqlCompiler {
     private static final Logger log = LoggerFactory.getLogger(NormalSqlCompiler.class);
-
-    private static final SqlOperatorTable SET_OPERATORS = createSetOperators();
 
     static CalciteBindable compile(SqlNode node, CalciteSchema schema, String defaultSchema) throws Exception {
         return getNormalSqlBindable(SqlUnparseUtils.format(node), schema, defaultSchema);
@@ -118,7 +116,7 @@ public class NormalSqlCompiler {
 
     private static RelRoot buildLogicalPlan(SqlNode validated, SqlValidator validator,
             CalciteCatalogReader catalog, VolcanoPlanner planner) {
-        RelOptCluster cluster = RelOptCluster.create(planner, new RexBuilder(new JavaTypeFactoryImpl()));
+        RelOptCluster cluster = RelOptCluster.create(planner, new RexBuilder(catalog.getTypeFactory()));
         SqlToRelConverter.Config config = SqlToRelConverter.config()
                 .withTrimUnusedFields(true)
                 .withExpand(THREAD_EXPAND.get())
@@ -135,13 +133,33 @@ public class NormalSqlCompiler {
                 config
         ) {
             @Override
+            protected RexNode convertExtendedExpression(SqlNode node, Blackboard bb) {
+                // Calcite uses the source width to decide whether an explicit CHAR cast needs padding.
+                if (node instanceof SqlCall call && call.getKind() == SqlKind.CAST
+                        && call.operand(0) instanceof SqlCharStringLiteral literal) {
+                    RelDataType target = bb.getValidator().getValidatedNodeTypeIfKnown(call);
+                    if (target != null && target.getSqlTypeName() == SqlTypeName.CHAR) {
+                        return rexBuilder.makeCast(target, bb.convertLiteral(literal));
+                    }
+                }
+                // Calcite otherwise rebuilds bare string literals as CHAR(n) even after validation.
+                if (node instanceof SqlCharStringLiteral literal) {
+                    RelDataType type = bb.getValidator().getValidatedNodeTypeIfKnown(literal);
+                    if (type != null) {
+                        return rexBuilder.makeCast(type, bb.convertLiteral(literal));
+                    }
+                }
+                return super.convertExtendedExpression(node, bb);
+            }
+
+            @Override
             protected RelNode convertSetOp(SqlCall call) {
                 SetOp setOp = (SetOp) super.convertSetOp(call);
-                if (setOp.isHomogeneous(false)) {
+                // SqlrecEnumerableUnion converts values after adjacent UNIONs have been merged.
+                if (call.getKind() == SqlKind.UNION || setOp.isHomogeneous(false)) {
                     return setOp;
                 }
 
-                // Cast to the validated set operator's type before Calcite can pad shorter CHAR inputs.
                 RelDataType rowType = validator.getValidatedNodeType(call);
                 List<RelNode> inputs = setOp.getInputs().stream()
                         .map(input -> RelOptUtil.createCastRel(input, rowType, false))
@@ -252,7 +270,7 @@ public class NormalSqlCompiler {
         return new RootFirstCatalogReader(
                 schema,
                 Collections.singletonList(defaultSchema),
-                new SqlTypeFactoryImpl(RelDataTypeSystem.DEFAULT),
+                new JavaTypeFactoryImpl(),
                 null);
     }
 
@@ -261,36 +279,29 @@ public class NormalSqlCompiler {
     }
 
     private static SqlValidator createSqlValidator(CalciteCatalogReader catalogReader) {
-        return SqlValidatorUtil.newValidator(
+        return new SqlValidatorImpl(
                 getOperatorTable(catalogReader),
                 catalogReader,
-                new SqlTypeFactoryImpl(RelDataTypeSystem.DEFAULT),
+                catalogReader.getTypeFactory(),
                 SqlValidator.Config.DEFAULT.withDefaultNullCollation(NullCollation.LAST)
-        );
+        ) {
+            @Override
+            public RelDataType deriveType(SqlValidatorScope scope, SqlNode node) {
+                RelDataType type = super.deriveType(scope, node);
+                // Bare literals follow SQLRec STRING semantics. Explicit casts keep their declared type.
+                if (node instanceof SqlCharStringLiteral && type.getSqlTypeName() == SqlTypeName.CHAR) {
+                    var varchar = typeFactory.createTypeWithCharsetAndCollation(
+                            typeFactory.createSqlType(SqlTypeName.VARCHAR), type.getCharset(), type.getCollation());
+                    type = typeFactory.createTypeWithNullability(varchar, type.isNullable());
+                    setValidatedNodeType(node, type);
+                }
+                return type;
+            }
+        };
     }
 
     public static SqlOperatorTable getOperatorTable(CalciteCatalogReader catalogReader) {
-        return SqlOperatorTables.chain(SET_OPERATORS, SqlStdOperatorTable.instance(), catalogReader);
-    }
-
-    private static SqlOperatorTable createSetOperators() {
-        // Infer VARCHAR for unequal CHAR widths only in set operations. Using this
-        // type system globally would also change CASE expressions and VALUES rows.
-        var types = new SqlTypeFactoryImpl(new RelDataTypeSystemImpl() {
-            @Override
-            public boolean shouldConvertRaggedUnionTypesToVarying() {
-                return true;
-            }
-        });
-        List<SqlSetOperator> operators = new ArrayList<>();
-        for (var operator : SqlStdOperatorTable.instance().getOperatorList()) {
-            if (operator instanceof SqlSetOperator op) {
-                operators.add(new SqlSetOperator(op.getName(), op.getKind(), op.getLeftPrec(), op.isAll(),
-                        binding -> types.leastRestrictive(binding.collectOperandTypes()),
-                        op.getOperandTypeInference(), op.getOperandTypeChecker()));
-            }
-        }
-        return SqlOperatorTables.of(operators);
+        return SqlOperatorTables.chain(SqlStdOperatorTable.instance(), catalogReader);
     }
 
     private static RelTraitSet getDesiredRootTraitSet(RelRoot root) {

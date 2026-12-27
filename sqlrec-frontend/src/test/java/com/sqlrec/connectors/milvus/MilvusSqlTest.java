@@ -581,7 +581,7 @@ class MilvusSqlTest {
     @Test
     void correlatedArrayContainsAllFiltersCandidatesBeforeTopK() throws Exception {
         var rows = lookup("queries", "array_contains_all(c.genres, ARRAY[q.category, 'featured'])",
-                "array_contains_all($5, ARRAY($1, 'featured'))", 1);
+                "array_contains_all($5, ARRAY($1, 'featured':VARCHAR))", 1);
         assertMatches(rows, Map.of(1L, List.of(102L), 2L, List.of(202L)));
         assertScores(rows, Map.of(1L, List.of(.8d), 2L, List.of(.8d)));
     }
@@ -589,7 +589,7 @@ class MilvusSqlTest {
     @Test
     void arrayContainsAnyAllowsCandidatesMatchingEitherElementBeforeTopK() throws Exception {
         var rows = lookup("queries", "array_contains_any(c.genres, ARRAY['featured', 'movie'])",
-                "array_contains_any($5, ARRAY('featured', 'movie'))", 1);
+                "array_contains_any($5, ARRAY('featured':VARCHAR, 'movie':VARCHAR))", 1);
         assertMatches(rows, Map.of(1L, List.of(102L), 2L, List.of(201L)));
         assertScores(rows, Map.of(1L, List.of(.8d), 2L, List.of(1d)));
     }
