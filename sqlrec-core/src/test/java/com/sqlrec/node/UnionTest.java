@@ -5,13 +5,17 @@ import com.sqlrec.common.schema.CacheTable;
 import com.sqlrec.common.utils.DataTypeUtils;
 import com.sqlrec.compiler.NormalSqlCompiler;
 import com.sqlrec.runtime.BindableInterface;
+import com.sqlrec.runtime.ExecuteContextImpl;
+import com.sqlrec.utils.SchemaUtils;
 import com.sqlrec.utils.SqlTestCase;
 import org.apache.calcite.jdbc.CalciteSchema;
+import org.apache.calcite.sql.type.SqlTypeName;
 import org.junit.jupiter.api.Test;
 
 import java.util.Arrays;
 import java.util.List;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 public class UnionTest {
@@ -65,6 +69,69 @@ public class UnionTest {
         new SqlTestCase("select id from big_ids union all select id from int_ids",
                 List.of(new Object[]{2L}, new Object[]{1L}, new Object[]{3_000_000_000L},
                         new Object[]{2L})).test(schema);
+    }
+
+    @Test
+    public void unionAllPreservesRecallLabelsThroughListagg() throws Exception {
+        CalciteSchema schema = CalciteSchema.createRootSchema(false);
+        List<String> labels = List.of(
+                "itemcf_recall", "global_hot_recall", "user_genre_interest_recall", "vector_recall");
+        for (int i = 0; i < labels.size(); i++) {
+            new SqlTestCase("cache table branch%d as select %d as movie_id, '%s' as rec_reason"
+                    .formatted(i, i, labels.get(i))).test(schema);
+        }
+        new SqlTestCase("""
+                cache table merged as
+                select * from branch0 union all select * from branch1
+                union all select * from branch2 union all select * from branch3
+                """).test(schema);
+        var reason = SchemaUtils.getCacheTable("merged", schema).getDataFields().get(1).getType();
+        assertEquals(SqlTypeName.VARCHAR, reason.getSqlTypeName());
+        assertEquals(26, reason.getPrecision());
+
+        new SqlTestCase("""
+                select listagg(distinct rec_reason) as rec_reason
+                from merged group by movie_id order by movie_id
+                """, labels.stream().map(label -> new Object[]{label}).toList()).test(schema);
+    }
+
+    @Test
+    public void unionPreservesExistingSpacesAndWidensNumbersIndependently() throws Exception {
+        new SqlTestCase("""
+                select id, 'a ' as src from int_ids
+                union select id, 'long' from big_ids
+                order by id, src
+                """, List.of(new Object[]{1L, "a "}, new Object[]{2L, "a "},
+                new Object[]{2L, "long"}, new Object[]{3_000_000_000L, "long"})).test(mixedIdSchema());
+    }
+
+    @Test
+    public void setOperationsDistinguishIntentionalTrailingSpaces() throws Exception {
+        CalciteSchema schema = CalciteSchema.createRootSchema(false);
+        new SqlTestCase("select 'a' as src except select 'a '", List.<Object[]>of(new Object[]{"a"})).test(schema);
+        new SqlTestCase("select 'a ' as src intersect select 'a'", List.of()).test(schema);
+        new SqlTestCase("select 'a' as src union select 'a '",
+                List.of(new Object[]{"a"}, new Object[]{"a "})).test(schema);
+    }
+
+    @Test
+    public void unionAllKeepsEqualWidthCharFixed() throws Exception {
+        CalciteSchema schema = CalciteSchema.createRootSchema(false);
+        String sql = "select cast('a' as char(3)) as src union all select 'abc'";
+        var result = NormalSqlCompiler.getNormalSqlBindable(sql, schema, Consts.DEFAULT_SCHEMA_NAME);
+        assertEquals(SqlTypeName.CHAR, result.getReturnDataFields().getFirst().getType().getSqlTypeName());
+        assertEquals(List.of("a  ", "abc"),
+                result.bind(new ExecuteContextImpl(schema)).toList().stream().map(row -> row[0]).toList());
+    }
+
+    @Test
+    public void unionDoesNotChangeCharInferenceInsideBranches() throws Exception {
+        new SqlTestCase("""
+                select case when 1 = 1 then 'a' else 'abc' end as src
+                union all select src from (values ('b'), ('long')) as t(src)
+                order by src
+                """, List.of(new Object[]{"a  "}, new Object[]{"b   "}, new Object[]{"long"}))
+                .test(CalciteSchema.createRootSchema(false));
     }
 
     @Test

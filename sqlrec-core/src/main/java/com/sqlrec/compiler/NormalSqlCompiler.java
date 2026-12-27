@@ -30,6 +30,7 @@ import org.apache.calcite.rel.core.SetOp;
 import org.apache.calcite.rel.metadata.DefaultRelMetadataProvider;
 import org.apache.calcite.rel.type.RelDataType;
 import org.apache.calcite.rel.type.RelDataTypeSystem;
+import org.apache.calcite.rel.type.RelDataTypeSystemImpl;
 import org.apache.calcite.rex.RexBuilder;
 import org.apache.calcite.rex.RexNode;
 import org.apache.calcite.rex.RexProgram;
@@ -39,6 +40,7 @@ import org.apache.calcite.sql.SqlKind;
 import org.apache.calcite.sql.SqlNode;
 import org.apache.calcite.sql.SqlNodeList;
 import org.apache.calcite.sql.SqlOperatorTable;
+import org.apache.calcite.sql.SqlSetOperator;
 import org.apache.calcite.sql.SqlWindow;
 import org.apache.calcite.sql.fun.SqlStdOperatorTable;
 import org.apache.calcite.sql.parser.SqlParseException;
@@ -68,6 +70,8 @@ import static org.apache.calcite.prepare.Prepare.THREAD_INSUBQUERY_THRESHOLD;
 
 public class NormalSqlCompiler {
     private static final Logger log = LoggerFactory.getLogger(NormalSqlCompiler.class);
+
+    private static final SqlOperatorTable SET_OPERATORS = createSetOperators();
 
     static CalciteBindable compile(SqlNode node, CalciteSchema schema, String defaultSchema) throws Exception {
         return getNormalSqlBindable(SqlUnparseUtils.format(node), schema, defaultSchema);
@@ -137,8 +141,8 @@ public class NormalSqlCompiler {
                     return setOp;
                 }
 
-                // Calcite infers a common row type but can leave inputs as different Java types.
-                RelDataType rowType = setOp.getRowType();
+                // Cast to the validated set operator's type before Calcite can pad shorter CHAR inputs.
+                RelDataType rowType = validator.getValidatedNodeType(call);
                 List<RelNode> inputs = setOp.getInputs().stream()
                         .map(input -> RelOptUtil.createCastRel(input, rowType, false))
                         .toList();
@@ -266,10 +270,27 @@ public class NormalSqlCompiler {
     }
 
     public static SqlOperatorTable getOperatorTable(CalciteCatalogReader catalogReader) {
-        final List<SqlOperatorTable> list = new ArrayList<>();
-        list.add(SqlStdOperatorTable.instance());
-        list.add(catalogReader);
-        return SqlOperatorTables.chain(list);
+        return SqlOperatorTables.chain(SET_OPERATORS, SqlStdOperatorTable.instance(), catalogReader);
+    }
+
+    private static SqlOperatorTable createSetOperators() {
+        // Infer VARCHAR for unequal CHAR widths only in set operations. Using this
+        // type system globally would also change CASE expressions and VALUES rows.
+        var types = new SqlTypeFactoryImpl(new RelDataTypeSystemImpl() {
+            @Override
+            public boolean shouldConvertRaggedUnionTypesToVarying() {
+                return true;
+            }
+        });
+        List<SqlSetOperator> operators = new ArrayList<>();
+        for (var operator : SqlStdOperatorTable.instance().getOperatorList()) {
+            if (operator instanceof SqlSetOperator op) {
+                operators.add(new SqlSetOperator(op.getName(), op.getKind(), op.getLeftPrec(), op.isAll(),
+                        binding -> types.leastRestrictive(binding.collectOperandTypes()),
+                        op.getOperandTypeInference(), op.getOperandTypeChecker()));
+            }
+        }
+        return SqlOperatorTables.of(operators);
     }
 
     private static RelTraitSet getDesiredRootTraitSet(RelRoot root) {
