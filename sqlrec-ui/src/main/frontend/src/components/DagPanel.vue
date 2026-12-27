@@ -111,6 +111,7 @@ const layoutGraph = (nodesData, edgesData) => {
         type: node.type,
         sql: node.sql,
         dependencyFunction: node.dependencyFunction,
+        dynamicCalls: node.dynamicCalls,
         avgExecTimeMs: node.avgExecTimeMs,
         avgDataCount: node.avgDataCount,
         logicalPlan: node.logicalPlan,

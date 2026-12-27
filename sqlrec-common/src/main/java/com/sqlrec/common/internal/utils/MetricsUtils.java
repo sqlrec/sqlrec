@@ -20,6 +20,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -202,6 +203,24 @@ public final class MetricsUtils {
     public static double getNodeAvgDataCount(String nodeName) {
         return getNodeAverage(nodeName, Consts.METRICS_NODE_ROWS, Search::summaries,
                 DistributionSummary::count, DistributionSummary::totalAmount);
+    }
+
+    public static Map<String, Long> getNodeDynamicCallCounts(String nodeName) {
+        try {
+            Map<String, Long> counts = new HashMap<>();
+            var counters = composite.find(Consts.METRICS_FUNCTION_DYNAMIC_CALLS).tag("name", nodeName).counters();
+            for (var counter : counters) {
+                String target = counter.getId().getTag("target");
+                long count = (long) counter.count();
+                if (target != null && !target.isBlank() && count > 0) {
+                    counts.merge(target, count, Long::sum);
+                }
+            }
+            return counts;
+        } catch (Exception e) {
+            log.debug("Failed to get dynamic call counts for node: {}", nodeName, e);
+            return Map.of();
+        }
     }
 
     private static <T> double getNodeAverage(String nodeName, String metricName,

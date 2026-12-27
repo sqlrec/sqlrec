@@ -30,9 +30,9 @@ const loading = ref(false)
 const error = ref('')
 const drawerVisible = ref(false)
 const drawerNodeData = ref(null)
-const selectedFunction = computed(() => functions.value.find(item =>
-  item.name.toUpperCase() === String(route.params.id || '').toUpperCase()
-) || null)
+const functionsByName = computed(() => new Map(functions.value.map(item => [item.name.toUpperCase(), item])))
+const findFunction = name => functionsByName.value.get(name.toUpperCase())
+const selectedFunction = computed(() => findFunction(String(route.params.id || '')) || null)
 let listController
 
 const fetchFunctions = async () => {
@@ -53,11 +53,15 @@ const fetchFunctions = async () => {
 
 const handleSelect = item => router.push({ name: 'FunctionDetail', params: { id: item.name } })
 const handleNodeClick = nodeData => {
-  drawerNodeData.value = nodeData
+  const dynamicCalls = (nodeData.dynamicCalls || []).map(call => ({
+    ...call,
+    canNavigate: Boolean(findFunction(call.name))
+  }))
+  drawerNodeData.value = { ...nodeData, dynamicCalls }
   drawerVisible.value = true
 }
 const handleNavigateFunction = functionName => {
-  const item = functions.value.find(fn => fn.name.toUpperCase() === functionName.toUpperCase())
+  const item = findFunction(functionName)
   if (item) handleSelect(item)
   drawerVisible.value = false
 }

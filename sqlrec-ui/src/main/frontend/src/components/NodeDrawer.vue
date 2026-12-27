@@ -30,6 +30,24 @@
                     >{{ fn }}</button>
                   </td>
                 </tr>
+                <tr v-if="nodeData?.dynamicCalls?.length">
+                  <td colspan="2" class="dynamic-calls">
+                    <div class="call-row call-header">
+                      <span>Dynamic Calls</span>
+                      <span title="Total calls recorded on this instance">Count</span>
+                    </div>
+                    <div v-for="call in nodeData.dynamicCalls" :key="call.name" class="call-row">
+                      <button
+                        v-if="call.canNavigate"
+                        class="function-link"
+                        type="button"
+                        @click="onNavigateFunction(call.name)"
+                      >{{ call.name }}</button>
+                      <span v-else>{{ call.name }}</span>
+                      <span>{{ call.count.toLocaleString('en-US') }}</span>
+                    </div>
+                  </td>
+                </tr>
               </tbody>
             </table>
           </div>
@@ -108,6 +126,23 @@ const onNavigateFunction = (functionName) => {
 <style scoped src="./drawer.css"></style>
 
 <style scoped>
+.dynamic-calls {
+  padding: 10px 18px;
+  color: var(--text-h);
+  font-variant-numeric: tabular-nums;
+}
+
+.call-row {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  overflow-wrap: anywhere;
+}
+
+.call-header { color: var(--text-muted); }
+.call-row + .call-row { margin-top: 6px; }
+.call-row > :last-child { flex-shrink: 0; }
+
 .function-link {
   border: 0;
   background: transparent;
@@ -122,6 +157,11 @@ const onNavigateFunction = (functionName) => {
 
 .function-link:hover {
   color: var(--brand-hover);
+}
+
+.call-row .function-link {
+  margin-right: 0;
+  text-align: left;
 }
 
 .function-link:focus-visible { outline: 2px solid var(--brand); outline-offset: 2px; }

@@ -54,6 +54,10 @@ final class FunctionDagBuilder {
                 .map(SqlFunctionBindable::getName)
                 .distinct()
                 .collect(Collectors.joining(",")));
+        node.put("dynamicCalls", MetricsUtils.getNodeDynamicCallCounts(name).entrySet().stream()
+                .sorted(Map.Entry.<String, Long>comparingByValue().reversed().thenComparing(Map.Entry::getKey))
+                .map(entry -> Map.of("name", entry.getKey(), "count", entry.getValue()))
+                .toList());
         node.put("avgExecTimeMs", MetricsUtils.getNodeAvgExecTimeMs(name));
         node.put("avgDataCount", MetricsUtils.getNodeAvgDataCount(name));
         node.put("logicalPlan", bindable.getLogicalPlan());
