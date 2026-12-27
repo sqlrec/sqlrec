@@ -14,8 +14,10 @@ import growthbook.sdk.java.model.GBContext;
 import growthbook.sdk.java.model.ExperimentResult;
 import growthbook.sdk.java.model.FeatureResult;
 import growthbook.sdk.java.repository.GBFeaturesRepository;
+import growthbook.sdk.java.retry.FeatureFetchRetryPolicy;
 import org.apache.calcite.rel.type.RelDataTypeField;
 
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.TimeUnit;
@@ -92,7 +94,6 @@ public class GetGrowthbookFeaturesFunction {
                 DataTypeUtils.getStringTypeFieldList(List.of("experiment_id", "variation_id", "user_id")));
     }
 
-    // SDK 0.10.10's multi-user facade has a process-wide static repository.
     // Own the repository here and keep mutable evaluation state request-local.
     static final class FeatureClient {
         private final GBFeaturesRepository repository;
@@ -104,6 +105,8 @@ public class GetGrowthbookFeaturesFunction {
                     .clientKey(clientKey)
                     // The SDK's default disk cache is shared across keys.
                     .isCacheDisabled(true)
+                    // Fail on the first fetch error so the next call can retry initialization.
+                    .retryPolicy(new FeatureFetchRetryPolicy(1, Duration.ZERO, Duration.ZERO))
                     .build();
             repository.onFeaturesRefresh(new FeatureRefreshCallback() {
                 @Override

@@ -19,13 +19,6 @@
         <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
     </properties>
 
-    <repositories>
-        <repository>
-            <id>jitpack.io</id>
-            <url>https://jitpack.io</url>
-        </repository>
-    </repositories>
-
     <dependencies>
         <dependency>
             <groupId>io.github.sqlrec</groupId>
@@ -50,9 +43,27 @@
             <artifactId>ejml-all</artifactId>
         </dependency>
         <dependency>
-            <groupId>com.github.growthbook</groupId>
+            <groupId>io.growthbook.sdk</groupId>
             <artifactId>growthbook-sdk-java</artifactId>
-            <version>0.10.10</version>
+            <version>0.13.2</version>
+            <!-- OkHttp 5's SSE module pulls in okhttp-jvm, which duplicates
+                 classes from the OkHttp 4 client used by SQLRec. -->
+            <exclusions>
+                <exclusion>
+                    <groupId>com.squareup.okhttp3</groupId>
+                    <artifactId>okhttp</artifactId>
+                </exclusion>
+                <exclusion>
+                    <groupId>com.squareup.okhttp3</groupId>
+                    <artifactId>okhttp-sse</artifactId>
+                </exclusion>
+            </exclusions>
+        </dependency>
+        <dependency>
+            <groupId>com.squareup.okhttp3</groupId>
+            <artifactId>okhttp-sse</artifactId>
+            <version>${okhttp.version}</version>
+            <scope>runtime</scope>
         </dependency>
 
         <dependency>
