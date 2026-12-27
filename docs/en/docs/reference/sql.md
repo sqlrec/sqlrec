@@ -227,7 +227,9 @@ CALL function_name([arg1, arg2, ...]) [LIKE {like_table | FUNCTION 'function_nam
 
 `ASYNC` only submits background work and returns immediately; it has no synchronously consumable result, so it cannot be used in `CACHE TABLE ... AS CALL` or `RETURN CALL`. `PARTITION BY` splits an input cache table for concurrent calls and normally should be combined with `LIKE` to declare the merged result schema; `ASYNC` must be last.
 
-For a SQL function call with `LIKE`, the actual output must satisfy the declared column count, names, order, complete field types, and nullability constraints. Static calls are checked during compilation; dynamic calls are checked after resolving the target and before executing it. A mismatch raises an error.
+SQL function inputs and outputs declared with `LIKE` follow the same matching rules. SQLRec matches columns by name without regard to case, drops extra columns, and puts the remaining columns in declaration order. Missing required columns and duplicate names raise an error. Runtime types must match apart from top-level nullability. This includes precision, scale, and the nullability of nested types.
+
+SQLRec checks static calls at compile time and dynamic calls after resolving the target, before execution. The caller treats all top-level result columns declared with `LIKE` as nullable, even when the template declares them non-nullable, so `IS NULL` and `COALESCE` handle nulls correctly.
 
 **Examples:**
 

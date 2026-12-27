@@ -17,8 +17,23 @@ public class CallSqlFunctionBindable extends BindableInterface {
     private final List<String> inputTables;
     private final List<InputTable> tablePlaceholders;
     private final BindableInterface executionProxy;
+    private final List<RelDataTypeField> returnFields;
+    private final int[] returnMapping;
 
     public CallSqlFunctionBindable(List<String> inputTables, SqlFunctionBindable callee) {
+        this(inputTables, callee, null);
+    }
+
+    CallSqlFunctionBindable(List<String> inputTables, SqlFunctionBindable callee, List<RelDataTypeField> declared) {
+        this.returnFields = declared == null ? callee.getReturnDataFields() : DataTypeUtils.nullableLikeFields(declared);
+        try {
+            this.returnMapping = declared == null ? null
+                    : DataTypeUtils.getTableFieldMapping(returnFields, callee.getReturnDataFields());
+        } catch (IllegalArgumentException failure) {
+            throw new IllegalArgumentException("SQL function " + callee.getName()
+                    + " return schema does not match LIKE: " + failure.getMessage(), failure);
+        }
+
         if (callee.getInputTables().size() != inputTables.size()) {
             throw new RuntimeException("function input table not match when compile call function: " + callee.getName());
         }
@@ -33,7 +48,11 @@ public class CallSqlFunctionBindable extends BindableInterface {
     public Enumerable<Object[]> bind(ExecuteContextImpl context) {
         CalciteSchema calleeSchema = CalciteSchemaFactory.createCalciteSchema();
         resolveInputTables(context.getSchema(), calleeSchema);
-        return executionProxy.bind(context.child(calleeSchema));
+        Enumerable<Object[]> result = executionProxy.bind(context.child(calleeSchema));
+        if (returnMapping == null || result == null) {
+            return result;
+        }
+        return result.select(row -> DataTypeUtils.projectRow(row, returnMapping));
     }
 
     public void checkInputTable(CalciteSchema schema) {
@@ -54,7 +73,7 @@ public class CallSqlFunctionBindable extends BindableInterface {
 
     @Override
     public List<RelDataTypeField> getReturnDataFields() {
-        return callee.getReturnDataFields();
+        return returnFields;
     }
 
     @Override

@@ -84,15 +84,124 @@ class SqlCallResultSchemaTest {
     }
 
     @Test
+    void onlyDynamicCallsRequireLikeAndStaticCallsKeepTheOriginalSchema() throws Exception {
+        var child = compile("plain_child", "RETURN SELECT 1 AS id, 2 AS score");
+        var caller = compile("plain_caller", "RETURN CALL plain_child()");
+        assertEquals(child.getReturnDataFields(), caller.getReturnDataFields());
+        assertFalse(caller.getReturnDataFields().getFirst().getType().isNullable());
+
+        var failure = assertThrows(RuntimeException.class, () -> compile("missing_like",
+                "RETURN CALL GET('callee', 'plain_child')()"));
+        assertTrue(hasMessage(failure, "return data fields is null"));
+    }
+
+    @Test
+    void likeRejectsSqlTargetsWithoutAResultBeforeExecution() throws Exception {
+        compile("no_result", "SET 'child_ran' = 'true'", "RETURN");
+        var failure = assertThrows(IllegalArgumentException.class, () -> compile("static_no_result",
+                "CACHE TABLE template AS SELECT 1 AS id", "RETURN CALL no_result() LIKE template"));
+        assertTrue(failure.getMessage().contains("return schema does not match LIKE"));
+
+        var caller = compile("dynamic_no_result", "CACHE TABLE template AS SELECT 1 AS id",
+                "RETURN CALL GET('callee', 'no_result')() LIKE template");
+        var execution = context(CalciteSchemaFactory.createCalciteSchema());
+        var error = assertThrows(RuntimeException.class, () -> caller.bind(execution));
+        assertTrue(hasMessage(error, "return schema does not match LIKE"));
+        assertNull(execution.getVariable("child_ran"));
+    }
+
+    @Test
+    void staticReturnCallProjectsRowsAndExposesLikeFields() throws Exception {
+        var template = compile("pair_template", "RETURN SELECT 1 AS left_id, 2 AS right_id");
+        compile("wide_pair", "RETURN SELECT 20 AS right_id, 'extra' AS extra_col, 10 AS left_id");
+        var caller = compile("static_pair", "RETURN CALL wide_pair() LIKE FUNCTION 'pair_template'");
+
+        assertEquals(template.getReturnDataFields().stream().map(field -> field.getName()).toList(),
+                caller.getReturnDataFields().stream().map(field -> field.getName()).toList());
+        assertTrue(caller.getReturnDataFields().stream().allMatch(field -> field.getType().isNullable()));
+        assertFalse(template.getReturnDataFields().getFirst().getType().isNullable());
+        assertArrayEquals(new Object[]{10, 20}, caller.bind(context(CalciteSchemaFactory.createCalciteSchema())).single());
+    }
+
+    @Test
+    void matchingLikeReusesRowsAndExposesTemplateColumnNames() throws Exception {
+        compile("echo_labels", "DEFINE INPUT TABLE items(id INTEGER, title STRING)", "RETURN items");
+        var caller = compile("label_caller",
+                "CACHE TABLE seed_table AS SELECT 7 AS `ID`, 'abc' AS `TITLE`",
+                "CACHE TABLE template AS SELECT 0 AS `Id`, 'x' AS `Title`",
+                "RETURN CALL GET('callee', 'echo_labels')(seed_table) LIKE template");
+
+        var schema = CalciteSchemaFactory.createCalciteSchema();
+        var row = caller.bind(context(schema)).single();
+        var source = (CacheTable) schema.getTable("seed_table", false).getTable();
+        assertSame(source.scan(null).single(), row);
+        assertArrayEquals(new Object[]{7, "abc"}, row);
+        assertEquals(List.of("Id", "Title"), caller.getReturnDataFields().stream().map(f -> f.getName()).toList());
+    }
+
+    @Test
+    void dynamicLikeProjectsEachTargetBeforeMergingPartitions() throws Exception {
+        compile("reordered_pair", "DEFINE INPUT TABLE items(id INTEGER)",
+                "RETURN SELECT id + 10 AS right_id, id AS left_id FROM items");
+        compile("extended_pair", "DEFINE INPUT TABLE items(id INTEGER)",
+                "RETURN SELECT id AS left_id, id + 20 AS right_id, 99 AS extra_id FROM items");
+        var caller = compile("dynamic_pair",
+                "CACHE TABLE seed_table AS SELECT 1 AS id UNION ALL SELECT 2",
+                "CACHE TABLE template AS SELECT 1 AS left_id, 2 AS right_id",
+                "CACHE TABLE output_table AS CALL GET('callee')(seed_table) LIKE template PARTITION BY seed_table SIZE 1",
+                "RETURN output_table");
+
+        for (boolean parallel : List.of(false, true)) {
+            SqlRecConfigs.PARALLELISM_EXEC.setDefaultValue(parallel);
+            for (String target : List.of("reordered_pair", "extended_pair")) {
+                var execution = context(CalciteSchemaFactory.createCalciteSchema());
+                execution.setVariable("callee", target);
+                var rows = caller.bind(execution).toList();
+                assertEquals(2, rows.size());
+                int offset = target.equals("reordered_pair") ? 10 : 20;
+                assertArrayEquals(new Object[]{1, 1 + offset}, rows.getFirst());
+                assertArrayEquals(new Object[]{2, 2 + offset}, rows.getLast());
+            }
+        }
+    }
+
+    @Test
+    void dynamicInputIsValidatedEvenWhenNoPartitionsWillRun() throws Exception {
+        compile("requires_bigint", "DEFINE INPUT TABLE items(id BIGINT)", "RETURN SELECT 1 AS id");
+        var caller = compile("empty_partition_caller",
+                "CACHE TABLE seed_table AS SELECT 1 AS id LIMIT 0",
+                "RETURN CALL GET('callee', 'requires_bigint')(seed_table) LIKE seed_table PARTITION BY seed_table SIZE 1");
+
+        var execution = context(CalciteSchemaFactory.createCalciteSchema());
+        var error = assertThrows(RuntimeException.class, () -> caller.bind(execution));
+        assertTrue(hasMessage(error, "BIGINT"), error.toString());
+        assertTrue(hasMessage(error, "INTEGER"), error.toString());
+    }
+
+    @Test
+    void inputsAndLikeOutputsBothRejectDecimalPrecisionMismatch() throws Exception {
+        compile("amount_echo", "DEFINE INPUT TABLE items(amount DECIMAL(12,4))", "RETURN items");
+        compile("wide_amount_echo", "DEFINE INPUT TABLE items(amount DECIMAL(18,4))", "RETURN items");
+        var inputError = assertThrows(IllegalArgumentException.class, () -> compile("invalid_amount_input",
+                "DEFINE INPUT TABLE source_items(amount DECIMAL(18,4))",
+                "RETURN CALL amount_echo(source_items)"));
+        var outputError = assertThrows(IllegalArgumentException.class, () -> compile("invalid_amount_output",
+                "DEFINE INPUT TABLE source_items(amount DECIMAL(18,4))",
+                "RETURN CALL wide_amount_echo(source_items) LIKE FUNCTION 'amount_echo'"));
+
+        assertTrue(inputError.getMessage().contains("DECIMAL"));
+        assertTrue(outputError.getMessage().contains("return schema does not match LIKE"));
+        assertEquals(inputError.getMessage(), outputError.getCause().getMessage());
+    }
+
+    @Test
     void incompatibleDynamicResultsFailBeforeExecutingTheChild() throws Exception {
         for (boolean parallel : List.of(false, true)) {
             // The child changes a variable if it runs. Schema errors must be detected first.
             for (String result : List.of(
-                    "20 AS right_id, 10 AS left_id", // reordered
-                    "10 AS left_id",                // missing column
-                    "10 AS left_id, 20 AS right_id, 30 AS extra_id",
-                    "'bad' AS left_id, 20 AS right_id",
-                    "CAST(NULL AS INTEGER) AS left_id, 20 AS right_id")) {
+                    "10 AS left_id, 30 AS extra_id",
+                    "20 AS right_id, 'bad' AS left_id",
+                    "20 AS right_id, CAST(10 AS BIGINT) AS left_id")) {
                 compile("schema_child", "SET 'child_ran' = 'true'", "RETURN SELECT " + result);
                 SqlFunctionBindable parent = compile("schema_parent",
                         "CACHE TABLE template AS SELECT 1 AS left_id, 2 AS right_id",
@@ -110,7 +219,7 @@ class SqlCallResultSchemaTest {
     }
 
     @Test void staticLikeIsAlsoCheckedDuringCompilation() throws Exception {
-        compile("static_schema_child", "RETURN SELECT 20 AS right_id, 10 AS left_id");
+        compile("static_schema_child", "RETURN SELECT 20 AS right_id");
         IllegalArgumentException failure = assertThrows(IllegalArgumentException.class,
                 () -> compile("static_schema_parent",
                         "CACHE TABLE template AS SELECT 1 AS left_id, 2 AS right_id",
@@ -156,15 +265,32 @@ class SqlCallResultSchemaTest {
     void matchingResultsWorkWithTableFunctionAndPartitionLike() throws Exception {
         for (boolean parallel : List.of(false, true)) {
             compile("schema_echo", "DEFINE INPUT TABLE input_table(id integer)", "RETURN input_table");
-            for (String like : List.of("LIKE nullable_template", "LIKE FUNCTION 'schema_echo'")) {
+            for (String like : List.of("LIKE seed_table", "LIKE FUNCTION 'schema_echo'")) {
                 SqlFunctionBindable parent = compile("schema_matching",
                         "CACHE TABLE seed_table AS SELECT 7 AS id",
-                        "CACHE TABLE nullable_template AS SELECT CAST(NULL AS INTEGER) AS id",
                         "CACHE TABLE output_table AS CALL GET('callee', 'schema_echo')(seed_table) "
                                 + like + " PARTITION BY seed_table SIZE 1", "RETURN output_table");
                 SqlRecConfigs.PARALLELISM_EXEC.setDefaultValue(parallel);
                 CalciteSchema schema = CalciteSchemaFactory.createCalciteSchema();
                 assertArrayEquals(new Object[]{7}, parent.bind(context(schema)).toList().getFirst());
+            }
+        }
+    }
+
+    @Test
+    void nonNullLikeTemplatesPreserveNullChecksAndDefaults() throws Exception {
+        compile("nonnull_template", "RETURN SELECT 1 AS id");
+        compile("nullable_child", "RETURN SELECT 99 AS extra_col, CAST(NULL AS INTEGER) AS id");
+        for (String call : List.of("nullable_child() LIKE FUNCTION 'nonnull_template'",
+                "GET('callee', 'nullable_child')() LIKE template")) {
+            var parent = compile("nullable_caller",
+                    "CACHE TABLE template AS SELECT 1 AS id",
+                    "CACHE TABLE output_table AS CALL " + call,
+                    "RETURN SELECT id IS NULL AS missing, COALESCE(id, 42) AS fallback_id FROM output_table");
+            for (boolean parallel : List.of(false, true)) {
+                SqlRecConfigs.PARALLELISM_EXEC.setDefaultValue(parallel);
+                var execution = context(CalciteSchemaFactory.createCalciteSchema());
+                assertArrayEquals(new Object[]{true, 42}, parent.bind(execution).single());
             }
         }
     }

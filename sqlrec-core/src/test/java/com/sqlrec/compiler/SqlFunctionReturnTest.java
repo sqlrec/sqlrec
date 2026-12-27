@@ -161,6 +161,19 @@ class SqlFunctionReturnTest {
     }
 
     @Test
+    void collectionInputsRespectDefaultAndExplicitElementNullability() throws Exception {
+        var function = compile("collection_inputs",
+                "DEFINE INPUT TABLE items(amounts ARRAY<DECIMAL(12,4)>, ids ARRAY<INT NOT NULL>, "
+                        + "groups_by_id MAP<INT, ARRAY<BIGINT>>, labels MULTISET<STRING>)",
+                "RETURN items");
+        var fields = function.getInputTables().getFirst().fields();
+        assertTrue(fields.get(0).getType().getComponentType().isNullable());
+        assertFalse(fields.get(1).getType().getComponentType().isNullable());
+        assertTrue(fields.get(2).getType().getValueType().getComponentType().isNullable());
+        assertTrue(fields.get(3).getType().getComponentType().isNullable());
+    }
+
+    @Test
     void declaredInputColumnsSupportNullChecksAndDefaults() throws Exception {
         SqlFunctionBindable function = compile(
                 "nullable_input",

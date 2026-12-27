@@ -18,7 +18,6 @@ import org.apache.calcite.sql.SqlTypeNameSpec;
 import org.apache.calcite.sql.SqlUserDefinedTypeNameSpec;
 import org.apache.calcite.sql.fun.SqlStdOperatorTable;
 import org.apache.calcite.sql.parser.SqlAbstractParserImpl;
-import org.apache.calcite.sql.type.BasicSqlType;
 import org.apache.calcite.sql.type.SqlTypeFactoryImpl;
 import org.apache.calcite.sql.type.SqlTypeName;
 import org.apache.calcite.sql.type.SqlTypeUtil;
@@ -70,7 +69,8 @@ public class DataTypeUtils {
             case VARCHAR:
             case CHAR:
                 if (type.getSqlTypeName() == SqlTypeName.VARCHAR
-                        && type.getPrecision() == RelDataType.PRECISION_NOT_SPECIFIED) {
+                        && type.getPrecision() == RelDataType.PRECISION_NOT_SPECIFIED
+                        && type.getCharset() != null && type.getCollation() != null) {
                     return type;
                 }
                 // Includes Flink's serialized STRING (VARCHAR(2147483647)) and legacy CHAR fields.
@@ -184,7 +184,7 @@ public class DataTypeUtils {
         if (typeName == SqlTypeName.ARRAY || typeName == SqlTypeName.MULTISET || typeName == SqlTypeName.MAP) {
             throw new IllegalArgumentException("Specify a complete SQL type for " + typeName);
         }
-        RelDataType type = new BasicSqlType(RelDataTypeSystem.DEFAULT, typeName);
+        RelDataType type = RUNTIME_TYPES.createSqlType(typeName);
         return new RelDataTypeFieldImpl(name, index, runtimeType(RUNTIME_TYPES, requireSupportedColumnType(type)));
     }
 
@@ -281,25 +281,48 @@ public class DataTypeUtils {
 
         List<Object[]> rows = new ArrayList<>();
         for (Object[] row : input.scan(null)) {
-            Object[] result = new Object[mapping.length];
-            for (int i = 0; i < mapping.length; i++) {
-                result[i] = row[mapping[i]];
-            }
-            rows.add(result);
+            rows.add(projectRow(row, mapping));
         }
         return CacheTable.fromRows(input.getTableName(), rows, fields);
     }
 
-    /** Source column positions in declaration order, or null when rows can be reused as-is. */
-    private static int[] getTableFieldMapping(
-            List<RelDataTypeField> desiredFields,
-            List<RelDataTypeField> givenFields
-    ) {
+    public static Object[] projectRow(Object[] row, int[] mapping) {
+        Object[] result = new Object[mapping.length];
+        for (int i = 0; i < mapping.length; i++) {
+            result[i] = row[mapping[i]];
+        }
+        return result;
+    }
+
+    /** Keep downstream NULL checks even when the LIKE template contains non-null literals. */
+    public static List<RelDataTypeField> nullableLikeFields(List<RelDataTypeField> fields) {
+        // Calcite interns nullable types globally. Fill in missing string metadata first.
+        fields = runtimeFields(fields);
+        List<RelDataTypeField> result = fields;
+        for (int i = 0; i < fields.size(); i++) {
+            RelDataTypeField field = fields.get(i);
+            if (!field.getType().isNullable()) {
+                if (result == fields) {
+                    result = new ArrayList<>(fields);
+                }
+                RelDataType type = RUNTIME_TYPES.createTypeWithNullability(field.getType(), true);
+                result.set(i, new RelDataTypeFieldImpl(field.getName(), field.getIndex(), type));
+            }
+        }
+        return List.copyOf(result);
+    }
+
+    /** Match SQL function inputs and LIKE outputs by name. A null mapping means rows can be reused. */
+    public static int[] getTableFieldMapping(
+            List<RelDataTypeField> desiredFields, List<RelDataTypeField> givenFields) {
+        if (givenFields == null) {
+            throw new IllegalArgumentException("Expected a table with a result schema");
+        }
         Map<String, Integer> indexes = new HashMap<>();
         for (int i = 0; i < givenFields.size(); i++) {
             String name = givenFields.get(i).getName();
             if (indexes.put(name.toLowerCase(Locale.ROOT), i) != null) {
-                throw new IllegalArgumentException("Duplicate input field: " + name);
+                throw new IllegalArgumentException("Duplicate field: " + name);
             }
         }
 
@@ -307,14 +330,16 @@ public class DataTypeUtils {
         boolean needsProjection = desiredFields.size() != givenFields.size();
         for (int i = 0; i < desiredFields.size(); i++) {
             RelDataTypeField expected = desiredFields.get(i);
-            Integer index = indexes.get(expected.getName().toLowerCase(Locale.ROOT));
+            String name = expected.getName().toLowerCase(Locale.ROOT);
+            // Consume each source column once so duplicate declarations cannot reuse it.
+            Integer index = indexes.remove(name);
             if (index == null) {
-                throw new IllegalArgumentException("Missing input field: " + expected.getName());
+                throw new IllegalArgumentException("Missing or repeated field: " + expected.getName());
             }
             RelDataType actualType = givenFields.get(index).getType();
-            if (!compatibleTypes(expected.getType(), actualType, false)) {
-                throw new IllegalArgumentException("Input field " + expected.getName() + " expects "
-                        + expected.getType() + ", got " + actualType);
+            if (!SqlTypeUtil.equalSansNullability(RUNTIME_TYPES, expected.getType(), actualType)) {
+                throw new IllegalArgumentException("Field " + expected.getName() + " expects "
+                        + expected.getType().getFullTypeString() + ", got " + actualType.getFullTypeString());
             }
             mapping[i] = index;
             if (index != i) {

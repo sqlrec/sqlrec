@@ -2,6 +2,7 @@ package com.sqlrec.runtime;
 
 import com.sqlrec.common.config.Consts;
 import com.sqlrec.common.runtime.ExecuteContext;
+import com.sqlrec.common.utils.DataTypeUtils;
 import com.sqlrec.compiler.CompileManager;
 import com.sqlrec.schema.JavaFunctionUtils;
 import com.sqlrec.sql.parser.SqlCallSqlFunction;
@@ -31,7 +32,7 @@ public class FunctionProxyBindable extends ForwardingBindable {
         }
         this.call = call;
         this.delegate = null;
-        this.declaredReturnFields = declaredReturnFields;
+        this.declaredReturnFields = DataTypeUtils.nullableLikeFields(declaredReturnFields);
         this.partitionExecutor = createPartitionExecutor(call);
     }
 

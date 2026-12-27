@@ -6,6 +6,7 @@ import org.apache.calcite.rel.type.RelDataTypeFactory;
 import org.apache.calcite.rel.type.RelDataTypeField;
 import org.apache.calcite.rel.type.RelDataTypeFieldImpl;
 import org.apache.calcite.rel.type.RelDataTypeSystem;
+import org.apache.calcite.sql.type.BasicSqlType;
 import org.apache.calcite.sql.type.SqlTypeFactoryImpl;
 import org.apache.calcite.sql.type.SqlTypeName;
 import org.junit.jupiter.api.Test;
@@ -124,6 +125,22 @@ class DataTypeUtilsTest {
                 "VARCHAR(2147483647)")) {
             assertEquals(factory.createTypeWithNullability(varchar, true), DataTypeUtils.getRelDataType(declaration));
             assertEquals(varchar, DataTypeUtils.getRelDataType(declaration + " NOT NULL"));
+        }
+    }
+
+    @Test
+    void varcharFieldsHaveCharsetAndCollationBeforeAndAfterLike() {
+        var raw = fields(new BasicSqlType(RelDataTypeSystem.DEFAULT, SqlTypeName.VARCHAR));
+        var normalized = DataTypeUtils.runtimeFields(raw);
+        var nullable = DataTypeUtils.nullableLikeFields(raw);
+        assertFalse(normalized.get(0).getType().isNullable());
+        assertTrue(nullable.get(0).getType().isNullable());
+        assertSame(normalized, DataTypeUtils.runtimeFields(normalized));
+        for (var schema : List.of(DataTypeUtils.getStringTypeField("value"), normalized, nullable)) {
+            var type = schema.get(0).getType();
+            assertNotNull(type.getCharset());
+            assertNotNull(type.getCollation());
+            assertEquals(RelDataType.PRECISION_NOT_SPECIFIED, type.getPrecision());
         }
     }
 
@@ -299,6 +316,54 @@ class DataTypeUtilsTest {
     }
 
     @Test
+    void fieldMappingIgnoresCaseAndRejectsDuplicateNamesOnEitherSide() {
+        var id = DataTypeUtils.getRelDataTypeField("id", 0, "INTEGER");
+        var upper = DataTypeUtils.getRelDataTypeField("ID", 0, "INTEGER");
+        var duplicate = DataTypeUtils.getRelDataTypeField("ID", 1, "INTEGER");
+        assertNull(DataTypeUtils.getTableFieldMapping(List.of(id), List.of(upper)));
+        assertThrows(IllegalArgumentException.class,
+                () -> DataTypeUtils.getTableFieldMapping(List.of(id), List.of(id, duplicate)));
+        assertThrows(IllegalArgumentException.class,
+                () -> DataTypeUtils.checkTableSchemaCompatible(List.of(id, duplicate), List.of(id)));
+    }
+
+    @Test
+    void likeOnlyWidensTopLevelNullability() {
+        var element = factory.createSqlType(SqlTypeName.INTEGER);
+        var array = factory.createArrayType(element, -1);
+        var declared = DataTypeUtils.nullableLikeFields(fields(array));
+        assertTrue(declared.get(0).getType().isNullable());
+        assertFalse(declared.get(0).getType().getComponentType().isNullable());
+        assertNull(DataTypeUtils.getTableFieldMapping(declared, fields(array)));
+        assertNull(DataTypeUtils.getTableFieldMapping(fields(array), declared));
+
+        var nullableElements = factory.createArrayType(factory.createTypeWithNullability(element, true), -1);
+        assertThrows(IllegalArgumentException.class,
+                () -> DataTypeUtils.checkTableSchemaCompatible(declared, fields(nullableElements)));
+    }
+
+    @Test
+    void fieldMappingChecksDecimalBoundsAfterReordering() {
+        var expected = DataTypeUtils.getRelDataTypeField("amount", 0, "DECIMAL(12,4)");
+        var extra = DataTypeUtils.getRelDataTypeField("extra_col", 0, "INTEGER");
+        for (String type : List.of("DECIMAL(18,4)", "DECIMAL(12,2)")) {
+            var actual = DataTypeUtils.getRelDataTypeField("amount", 1, type);
+            var input = CacheTable.placeholder("items", List.of(extra, actual));
+            assertThrows(IllegalArgumentException.class,
+                    () -> DataTypeUtils.adaptInputTable(input, List.of(expected)));
+        }
+    }
+
+    @Test
+    void fieldMappingChecksTemporalPrecisionAndNestedDecimalScale() {
+        for (String format : List.of("TIMESTAMP(%d)", "MAP<VARCHAR, ARRAY<DECIMAL(12,%d)>>")) {
+            var expected = fields(DataTypeUtils.getRelDataType(String.format(format, 3)));
+            var actual = fields(DataTypeUtils.getRelDataType(String.format(format, 0)));
+            assertThrows(IllegalArgumentException.class, () -> DataTypeUtils.getTableFieldMapping(expected, actual));
+        }
+    }
+
+    @Test
     void acceptsIdenticalNestedTypes() {
         RelDataType type = factory.createArrayType(factory.createMapType(
                 factory.createSqlType(SqlTypeName.INTEGER),
@@ -314,7 +379,8 @@ class DataTypeUtilsTest {
         RelDataType second = factory.createTypeWithNullability(factory.createArrayType(
                 factory.createTypeWithNullability(factory.createSqlType(SqlTypeName.VARCHAR, 20), true), -1), true);
 
-        DataTypeUtils.checkTableSchemaCompatible(fields(first), fields(second));
+        assertThrows(IllegalArgumentException.class,
+                () -> DataTypeUtils.checkTableSchemaCompatible(fields(first), fields(second)));
         RelDataType merged = DataTypeUtils.mergeTableSchemas(fields(first), fields(second)).get(0).getType();
         assertTrue(merged.isNullable());
         assertTrue(merged.getComponentType().isNullable());
