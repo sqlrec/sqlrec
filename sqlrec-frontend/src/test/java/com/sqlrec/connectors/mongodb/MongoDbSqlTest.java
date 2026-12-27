@@ -325,9 +325,7 @@ class MongoDbSqlTest {
         var table = mongoTable(ConnectorSqlMatrix.fields(keyType), 0);
         var schema = ConnectorSqlMatrix.schema(table);
         ConnectorSqlMatrix.seed(schema, keyType, false);
-        if (keyType == KeyType.BIGINT) {
-            ConnectorSqlMatrix.assertFilters(schema, false, ConnectorSqlMatrix.LENGTH_OR);
-        }
+        ConnectorSqlMatrix.assertFilters(schema, keyType, false, ConnectorSqlMatrix.LENGTH_OR);
         ConnectorSqlMatrix.assertJoins(schema, keyType, false);
     }
 

@@ -146,7 +146,7 @@ public class FunctionCompiler {
             throw new Exception("like table not found: " + likeTableName);
         }
         RelDataType rowType = table.getRowType(new JavaTypeFactoryImpl());
-        return rowType.getFieldList();
+        return DataTypeUtils.runtimeFields(rowType.getFieldList());
     }
 
     private void compileFunctionBody(SqlNode node, String sql) throws Exception {

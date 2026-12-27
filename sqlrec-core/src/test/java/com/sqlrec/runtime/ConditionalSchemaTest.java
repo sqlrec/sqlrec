@@ -121,14 +121,16 @@ class ConditionalSchemaTest {
     }
 
     @Test
-    void differentStringBoundsAreMerged() throws Exception {
+    void differentStringBoundsShareUnboundedCacheType() throws Exception {
         for (boolean parallel : List.of(false, true)) {
             SqlFunctionBindable function = compile("string_bounds",
                     "IF (SELECT FALSE) THEN (CACHE TABLE output_table AS SELECT CAST('a' AS VARCHAR(1)) AS text_value) "
                             + "ELSE (CACHE TABLE output_table AS SELECT CAST('abcdef' AS VARCHAR(6)) AS text_value)",
                     "RETURN SELECT CHAR_LENGTH(text_value) AS text_length FROM output_table");
             assertEquals(6, execute(function, parallel)[0]);
-            assertEquals(6, function.getBindableList().getFirst().getCacheTableDataFields().getFirst().getType().getPrecision());
+            var type = function.getBindableList().getFirst().getCacheTableDataFields().getFirst().getType();
+            assertEquals(SqlTypeName.VARCHAR, type.getSqlTypeName());
+            assertEquals(RelDataType.PRECISION_NOT_SPECIFIED, type.getPrecision());
         }
     }
 

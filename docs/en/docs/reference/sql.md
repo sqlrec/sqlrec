@@ -129,6 +129,8 @@ DEFINE INPUT TABLE table_name LIKE existing_table
 1. **Explicit Definition**: Specify column names and types. Columns allow `NULL` by default.
 2. **LIKE Clause**: Copy column names, types, and nullability from an existing table.
 
+Use `STRING` or `VARCHAR` for string columns. SQLRec stores these types and the compatible declarations `VARCHAR(n)`, `CHAR(n)`, and `TEXT` as unbounded `VARCHAR` at runtime, including array elements and map keys and values. External tables retain their declared types. Explicit casts pad or truncate values before storage. For example, `CAST('a' AS CHAR(3))` retains two trailing spaces.
+
 **Example:**
 
 ```sql

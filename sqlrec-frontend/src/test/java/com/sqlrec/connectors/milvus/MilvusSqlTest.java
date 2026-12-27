@@ -814,10 +814,8 @@ class MilvusSqlTest {
             createMatrixCollection(client, config, keyType);
             var schema = ConnectorSqlMatrix.schema(new MilvusCalciteTable(config));
             ConnectorSqlMatrix.seed(schema, keyType, true);
-            if (keyType == KeyType.BIGINT) {
-                ConnectorSqlMatrix.assertFilters(schema, false,
-                        ConnectorSqlMatrix.LENGTH_OR, ConnectorSqlMatrix.ESCAPED_LIKE);
-            }
+            ConnectorSqlMatrix.assertFilters(schema, keyType, false,
+                    ConnectorSqlMatrix.LENGTH_OR, ConnectorSqlMatrix.ESCAPED_LIKE);
             ConnectorSqlMatrix.assertJoins(schema, keyType, false);
         } finally {
             dropCollection(client, config.collection);

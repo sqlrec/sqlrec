@@ -1,9 +1,11 @@
 package com.sqlrec.rules;
 
 import com.sqlrec.common.config.Consts;
+import com.sqlrec.common.schema.FieldSchema;
 import com.sqlrec.common.schema.SqlRecKvTable;
 import com.sqlrec.common.schema.SqlRecCollection;
 import com.sqlrec.common.schema.SqlRecTable;
+import com.sqlrec.common.utils.DataTypeUtils;
 import com.sqlrec.compiler.NormalSqlCompiler;
 import com.sqlrec.runtime.BindableInterface;
 import com.sqlrec.runtime.ExecuteContextImpl;
@@ -153,6 +155,21 @@ public class CalciteRuleRegressionTest {
 
         assertInstanceOf(LogicalJoin.class, join);
         assertNull(RuleManager.KV_JOIN.convert(join));
+    }
+
+    @Test
+    void globalHotRecallUsesStringPrimaryKeyWithoutScanning() throws Exception {
+        for (String keyType : List.of("VARCHAR(2147483647) NOT NULL", "VARCHAR(32) NOT NULL")) {
+            var table = new GlobalHotItemTable(keyType);
+            rootSchema.plus().getSubSchema(Consts.DEFAULT_SCHEMA_NAME).add(table.getTableName(), table);
+            var rows = execute(compile("""
+                    SELECT movie_id, 'global_hot_recall' AS rec_reason
+                    FROM global_hot_item WHERE invert_key = 'global' LIMIT 300
+                    """));
+            assertEquals(2, rows.size());
+            assertArrayEquals(new Object[]{1L, "global_hot_recall"}, rows.get(0));
+            assertArrayEquals(new Object[]{2L, "global_hot_recall"}, rows.get(1));
+        }
     }
 
     @Test
@@ -419,6 +436,44 @@ public class CalciteRuleRegressionTest {
         @Override
         public void transformTo(RelNode rel, Map<RelNode, RelNode> equiv,
                                 RelHintsPropagator handler) {
+            throw new UnsupportedOperationException();
+        }
+    }
+
+    private static final class GlobalHotItemTable extends SqlRecKvTable {
+        private final String keyType;
+
+        private GlobalHotItemTable(String keyType) {
+            this.keyType = keyType;
+            setTableName("global_hot_item");
+        }
+
+        @Override
+        public RelDataType getRowType(RelDataTypeFactory factory) {
+            return DataTypeUtils.getRelDataType(factory, List.of(
+                    new FieldSchema("invert_key", keyType),
+                    new FieldSchema("movie_id", "BIGINT"),
+                    new FieldSchema("score", "FLOAT")));
+        }
+
+        @Override
+        public int getPrimaryKeyIndex() {
+            return 0;
+        }
+
+        @Override
+        public Map<Object, List<Object[]>> getByPrimaryKeyImpl(Set<Object> keys) {
+            assertEquals(Set.of("global"), keys);
+            return Map.of("global", List.of(new Object[]{"global", 1L, 2f}, new Object[]{"global", 2L, 1f}));
+        }
+
+        @Override
+        protected Enumerable<Object[]> scanImpl(List<RexNode> filters) {
+            throw new AssertionError("Unexpected full scan for " + keyType);
+        }
+
+        @Override
+        public Collection<?> getModifiableCollection() {
             throw new UnsupportedOperationException();
         }
     }

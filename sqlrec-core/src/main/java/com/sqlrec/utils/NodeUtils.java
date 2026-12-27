@@ -2,6 +2,7 @@ package com.sqlrec.utils;
 
 import com.sqlrec.common.schema.CacheTable;
 import com.sqlrec.common.schema.SqlRecKvTable;
+import com.sqlrec.common.utils.FilterUtils;
 import org.apache.calcite.adapter.enumerable.EnumerableLimit;
 import org.apache.calcite.jdbc.CalciteSchema;
 import org.apache.calcite.linq4j.tree.Expression;
@@ -98,8 +99,8 @@ public class NodeUtils {
     public static Map.@Nullable Entry<Integer, Integer> getJoinKeyColIndex(RexNode condition, int leftFieldCount) {
         if (!(condition instanceof RexCall call) || call.getKind() != SqlKind.EQUALS
                 || call.getOperands().size() != 2
-                || !(call.getOperands().get(0) instanceof RexInputRef first)
-                || !(call.getOperands().get(1) instanceof RexInputRef second)) {
+                || !(FilterUtils.stripWideningVarcharCasts(call.getOperands().get(0)) instanceof RexInputRef first)
+                || !(FilterUtils.stripWideningVarcharCasts(call.getOperands().get(1)) instanceof RexInputRef second)) {
             return null;
         }
 

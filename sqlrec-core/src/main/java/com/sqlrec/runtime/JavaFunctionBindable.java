@@ -5,6 +5,7 @@ import com.sqlrec.common.config.SqlRecConfigs;
 import com.sqlrec.common.runtime.ExecuteContext;
 import com.sqlrec.common.runtime.UnionLikeTableFunction;
 import com.sqlrec.common.schema.CacheTable;
+import com.sqlrec.common.utils.DataTypeUtils;
 import com.sqlrec.common.utils.RowTransformUtils;
 import com.sqlrec.sql.parser.SqlGetVariable;
 import com.sqlrec.utils.JavaFunctionMethodMatcher;
@@ -58,7 +59,7 @@ public class JavaFunctionBindable extends BindableInterface {
             Object outputTable = callEvalMethod(new ExecuteContextImpl(schema));
             resolvedReturnDataFields = ((CacheTable) outputTable).getDataFields();
         }
-        this.returnDataFields = resolvedReturnDataFields;
+        this.returnDataFields = DataTypeUtils.runtimeFields(resolvedReturnDataFields);
     }
 
     private static CacheTable resolveTableInput(SqlNode input, CalciteSchema schema, int inputIndex) {

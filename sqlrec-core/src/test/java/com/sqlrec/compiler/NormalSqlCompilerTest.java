@@ -33,21 +33,15 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 
 public class NormalSqlCompilerTest {
     @Test
-    void stringLiteralsUseUnboundedVarcharAndExplicitCastsKeepTheirBounds() throws Exception {
+    void stringOutputsUseUnboundedVarcharAfterExplicitPaddingAndTruncation() throws Exception {
         var schema = CalciteSchema.createRootSchema(false);
         var query = NormalSqlCompiler.getNormalSqlBindable(
-                "SELECT '', 'a ', _UTF8'召回', CAST('a' AS CHAR(3)), CAST('b' AS VARCHAR(8))",
+                "SELECT '', 'a ', _UTF8'召回', CAST('a' AS CHAR(3)), CAST('book' AS VARCHAR(2))",
                 schema, Consts.DEFAULT_SCHEMA_NAME);
         var fields = query.getReturnDataFields();
-        assertUnboundedVarchar(fields.get(0).getType());
-        assertUnboundedVarchar(fields.get(1).getType());
-        assertUnboundedVarchar(fields.get(2).getType());
+        fields.forEach(field -> assertUnboundedVarchar(field.getType()));
         assertEquals(StandardCharsets.UTF_8, fields.get(2).getType().getCharset());
-        assertEquals(SqlTypeName.CHAR, fields.get(3).getType().getSqlTypeName());
-        assertEquals(3, fields.get(3).getType().getPrecision());
-        assertEquals(SqlTypeName.VARCHAR, fields.get(4).getType().getSqlTypeName());
-        assertEquals(8, fields.get(4).getType().getPrecision());
-        assertArrayEquals(new Object[]{"", "a ", "召回", "a  ", "b"},
+        assertArrayEquals(new Object[]{"", "a ", "召回", "a  ", "bo"},
                 query.bind(new ExecuteContextImpl(schema)).toList().getFirst());
     }
 

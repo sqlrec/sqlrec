@@ -64,13 +64,14 @@ class DataTypeUtilsTest {
     }
 
     @Test
-    void parsesNestedCollectionTypesWithoutLosingBounds() {
+    void normalizesNestedStringsWhilePreservingDecimalBounds() {
         RelDataType type = DataTypeUtils.getRelDataType(
                 "MAP<VARCHAR(12) NOT NULL, ARRAY<DECIMAL(8, 2)>> NOT NULL");
         assertEquals(SqlTypeName.MAP, type.getSqlTypeName());
         assertFalse(type.isNullable());
         assertFalse(type.getKeyType().isNullable());
-        assertEquals(12, type.getKeyType().getPrecision());
+        assertEquals(SqlTypeName.VARCHAR, type.getKeyType().getSqlTypeName());
+        assertEquals(RelDataType.PRECISION_NOT_SPECIFIED, type.getKeyType().getPrecision());
         RelDataType amount = type.getValueType().getComponentType();
         assertEquals(8, amount.getPrecision());
         assertEquals(2, amount.getScale());
@@ -117,14 +118,32 @@ class DataTypeUtilsTest {
     }
 
     @Test
-    public void testGetRelDataTypeParameterizedCharacterTypes() {
-        RelDataType charType = DataTypeUtils.getRelDataType("CHAR(20)");
-        RelDataType varcharType = DataTypeUtils.getRelDataType(" varchar ( 100 ) not null ");
+    void stringDeclarationsHaveOneRuntimeType() {
+        var varchar = factory.createSqlType(SqlTypeName.VARCHAR);
+        for (String declaration : List.of("STRING", "TEXT", "CHAR(20)", "VARCHAR", "varchar ( 100 )",
+                "VARCHAR(2147483647)")) {
+            assertEquals(factory.createTypeWithNullability(varchar, true), DataTypeUtils.getRelDataType(declaration));
+            assertEquals(varchar, DataTypeUtils.getRelDataType(declaration + " NOT NULL"));
+        }
+    }
 
-        assertEquals(SqlTypeName.CHAR, charType.getSqlTypeName());
-        assertEquals(20, charType.getPrecision());
-        assertEquals(SqlTypeName.VARCHAR, varcharType.getSqlTypeName());
-        assertEquals(100, varcharType.getPrecision());
+    @Test
+    void runtimeFieldsPreservesAbsentAndEmptySchemas() {
+        assertNull(DataTypeUtils.runtimeFields(null));
+        List<RelDataTypeField> empty = List.of();
+        assertSame(empty, DataTypeUtils.runtimeFields(empty));
+    }
+
+    @Test
+    void cacheNormalizesNestedFieldsWithoutChangingValuesOrSourceSchema() {
+        var element = factory.createSqlType(SqlTypeName.CHAR, 3);
+        var original = fields(factory.createArrayType(element, -1));
+        Object[] row = {List.of("a  ")};
+        var table = CacheTable.fromRows("labels", List.<Object[]>of(row), original);
+        assertEquals(factory.createSqlType(SqlTypeName.VARCHAR),
+                table.getDataFields().get(0).getType().getComponentType());
+        assertEquals(element, original.get(0).getType().getComponentType());
+        assertSame(row, table.scan(null).first());
     }
 
     @Test
@@ -290,7 +309,7 @@ class DataTypeUtilsTest {
     }
 
     @Test
-    void preservesNestedNullabilityAndStringBoundsMerging() {
+    void preservesNestedNullabilityAndNormalizesMergedStrings() {
         RelDataType first = factory.createArrayType(factory.createSqlType(SqlTypeName.CHAR, 1), -1);
         RelDataType second = factory.createTypeWithNullability(factory.createArrayType(
                 factory.createTypeWithNullability(factory.createSqlType(SqlTypeName.VARCHAR, 20), true), -1), true);
@@ -300,7 +319,7 @@ class DataTypeUtilsTest {
         assertTrue(merged.isNullable());
         assertTrue(merged.getComponentType().isNullable());
         assertEquals(SqlTypeName.VARCHAR, merged.getComponentType().getSqlTypeName());
-        assertEquals(20, merged.getComponentType().getPrecision());
+        assertEquals(RelDataType.PRECISION_NOT_SPECIFIED, merged.getComponentType().getPrecision());
     }
 
     private void assertIncompatible(RelDataType first, RelDataType second) {

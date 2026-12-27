@@ -1,5 +1,6 @@
 package com.sqlrec.common.schema;
 
+import com.sqlrec.common.utils.DataTypeUtils;
 import org.apache.calcite.DataContext;
 import org.apache.calcite.linq4j.Enumerable;
 import org.apache.calcite.linq4j.Linq4j;
@@ -29,7 +30,7 @@ public class CacheTable extends SqlRecTable implements ScannableTable {
             boolean ready, int count) {
         this.name = tableName;
         this.enumerable = enumerable;
-        this.dataFields = dataFields;
+        this.dataFields = DataTypeUtils.runtimeFields(dataFields);
         this.ready = ready;
         this.knownRowCount = count;
     }

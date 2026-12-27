@@ -11,6 +11,22 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 
 class HiveTableUtilsTest {
     @Test
+    void flinkSerializedStringLoadsAsUnboundedVarchar() {
+        Table table = new Table();
+        table.setSd(new StorageDescriptor());
+        table.putToParameters("flink.schema.0.name", "invert_key");
+        table.putToParameters("flink.schema.0.data-type", "VARCHAR(2147483647) NOT NULL");
+        table.putToParameters("flink.schema.1.name", "label");
+        table.putToParameters("flink.schema.1.data-type", "VARCHAR(32)");
+
+        var fields = HiveTableUtils.parse(table);
+        assertEquals(DataTypeUtils.getRelDataType("VARCHAR NOT NULL"),
+                DataTypeUtils.getRelDataType(fields.get(0).getType()));
+        assertEquals("VARCHAR(32)", fields.get(1).getType());
+        assertEquals(DataTypeUtils.getRelDataType("VARCHAR"), DataTypeUtils.getRelDataType(fields.get(1).getType()));
+    }
+
+    @Test
     void flinkFallbackPreservesFieldNamesAndNullability() {
         String declaration = "ARRAY<VARCHAR(12) NOT NULL> NOT NULL";
         Table table = new Table();

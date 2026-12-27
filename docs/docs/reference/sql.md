@@ -129,6 +129,8 @@ DEFINE INPUT TABLE table_name LIKE existing_table
 1. **显式定义**：直接指定列名和列类型，列默认允许 `NULL`
 2. **LIKE 子句**：复制已有表的列名、类型和可空性
 
+字符串列建议使用 `STRING` 或 `VARCHAR`。SQLRec 在执行时将这些类型以及兼容的 `VARCHAR(n)`、`CHAR(n)` 和 `TEXT` 统一为无长度限制的 `VARCHAR`，包括数组元素和映射的键值。外部表仍保留原始列定义。显式 `CAST` 先按指定长度补空格或截断，再存储结果。例如，`CAST('a' AS CHAR(3))` 的结果保留两个尾随空格。
+
 **示例：**
 
 ```sql

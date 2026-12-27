@@ -1,6 +1,7 @@
 package com.sqlrec.rules;
 
 import com.google.common.collect.ImmutableList;
+import com.sqlrec.common.utils.FilterUtils;
 import com.sqlrec.node.FilterableTableScan;
 import org.apache.calcite.adapter.enumerable.EnumerableInterpreter;
 import org.apache.calcite.plan.RelOptRuleCall;
@@ -73,8 +74,8 @@ public class SqlRecFilterTableScanRule extends RelRule<FilterTableScanRule.Confi
         final ImmutableList.Builder<RexNode> filters = ImmutableList.builder();
         final Mapping mapping = Mappings.target(projects,
                 scan.getTable().getRowType().getFieldCount());
-        filters.add(
-                RexUtil.apply(mapping.inverse(), filter.getCondition()));
+        RexNode condition = RexUtil.apply(mapping.inverse(), filter.getCondition());
+        filters.add(FilterUtils.stripWideningVarcharCasts(condition));
         TableScan kvTableScan = FilterableTableScan.create(
                 scan.getCluster(), scan.getTable(), filters.build(), projects
         );

@@ -44,6 +44,7 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.MethodSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
@@ -97,6 +98,29 @@ class RedisSqlTest {
         new SqlTestCase("select * from t1 where id = 99",
                 Collections.singletonList(new Object[]{99, "Moved", 1})).test(schema);
         new SqlTestCase("delete from t1 where id = 99", null).test(schema);
+    }
+
+    // Flink stores STRING as VARCHAR(2147483647) in Hive.
+    @ParameterizedTest
+    @ValueSource(strings = {"STRING NOT NULL", "VARCHAR NOT NULL", "VARCHAR(32) NOT NULL",
+            "VARCHAR(2147483647) NOT NULL"})
+    void globalHotRecallReadsRedisListByStringPrimaryKey(String keyType) throws Exception {
+        var config = config(Mode.SINGLE, "global_hot_item", RedisOptions.LIST_DATA_STRUCTURE, List.of(
+                new FieldSchema("invert_key", keyType),
+                new FieldSchema("movie_id", "BIGINT"),
+                new FieldSchema("score", "FLOAT")));
+        config.cacheTtl = 0;
+        var schema = sqlSchema(Map.of("global_hot_item", openTable(config)));
+        keysToDelete.add(new RedisKey(config, "global"));
+        keysToDelete.add(new RedisKey(config, "other"));
+
+        execute(schema, "INSERT INTO global_hot_item VALUES ('global', 1, 0.8)");
+        execute(schema, "INSERT INTO global_hot_item VALUES ('global', 2, 0.9), ('other', 3, 1.0)");
+
+        checkRows(schema, """
+                SELECT movie_id, 'global_hot_recall' AS rec_reason
+                FROM global_hot_item WHERE invert_key = 'global' LIMIT 300
+                """, List.of(new Object[]{2L, "global_hot_recall"}, new Object[]{1L, "global_hot_recall"}));
     }
 
     @Test
@@ -918,9 +942,7 @@ class RedisSqlTest {
             ConnectorSqlMatrix.seedKeys(keyType).forEach(key -> keysToDelete.add(new RedisKey(config, key)));
             var schema = ConnectorSqlMatrix.schema(table);
             ConnectorSqlMatrix.seed(schema, keyType, false);
-            if (keyType == KeyType.BIGINT) {
-                ConnectorSqlMatrix.assertFilters(schema, true);
-            }
+            ConnectorSqlMatrix.assertFilters(schema, keyType, true);
             ConnectorSqlMatrix.assertJoins(schema, keyType, true);
         }
     }

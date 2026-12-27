@@ -568,9 +568,7 @@ class JdbcSqlTest {
             statement.execute("create table items (id " + keyType.name() + " primary key, label varchar, score int)");
             var schema = ConnectorSqlMatrix.schema(new JdbcCalciteTable(config));
             ConnectorSqlMatrix.seed(schema, keyType, false);
-            if (keyType == KeyType.BIGINT) {
-                ConnectorSqlMatrix.assertFilters(schema, false);
-            }
+            ConnectorSqlMatrix.assertFilters(schema, keyType, false);
             ConnectorSqlMatrix.assertJoins(schema, keyType, false);
         }
     }

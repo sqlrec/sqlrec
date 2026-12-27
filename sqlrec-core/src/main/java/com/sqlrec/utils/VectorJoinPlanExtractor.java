@@ -2,6 +2,7 @@ package com.sqlrec.utils;
 
 import com.sqlrec.common.schema.VectorSearchMetric;
 import com.sqlrec.common.schema.VectorSearchable;
+import com.sqlrec.common.utils.FilterUtils;
 import org.apache.calcite.plan.RelOptTable;
 import org.apache.calcite.plan.RelOptUtil;
 import org.apache.calcite.plan.volcano.RelSubset;
@@ -155,11 +156,11 @@ public final class VectorJoinPlanExtractor {
                 continue;
             }
 
-            if (!vectorTable.supportsJoinFilter(
-                    conjunct, leftFieldCount, rightFieldCount)) {
+            RexNode pushed = FilterUtils.stripWideningVarcharCasts(conjunct);
+            if (!vectorTable.supportsJoinFilter(pushed, leftFieldCount, rightFieldCount)) {
                 return FilterSplit.unsupported();
             }
-            pushedFilters.add(conjunct);
+            pushedFilters.add(pushed);
         }
 
         return FilterSplit.supported(

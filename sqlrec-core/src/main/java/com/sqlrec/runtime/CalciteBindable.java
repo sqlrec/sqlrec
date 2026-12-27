@@ -1,5 +1,6 @@
 package com.sqlrec.runtime;
 
+import com.sqlrec.common.utils.DataTypeUtils;
 import com.sqlrec.common.utils.RowTransformUtils;
 import com.sqlrec.utils.NodeUtils;
 import org.apache.calcite.linq4j.Enumerable;
@@ -34,7 +35,7 @@ public class CalciteBindable extends BindableInterface {
     ) {
         this.parameters = parameters;
         this.bindable = bindable;
-        this.outputFields = outputFields;
+        this.outputFields = DataTypeUtils.runtimeFields(outputFields);
         this.simpleUnion = NodeUtils.isSimpleUnion(bestExp);
         this.tables = NodeUtils.tableAccess(bestExp);
         this.logicalPlan = logicalPlan;

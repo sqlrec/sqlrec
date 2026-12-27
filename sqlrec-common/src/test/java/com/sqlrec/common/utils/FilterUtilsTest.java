@@ -13,6 +13,7 @@ import org.junit.jupiter.api.Test;
 
 import java.math.BigDecimal;
 import java.util.Collections;
+import java.util.List;
 import java.util.regex.Pattern;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -65,6 +66,50 @@ class FilterUtilsTest {
                 Collections.singletonList(condition), 0));
         assertEquals(Collections.singletonList(condition), FilterUtils.getPrimaryKeyFilters(
                 Collections.singletonList(condition), 0));
+    }
+
+    @Test
+    void extractsKeyThroughWideningVarcharCastsInEitherOrder() {
+        RexNode key = rexBuilder.makeInputRef(types.createSqlType(SqlTypeName.VARCHAR, 32), 0);
+        RexNode literal = rexBuilder.makeLiteral("global");
+        for (var target : List.of(types.createSqlType(SqlTypeName.VARCHAR, 64),
+                types.createSqlType(SqlTypeName.VARCHAR))) {
+            RexNode cast = rexBuilder.makeCast(target, key);
+            for (RexNode condition : List.of(
+                    rexBuilder.makeCall(SqlStdOperatorTable.EQUALS, cast, literal),
+                    rexBuilder.makeCall(SqlStdOperatorTable.EQUALS, literal, cast))) {
+                var filters = FilterUtils.getPrimaryKeyFilters(List.of(condition), 0);
+                assertEquals("global", FilterUtils.extractPrimaryKeyValue(filters, 0));
+                assertNull(FilterUtils.extractPrimaryKeyValue(filters, 1));
+            }
+        }
+    }
+
+    @Test
+    void connectorPredicatesKeepTruncationInsideWideningCasts() {
+        var bounded = types.createSqlType(SqlTypeName.VARCHAR, 12);
+        var unbounded = types.createSqlType(SqlTypeName.VARCHAR);
+        RexNode field = rexBuilder.makeInputRef(bounded, 0);
+        RexNode truncated = rexBuilder.makeCast(bounded, input(1, SqlTypeName.VARCHAR));
+        RexNode literal = rexBuilder.makeLiteral("global");
+        var equals = SqlStdOperatorTable.EQUALS;
+        RexNode filter = rexBuilder.makeCall(SqlStdOperatorTable.OR,
+                rexBuilder.makeCall(equals, rexBuilder.makeCast(unbounded, field), literal),
+                rexBuilder.makeCall(equals, rexBuilder.makeCast(unbounded, truncated), literal));
+        RexNode expected = rexBuilder.makeCall(SqlStdOperatorTable.OR,
+                rexBuilder.makeCall(equals, field, literal), rexBuilder.makeCall(equals, truncated, literal));
+        assertEquals(expected, FilterUtils.stripWideningVarcharCasts(filter));
+    }
+
+    @Test
+    void rejectsCastsThatCanChangeKeyValues() {
+        RexNode key = input(0, SqlTypeName.VARCHAR);
+        for (var target : List.of(types.createSqlType(SqlTypeName.VARCHAR, 3),
+                types.createSqlType(SqlTypeName.CHAR, 10), types.createSqlType(SqlTypeName.INTEGER))) {
+            RexNode condition = rexBuilder.makeCall(SqlStdOperatorTable.EQUALS,
+                    rexBuilder.makeCast(target, key), rexBuilder.makeLiteral("123"));
+            assertNull(FilterUtils.extractPrimaryKeyValue(List.of(condition), 0));
+        }
     }
 
     @Test

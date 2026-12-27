@@ -4,6 +4,7 @@ import com.sqlrec.compiler.NormalSqlCompiler;
 import com.sqlrec.sql.parser.SqlRecSqlParser;
 import org.apache.calcite.adapter.enumerable.EnumerableLimit;
 import org.apache.calcite.jdbc.CalciteSchema;
+import org.apache.calcite.jdbc.JavaTypeFactoryImpl;
 import org.apache.calcite.plan.RelOptSchema;
 import org.apache.calcite.plan.RelOptTable;
 import org.apache.calcite.rel.RelNode;
@@ -16,18 +17,37 @@ import org.apache.calcite.rel.core.Sort;
 import org.apache.calcite.rel.core.TableScan;
 import org.apache.calcite.rel.core.Union;
 import org.apache.calcite.rel.core.Values;
+import org.apache.calcite.rex.RexBuilder;
 import org.apache.calcite.schema.FilterableTable;
 import org.apache.calcite.schema.impl.AbstractSchema;
 import org.apache.calcite.sql.SqlNode;
+import org.apache.calcite.sql.fun.SqlStdOperatorTable;
+import org.apache.calcite.sql.type.SqlTypeName;
 import org.junit.jupiter.api.Test;
 
 import java.util.List;
+import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
 public class NodeUtilsTest {
+
+    @Test
+    void joinKeysAllowVarcharWideningButRejectTruncation() {
+        var types = new JavaTypeFactoryImpl();
+        var builder = new RexBuilder(types);
+        var bounded = types.createSqlType(SqlTypeName.VARCHAR, 32);
+        var unbounded = types.createSqlType(SqlTypeName.VARCHAR);
+        var left = builder.makeInputRef(bounded, 1);
+        var right = builder.makeInputRef(unbounded, 2);
+        var widened = builder.makeCast(unbounded, left);
+        var equals = SqlStdOperatorTable.EQUALS;
+        assertEquals(Map.entry(1, 0), NodeUtils.getJoinKeyColIndex(builder.makeCall(equals, widened, right), 2));
+        assertEquals(Map.entry(1, 0), NodeUtils.getJoinKeyColIndex(builder.makeCall(equals, right, widened), 2));
+        assertNull(NodeUtils.getJoinKeyColIndex(builder.makeCall(equals, left, builder.makeCast(bounded, right)), 2));
+    }
 
     @Test
     void simpleUnionAllowsScansValuesAndRowTransformations() {

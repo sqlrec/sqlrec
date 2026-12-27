@@ -11,7 +11,6 @@ import org.apache.calcite.rel.type.RelDataTypeFactory;
 import org.apache.calcite.rel.type.RelDataTypeField;
 import org.apache.calcite.rel.type.RelDataTypeFieldImpl;
 import org.apache.calcite.rel.type.RelDataTypeSystem;
-import org.apache.calcite.sql.SqlAlienSystemTypeNameSpec;
 import org.apache.calcite.sql.SqlBasicTypeNameSpec;
 import org.apache.calcite.sql.SqlDataTypeSpec;
 import org.apache.calcite.sql.SqlIdentifier;
@@ -43,6 +42,66 @@ import java.util.Properties;
 
 /** Parses SQL types and builds and compares Calcite schemas. */
 public class DataTypeUtils {
+    private static final RelDataTypeFactory RUNTIME_TYPES = new SqlTypeFactoryImpl(RelDataTypeSystem.DEFAULT);
+
+    /** Normalize storage schemas without changing CAST expressions or copying already normalized fields. */
+    public static List<RelDataTypeField> runtimeFields(List<RelDataTypeField> fields) {
+        // Conditions and void functions can have no output schema.
+        if (fields == null) {
+            return null;
+        }
+        List<RelDataTypeField> result = fields;
+        for (int i = 0; i < fields.size(); i++) {
+            RelDataTypeField field = fields.get(i);
+            RelDataType type = runtimeType(RUNTIME_TYPES, field.getType());
+            if (type != field.getType()) {
+                if (result == fields) {
+                    result = new ArrayList<>(fields);
+                }
+                result.set(i, new RelDataTypeFieldImpl(field.getName(), field.getIndex(), type));
+            }
+        }
+        return result;
+    }
+
+    private static RelDataType runtimeType(RelDataTypeFactory factory, RelDataType type) {
+        RelDataType result;
+        switch (type.getSqlTypeName()) {
+            case VARCHAR:
+            case CHAR:
+                if (type.getSqlTypeName() == SqlTypeName.VARCHAR
+                        && type.getPrecision() == RelDataType.PRECISION_NOT_SPECIFIED) {
+                    return type;
+                }
+                // Includes Flink's serialized STRING (VARCHAR(2147483647)) and legacy CHAR fields.
+                result = factory.createSqlType(SqlTypeName.VARCHAR);
+                if (type.getCharset() != null && type.getCollation() != null) {
+                    result = factory.createTypeWithCharsetAndCollation(result, type.getCharset(), type.getCollation());
+                }
+                break;
+            case ARRAY:
+            case MULTISET:
+                RelDataType element = runtimeType(factory, type.getComponentType());
+                if (element == type.getComponentType()) {
+                    return type;
+                }
+                result = type.getSqlTypeName() == SqlTypeName.ARRAY
+                        ? factory.createArrayType(element, -1) : factory.createMultisetType(element, -1);
+                break;
+            case MAP:
+                RelDataType key = runtimeType(factory, type.getKeyType());
+                RelDataType value = runtimeType(factory, type.getValueType());
+                if (key == type.getKeyType() && value == type.getValueType()) {
+                    return type;
+                }
+                result = factory.createMapType(key, value);
+                break;
+            default:
+                return type;
+        }
+        return factory.createTypeWithNullability(result, type.isNullable());
+    }
+
     /** Builds a Calcite row type in the declared column order using SQLRec's SQL type rules. */
     public static RelDataType getRelDataType(RelDataTypeFactory typeFactory, List<FieldSchema> fieldSchemas) {
         RelDataTypeFactory.FieldInfoBuilder builder = typeFactory.builder();
@@ -83,7 +142,7 @@ public class DataTypeUtils {
                     List.of(), typeFactory, new CalciteConnectionConfigImpl(new Properties()));
             SqlValidator validator = SqlValidatorUtil.newValidator(
                     SqlStdOperatorTable.instance(), catalog, typeFactory, SqlValidator.Config.DEFAULT);
-            return requireSupportedColumnType(spec.deriveType(validator, true));
+            return runtimeType(typeFactory, requireSupportedColumnType(spec.deriveType(validator, true)));
         } catch (ParseException | TokenMgrError invalidType) {
             throw new IllegalArgumentException("Invalid SQL type: " + type, invalidType);
         }
@@ -96,10 +155,6 @@ public class DataTypeUtils {
 
     /** Applies SQLRec's aliases to the parsed type. */
     private static SqlTypeNameSpec normalizeType(SqlTypeNameSpec type) {
-        if (type instanceof SqlAlienSystemTypeNameSpec && type.getTypeName().getSimple().equals("VARCHAR")) {
-            // Flink STRING has a length bound; SQLRec STRING uses Calcite's unbounded VARCHAR.
-            return new SqlBasicTypeNameSpec(SqlTypeName.VARCHAR, type.getParserPos());
-        }
         if (type instanceof SqlUserDefinedTypeNameSpec) {
             String name = type.getTypeName().getSimple().toUpperCase(Locale.ROOT);
             SqlTypeName scalar = name.equals("TEXT") ? SqlTypeName.VARCHAR : SqlTypeName.get(name);
@@ -129,11 +184,8 @@ public class DataTypeUtils {
         if (typeName == SqlTypeName.ARRAY || typeName == SqlTypeName.MULTISET || typeName == SqlTypeName.MAP) {
             throw new IllegalArgumentException("Specify a complete SQL type for " + typeName);
         }
-        return new RelDataTypeFieldImpl(
-                name,
-                index,
-                requireSupportedColumnType(new BasicSqlType(RelDataTypeSystem.DEFAULT, typeName))
-        );
+        RelDataType type = new BasicSqlType(RelDataTypeSystem.DEFAULT, typeName);
+        return new RelDataTypeFieldImpl(name, index, runtimeType(RUNTIME_TYPES, requireSupportedColumnType(type)));
     }
 
     public static RelDataTypeField getRelDataTypeField(String name, int index, String typeName) {
@@ -168,13 +220,13 @@ public class DataTypeUtils {
 
         List<RelDataTypeField> relDataTypeFields = new ArrayList<>();
         for (int i = 0; i < columnList.size(); i++) {
-            SqlTypeNameSpec columnType = columnTypeList.get(i);
+            SqlTypeNameSpec columnType = normalizeType(columnTypeList.get(i));
             SqlDataTypeSpec typeSpec = new SqlDataTypeSpec(columnType, columnType.getParserPos());
             relDataTypeFields.add(
                     new RelDataTypeFieldImpl(
                             columnList.get(i).getSimple(),
                             i,
-                            typeSpec.deriveType(validator, true)
+                            runtimeType(validator.getTypeFactory(), typeSpec.deriveType(validator, true))
                     )
             );
         }
@@ -327,7 +379,7 @@ public class DataTypeUtils {
         }
     }
 
-    /** Common schema for alternative results, preserving nullability and type bounds from both. */
+    /** Common runtime schema for alternative results, preserving nullability and numeric bounds. */
     public static List<RelDataTypeField> mergeTableSchemas(
             List<RelDataTypeField> first, List<RelDataTypeField> second) {
         checkTableSchemaSame(first, second);
@@ -338,7 +390,7 @@ public class DataTypeUtils {
             if (type == null) {
                 throw new IllegalArgumentException("cannot merge field types: " + first.get(i) + " and " + second.get(i));
             }
-            merged.add(new RelDataTypeFieldImpl(first.get(i).getName(), i, type));
+            merged.add(new RelDataTypeFieldImpl(first.get(i).getName(), i, runtimeType(factory, type)));
         }
         return merged;
     }

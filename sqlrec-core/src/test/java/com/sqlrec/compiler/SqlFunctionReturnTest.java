@@ -140,6 +140,27 @@ class SqlFunctionReturnTest {
     }
 
     @Test
+    void declaredAndInheritedInputStringsHaveUnboundedVarcharType() throws Exception {
+        schema.add("string_source", new AbstractTable() {
+            @Override
+            public RelDataType getRowType(RelDataTypeFactory factory) {
+                return factory.builder().add("label", SqlTypeName.CHAR, 4).build();
+            }
+        });
+        var compiler = new FunctionCompiler(schema, new CompileManager());
+        compiler.compileAllSql(List.of("CREATE SQL FUNCTION string_inputs",
+                "DEFINE INPUT TABLE candidates(a STRING, b VARCHAR(32), c CHAR(4), d TEXT)",
+                "DEFINE INPUT TABLE inherited_labels LIKE string_source",
+                "RETURN candidates"));
+        for (var input : compiler.getFunctionBindable().getInputTables()) {
+            for (var field : input.fields()) {
+                assertEquals(SqlTypeName.VARCHAR, field.getType().getSqlTypeName());
+                assertEquals(RelDataType.PRECISION_NOT_SPECIFIED, field.getType().getPrecision());
+            }
+        }
+    }
+
+    @Test
     void declaredInputColumnsSupportNullChecksAndDefaults() throws Exception {
         SqlFunctionBindable function = compile(
                 "nullable_input",

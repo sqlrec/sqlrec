@@ -88,6 +88,20 @@ public class VectorJoinPlanExtractorTest {
     }
 
     @Test
+    void pushesOnlyLosslessVarcharCastsToVectorSearch() {
+        var types = rexBuilder.getTypeFactory();
+        var bounded = types.createSqlType(SqlTypeName.VARCHAR, 32);
+        var right = rexBuilder.makeInputRef(bounded, 3);
+        var left = input(1);
+        var equals = SqlStdOperatorTable.EQUALS;
+        var widened = rexBuilder.makeCast(left.getType(), right);
+        var pushed = split(rexBuilder.makeCall(equals, left, widened));
+        assertTrue(pushed.isSupported());
+        assertEquals(rexBuilder.makeCall(equals, left, right), pushed.getPushedFilter());
+        assertFalse(split(rexBuilder.makeCall(equals, rexBuilder.makeCast(bounded, left), right)).isSupported());
+    }
+
+    @Test
     public void pushesCorrelatedConditionToMilvus() {
         RexNode condition = rexBuilder.makeCall(
                 SqlStdOperatorTable.EQUALS,

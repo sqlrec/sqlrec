@@ -211,7 +211,7 @@ public class UnionTest {
     }
 
     @Test
-    public void unionAllKeepsEqualWidthLiteralsVaryingAndExplicitCharFixed() throws Exception {
+    public void unionAllStoresVarcharAndPreservesExplicitCharPadding() throws Exception {
         CalciteSchema schema = CalciteSchema.createRootSchema(false);
         String sql = """
                 select 'abc' as src, cast('a' as char(3)) as fixed_src
@@ -219,9 +219,7 @@ public class UnionTest {
                 """;
         var result = NormalSqlCompiler.getNormalSqlBindable(sql, schema, Consts.DEFAULT_SCHEMA_NAME);
         assertUnboundedVarchar(result.getReturnDataFields().get(0).getType());
-        var fixed = result.getReturnDataFields().get(1).getType();
-        assertEquals(SqlTypeName.CHAR, fixed.getSqlTypeName());
-        assertEquals(3, fixed.getPrecision());
+        assertUnboundedVarchar(result.getReturnDataFields().get(1).getType());
         var rows = result.bind(new ExecuteContextImpl(schema)).toList();
         assertEquals(2, rows.size());
         assertArrayEquals(new Object[]{"abc", "a  "}, rows.get(0));

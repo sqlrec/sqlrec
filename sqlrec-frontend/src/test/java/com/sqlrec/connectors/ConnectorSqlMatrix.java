@@ -47,7 +47,8 @@ public final class ConnectorSqlMatrix {
     }
 
     public static List<FieldSchema> fields(KeyType keyType) {
-        return List.of(new FieldSchema("id", keyType.name()), new FieldSchema("label", "VARCHAR"),
+        String idType = keyType == KeyType.VARCHAR ? "VARCHAR(32)" : keyType.name();
+        return List.of(new FieldSchema("id", idType), new FieldSchema("label", "VARCHAR(64)"),
                 new FieldSchema("score", "INTEGER"));
     }
 
@@ -75,10 +76,12 @@ public final class ConnectorSqlMatrix {
                 6L);
     }
 
-    public static void assertFilters(CalciteSchema schema, boolean lookupOnly, String... unsupportedScans)
+    public static void assertFilters(CalciteSchema schema, KeyType keyType, boolean lookupOnly, String... unsupportedScans)
             throws Exception {
-        addTable(schema, "matrix_candidates", List.of(new FieldSchema("key_value", "BIGINT")),
-                seedKeys(KeyType.BIGINT).stream().map(key -> new Object[]{key}).toList());
+        String key = keyType == KeyType.VARCHAR ? "'key-1'" : "1";
+        check(schema, "SELECT label FROM matrix_items WHERE id = " + key, "A_one");
+        addTable(schema, "matrix_candidates", List.of(new FieldSchema("key_value", keyType.name())),
+                seedKeys(keyType).stream().map(id -> new Object[]{id}).toList());
         Set<String> rejected = Set.of(unsupportedScans);
         for (String predicate : PREDICATES) {
             boolean rejectScan = rejected.contains(predicate);
