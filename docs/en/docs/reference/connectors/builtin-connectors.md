@@ -186,6 +186,46 @@ CREATE TABLE rec_log_kafka (
 - `linger.ms` parameter controls batch sending, larger values can improve throughput but increase latency
 - Protobuf format requires the generated Message class on SQLRec's runtime classpath
 
+### RocketMQ Connector
+
+Use the `rocketmq` connector in SQLRec to write normal, delayed, and scheduled JSON messages to RocketMQ 5.x.
+
+```bash
+bash deploy/rocketmq/deploy.sh
+bash deploy/rocketmq/create-topic.sh order-events NORMAL
+bash deploy/rocketmq/create-topic.sh order-timeout DELAY
+```
+
+The standalone RocketMQ deployment has one NameServer and one Broker by default. `bash bin/test.sh -all` deploys RocketMQ automatically for integration tests. `bash deploy/rocketmq/uninstall.sh` removes the workloads, Services, and `rocketmq-store` PVC. The storage class reclaim policy determines whether the underlying volume is deleted.
+
+Inside Kubernetes, use `rocketmq-namesrv:9876` in the same namespace and the fully qualified Service name across namespaces. Outside the cluster, set `rocketmq.client.endpoints` to `<ROCKETMQ_EXTERNAL_HOST>:30045`. `ROCKETMQ_EXTERNAL_HOST` defaults to `NODE_IP` and needs to be reachable from both inside and outside the cluster. NameServer advertises the Broker on that host. The default Broker NodePort is `30048`, and the VIP NodePort is `30046`. Override `ROCKETMQ_NAMESRV_PORT` and `ROCKETMQ_BROKER_PORT` at deployment time to change the ports. The VIP port is always the Broker port minus two.
+
+```sql
+CREATE TABLE order_timeout (
+  order_id BIGINT,
+  delay_ms BIGINT
+) WITH (
+  'connector' = 'rocketmq',
+  'rocketmq.client.endpoints' = 'rocketmq-namesrv:9876',
+  'rocketmq.sink.topic' = 'order-timeout',
+  'rocketmq.sink.group' = 'order-timeout-writers',
+  'rocketmq.sink.delay-ms.column' = 'delay_ms',
+  'format' = 'json'
+);
+
+INSERT INTO order_timeout VALUES (1001, 30000);
+```
+
+| Option | Behavior |
+|--------|----------|
+| `rocketmq.sink.delay-ms.column` | Physical `BIGINT` column with a delay in milliseconds from the send time. Use a `DELAY` topic. |
+| `rocketmq.sink.deliver-at.column` | Physical `BIGINT` column with a Unix timestamp in milliseconds. Use a `DELAY` topic. |
+| Omit both time options | Send immediately to a `NORMAL` topic. |
+
+Set at most one time option. SQLRec validates the configuration when it loads the connector table. The JSON body includes the configured time column. A `NULL`, a nonpositive value, or a delivery time over 24 hours in the future fails the write. The Broker delivers past timestamps immediately. Delivery time is subject to the Broker's timer precision.
+
+SQLRec waits for the Broker acknowledgment for each row. If a multi-row write fails, already acknowledged messages may be delivered.
+
 ### 4. JDBC Connector
 
 The JDBC connector is used to connect to relational databases (e.g., PostgreSQL, MySQL), supporting SQL queries and data writes.

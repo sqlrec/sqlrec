@@ -202,6 +202,11 @@
         </dependency>
         <dependency>
             <groupId>io.github.sqlrec</groupId>
+            <artifactId>sqlrec-connector-rocketmq</artifactId>
+            <version>${sqlrec.version}</version>
+        </dependency>
+        <dependency>
+            <groupId>io.github.sqlrec</groupId>
             <artifactId>sqlrec-connector-jdbc</artifactId>
             <version>${sqlrec.version}</version>
         </dependency>
@@ -250,6 +255,12 @@
         <dependency>
             <groupId>org.junit.jupiter</groupId>
             <artifactId>junit-jupiter-params</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>org.apache.rocketmq</groupId>
+            <artifactId>rocketmq-tools</artifactId>
+            <version>${rocketmq.version}</version>
             <scope>test</scope>
         </dependency>
         <dependency>

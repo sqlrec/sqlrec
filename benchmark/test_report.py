@@ -18,6 +18,7 @@ STAGES = {
     'cluster-address': 'Discover cluster address',
     'download-resources': 'Download deployment resources',
     'deploy-components': 'Deploy SQLRec and dependencies',
+    'deploy-rocketmq': 'Deploy RocketMQ',
     'deploy-mongodb': 'Deploy MongoDB',
     'deploy-mysql': 'Deploy MySQL',
     'deploy-redis': 'Deploy Redis Cluster',

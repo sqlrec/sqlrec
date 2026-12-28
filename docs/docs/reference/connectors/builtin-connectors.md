@@ -186,6 +186,46 @@ CREATE TABLE rec_log_kafka (
 - `linger.ms` 参数控制批量发送，较大的值可以提高吞吐量但增加延迟
 - Protobuf 格式要求 generated Message 类位于 SQLRec 运行时 classpath
 
+### RocketMQ Connector
+
+SQLRec 使用 `rocketmq` 连接器向 RocketMQ 5.x 写入普通、延迟和定时 JSON 消息。
+
+```bash
+bash deploy/rocketmq/deploy.sh
+bash deploy/rocketmq/create-topic.sh order-events NORMAL
+bash deploy/rocketmq/create-topic.sh order-timeout DELAY
+```
+
+RocketMQ 单独部署，默认包含一个 NameServer 和一个 Broker。`bash bin/test.sh -all` 会自动部署 RocketMQ 供集成测试使用。`bash deploy/rocketmq/uninstall.sh` 会删除工作负载、Service 和 `rocketmq-store` PVC。底层卷是否删除取决于存储类的回收策略。
+
+集群内同命名空间使用 `rocketmq-namesrv:9876`，跨命名空间使用完整 Service DNS 名称。集群外将 `rocketmq.client.endpoints` 设置为 `<ROCKETMQ_EXTERNAL_HOST>:30045`。`ROCKETMQ_EXTERNAL_HOST` 默认取 `NODE_IP`，需要能从集群内和集群外访问。NameServer 返回这个主机的 Broker 地址，默认 Broker NodePort 为 `30048`，VIP NodePort 为 `30046`。可在部署时覆盖 `ROCKETMQ_NAMESRV_PORT` 和 `ROCKETMQ_BROKER_PORT`，VIP 端口始终比 Broker 端口小 2。
+
+```sql
+CREATE TABLE order_timeout (
+  order_id BIGINT,
+  delay_ms BIGINT
+) WITH (
+  'connector' = 'rocketmq',
+  'rocketmq.client.endpoints' = 'rocketmq-namesrv:9876',
+  'rocketmq.sink.topic' = 'order-timeout',
+  'rocketmq.sink.group' = 'order-timeout-writers',
+  'rocketmq.sink.delay-ms.column' = 'delay_ms',
+  'format' = 'json'
+);
+
+INSERT INTO order_timeout VALUES (1001, 30000);
+```
+
+| 选项 | 行为 |
+|------|------|
+| `rocketmq.sink.delay-ms.column` | `BIGINT` 物理列，填相对发送时刻的延迟毫秒数。使用 `DELAY` Topic。 |
+| `rocketmq.sink.deliver-at.column` | `BIGINT` 物理列，填 Unix 毫秒时间戳。使用 `DELAY` Topic。 |
+| 省略两个时间选项 | 立即发送。使用 `NORMAL` Topic。 |
+
+两个时间选项互斥。SQLRec 在加载 connector 表时校验配置。时间列会保留在 JSON 消息体中。`NULL`、非正值和超过未来 24 小时的投递时间会报错。已到期的绝对时间会由 Broker 立即投递，实际可见时间受 Broker 的定时精度影响。
+
+SQLRec 逐条等待 Broker 确认。多行写入失败时，已经确认的消息可能已投递。
+
 ### 4. JDBC Connector
 
 JDBC 连接器用于连接关系型数据库（如 PostgreSQL、MySQL 等），支持 SQL 查询和数据写入。

@@ -11,7 +11,8 @@ Usage: bash bin/test.sh [-all|--all] [Maven arguments...]
 
 Without -all, run Maven tests against an existing deployment.
 Java coverage is enabled by default. Pass -Djacoco.skip=true to disable it.
-For an existing environment, deploy MySQL with bash deploy/mysql/deploy.sh.
+For an existing environment, deploy MySQL with bash deploy/mysql/deploy.sh
+and RocketMQ with bash deploy/rocketmq/deploy.sh.
 Override the MySQL test connection with
 SQLREC_TEST_MYSQL_URL, SQLREC_TEST_MYSQL_USER and SQLREC_TEST_MYSQL_PASSWORD.
 Set SQLREC_TEST_MYSQL_URL to an empty string to skip the MySQL test.
@@ -129,6 +130,7 @@ deploy_test_environment() (
     run_stage deploy-components bash "${PROJECT_DIR}/deploy/deploy_components.sh"
     # These connectors are covered by integration tests but are optional in the
     # standard component deployment.
+    run_stage deploy-rocketmq bash "${PROJECT_DIR}/deploy/rocketmq/deploy.sh"
     run_stage deploy-mongodb bash "${PROJECT_DIR}/deploy/mongodb/deploy_default.sh"
     run_stage deploy-mysql bash "${PROJECT_DIR}/deploy/mysql/deploy.sh"
     run_stage deploy-redis bash "${PROJECT_DIR}/deploy/redis/deploy-cluster.sh"
