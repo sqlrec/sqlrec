@@ -19,6 +19,13 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class SqlRecSqlParserTest {
     @Test
+    void preservesLiteralConversionFailureWhenNeitherParserReportsAPosition() {
+        SqlParseException error = assertThrows(SqlParseException.class,
+                () -> SqlRecSqlParser.parse("SELECT 1e-2147483649"));
+        assertInstanceOf(NumberFormatException.class, error.getCause());
+    }
+
+    @Test
     void parsesAndRoundTripsTypedCallArgumentsAndPartitionDefaults() throws Exception {
         for (String sql : new String[]{"CALL f(1, -2, 0.5, TRUE, 'text')",
                 "CALL f(GET('count', 10), GET('enabled', false))",

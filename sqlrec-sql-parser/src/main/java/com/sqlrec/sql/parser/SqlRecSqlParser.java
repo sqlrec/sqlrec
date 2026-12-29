@@ -87,8 +87,9 @@ public final class SqlRecSqlParser {
     private static SqlParseException furthestError(
             SqlParseException flinkError,
             SqlParseException sqlRecError) {
-        SqlParserPos flinkPos = flinkError.getPos();
-        SqlParserPos sqlRecPos = sqlRecError.getPos();
+        // Calcite can wrap a literal conversion failure without a source position.
+        SqlParserPos flinkPos = Objects.requireNonNullElse(flinkError.getPos(), SqlParserPos.ZERO);
+        SqlParserPos sqlRecPos = Objects.requireNonNullElse(sqlRecError.getPos(), SqlParserPos.ZERO);
         if (sqlRecPos.getLineNum() > flinkPos.getLineNum()
                 || (sqlRecPos.getLineNum() == flinkPos.getLineNum()
                 && sqlRecPos.getColumnNum() > flinkPos.getColumnNum())) {

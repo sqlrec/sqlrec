@@ -18,6 +18,12 @@
     </properties>
 
     <dependencies>
+        <!-- Keep Guava ahead of hive-exec (via sqlrec-core) on the test classpath.
+             Hive bundles an older copy missing overloads used by Calcite and gRPC. -->
+        <dependency>
+            <groupId>com.google.guava</groupId>
+            <artifactId>guava</artifactId>
+        </dependency>
         <dependency>
             <groupId>com.google.protobuf</groupId>
             <artifactId>protobuf-java</artifactId>
@@ -387,6 +393,8 @@
                                 <filter>
                                     <artifact>org.apache.hive:hive-exec</artifact>
                                     <excludes>
+                                        <exclude>com/google/common/**</exclude>
+                                        <exclude>com/google/thirdparty/publicsuffix/**</exclude>
                                         <exclude>avro/shaded/**</exclude>
                                         <exclude>javolution/**</exclude>
                                         <exclude>jodd/**</exclude>
