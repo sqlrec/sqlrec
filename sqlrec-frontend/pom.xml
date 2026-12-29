@@ -273,6 +273,13 @@
             <artifactId>rocketmq-tools</artifactId>
             <version>${rocketmq.version}</version>
             <scope>test</scope>
+            <exclusions>
+                <!-- Maven can also resolve rocksdbjni through rocketmq-srvutil and the shared rocketmq-common. -->
+                <exclusion>
+                    <groupId>org.rocksdb</groupId>
+                    <artifactId>rocksdbjni</artifactId>
+                </exclusion>
+            </exclusions>
         </dependency>
         <dependency>
             <groupId>com.h2database</groupId>
