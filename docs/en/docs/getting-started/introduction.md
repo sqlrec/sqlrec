@@ -18,6 +18,6 @@ The Docker demo includes sample data and a flow solely for trying the features, 
 
 The current release is beta. Production use is not recommended, and interface compatibility is not guaranteed. There is no scheduled date for 1.0.
 
-Available features include SQL recommendation flows, HTTP APIs, a UI, Redis/JDBC/MongoDB/Milvus/Kafka data sources, model training and inference, timeout recovery, metrics, and tracing.
+Available features include SQL recommendation flows, HTTP APIs, a UI, Redis/JDBC/MongoDB/Milvus/OpenSearch/Kafka data sources, model training and inference, timeout recovery, metrics, and tracing.
 
 HTTP and JDBC support account authentication. All authenticated users currently have the same permissions; role-based or per-resource authorization is not available. See [Entry Authentication](../operations/deployment.md#entry-authentication).

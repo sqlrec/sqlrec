@@ -18,6 +18,7 @@
 | 关系数据库、复杂过滤下推 | `sqlrec-connector-jdbc` |
 | 文档数据库 | `sqlrec-connector-mongodb` |
 | 向量检索 | `sqlrec-connector-milvus` |
+| 文本检索 | `sqlrec-connector-opensearch` |
 | 只写数据 | `sqlrec-connector-kafka` |
 | 最小的可读写 KV 实现 | `sqlrec-connector-filesystem` |
 
@@ -66,6 +67,20 @@ public interface VectorSearchable extends org.apache.calcite.schema.Table {
 ```
 
 `VectorSearchable` 是 Calcite Table 的可选能力接口。实现者需要提供 `getTableName()` 和 Table 的表结构方法，供公共检索包装逻辑进行类型转换、记录日志和指标；不要求继承 `SqlRecTable`。当前 Milvus Table 继承 `SqlRecKvTable`，已有基类和实现提供这些方法。
+
+### TextSearchable
+
+OpenSearch 表继承 `SqlRecKvTable` 处理主键查询，并实现 `TextSearchable` 支持[文本检索](../reference/udf/scalar-functions.md#text-search)。下面列出需要实现的方法。
+
+```java
+public interface TextSearchable extends org.apache.calcite.schema.Table {
+    String getTableName();
+    void validateJoinFilter(RexNode condition, int leftFieldCount);
+    List<TextSearchResult> searchByTextImpl(TextSearchRequest request);
+}
+```
+
+`validateJoinFilter` 在规划阶段检查条件能否完整下推。`TextSearchRequest` 对应一条左表记录，包含左行、过滤条件、评分表达式、排序、最低分和 Top K。先过滤再取 Top K，按请求指定的顺序返回文档。每个 `TextSearchResult` 包含按表结构排列的行和按 `getScores()` 顺序排列的分数。
 
 ## 实现步骤
 

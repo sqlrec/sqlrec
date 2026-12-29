@@ -1,0 +1,51 @@
+package com.sqlrec.utils;
+
+import com.sqlrec.common.schema.TextSearchRequest;
+import com.sqlrec.common.schema.TextSearchResult;
+import com.sqlrec.common.schema.TextSearchable;
+import com.sqlrec.runtime.ExecutionMetrics;
+import org.apache.calcite.DataContext;
+import org.apache.calcite.linq4j.Enumerable;
+import org.apache.calcite.linq4j.Linq4j;
+import org.apache.calcite.rel.RelFieldCollation;
+import org.apache.calcite.rex.RexCall;
+import org.apache.calcite.rex.RexNode;
+import org.slf4j.LoggerFactory;
+
+import java.util.Arrays;
+import java.util.List;
+
+public final class TextJoinExecutor {
+    private TextJoinExecutor() {}
+
+    public static <T> Enumerable<Object[]> execute(
+            Enumerable<T> left, TextSearchable table, int leftSize, RexNode filterCondition,
+            List<RexCall> scores, List<RelFieldCollation> orderBy, Double minScore, int topK,
+            DataContext context) {
+        return left.selectMany(value -> {
+            Object[] row = value instanceof Object[] array ? array : new Object[]{value};
+            // SQL function inputs may contain extra columns beyond the declared schema.
+            if (row.length < leftSize) throw new IllegalArgumentException("Incomplete text lookup input");
+            Object[] input = row.length == leftSize ? row : Arrays.copyOf(row, leftSize);
+            try {
+                var request = new TextSearchRequest(input, filterCondition, scores, orderBy, minScore, topK);
+                var hits = table.searchByText(request);
+                return Linq4j.asEnumerable(hits).select(hit -> join(input, hit));
+            } catch (RuntimeException e) {
+                if (e instanceof IllegalArgumentException || e instanceof UnsupportedOperationException
+                        || !KvJoinUtils.canIgnoreJoinFailure(context, e)) throw e;
+                ExecutionMetrics.recordJoinFallback(table.getTableName(), "text", "empty", 1, 0);
+                LoggerFactory.getLogger(TextJoinExecutor.class).warn("Text lookup failed for one input", e);
+                return Linq4j.emptyEnumerable();
+            }
+        });
+    }
+
+    private static Object[] join(Object[] left, TextSearchResult hit) {
+        int offset = left.length + hit.row.length;
+        Object[] row = Arrays.copyOf(left, offset + hit.scores.length, Object[].class);
+        System.arraycopy(hit.row, 0, row, left.length, hit.row.length);
+        for (int i = 0; i < hit.scores.length; i++) row[offset + i] = hit.scores[i];
+        return row;
+    }
+}

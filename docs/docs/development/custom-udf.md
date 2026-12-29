@@ -37,6 +37,28 @@ SELECT add_prefix(CAST(item_id AS VARCHAR), 'item-')
 FROM item_info;
 ```
 
+### 标量函数的可变参数
+
+`evaluate` 的最后一个参数可以使用 Java 可变参数语法。SQLRec 按声明的类型校验固定参数，再把剩余的 SQL 实参打包成数组。没有剩余实参时，方法收到空数组。
+
+```java
+package com.example.udf;
+
+public class JoinWordsFunction {
+    public static String evaluate(String separator, String... words) {
+        return String.join(separator, words);
+    }
+}
+```
+
+```sql
+CREATE FUNCTION join_words AS 'com.example.udf.JoinWordsFunction';
+SELECT join_words('-'), join_words('-', 'sql', 'rec');
+-- 结果依次为空字符串和 sql-rec
+```
+
+只声明 `evaluate(String... words)` 时可以不传参数。需要混合接收字符串、数字等值时可用 `Object...`。若要接收一个 SQL 数组，继续使用 `List<?>`。Java 方法中的 `DataContext` 由 SQLRec 注入，不占 SQL 参数位置。
+
 ## 实现表函数
 
 表函数以 `evaluate` 为入口。SQL 显式参数支持 `CacheTable`、`String`、`Integer`、`Long`、`Double`、`Boolean` 及对应基本类型；`ExecuteContext`、`ReadonlyContext` 由 SQLRec 自动注入，调用方无需传入。

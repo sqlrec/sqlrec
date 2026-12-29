@@ -15,7 +15,7 @@ features:
   - title: 云原生
     details: 提供 Docker Demo 和 Minikube 开发环境部署脚本
   - title: 接入已有数据
-    details: 连接 Redis、JDBC、Milvus 等数据源，复用 HMS 表和 HDFS 数据
+    details: 连接 Redis、JDBC、Milvus、OpenSearch 等数据源，复用 HMS 表和 HDFS 数据
   - title: 扩展性强
     details: 按需扩展函数、数据源和模型后端
 ---

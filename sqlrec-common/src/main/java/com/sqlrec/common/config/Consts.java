@@ -43,6 +43,8 @@ public class Consts {
 
     public static final String METRICS_TABLE_SCAN_DURATION = "sqlrec.table.scan.duration";
     public static final String METRICS_TABLE_SCAN_ROWS = "sqlrec.table.scan.rows";
+    public static final String METRICS_TABLE_TEXT_SEARCH_DURATION = "sqlrec.table.text.search.duration";
+    public static final String METRICS_TABLE_TEXT_SEARCH_ROWS = "sqlrec.table.text.search.rows";
     public static final String METRICS_TABLE_VECTOR_SEARCH_DURATION = "sqlrec.table.vector.search.duration";
     public static final String METRICS_TABLE_VECTOR_SEARCH_ROWS = "sqlrec.table.vector.search.rows";
     public static final String METRICS_TABLE_GET_BY_PRIMARY_KEY_DURATION = "sqlrec.table.get.by.primary.key.duration";

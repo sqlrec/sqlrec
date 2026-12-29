@@ -18,6 +18,6 @@ Docker Demo 内置示例数据和流程，仅用于体验功能，无需外部�
 
 当前版本为 beta，不建议用于生产环境，也不保证接口兼容性。1.0 尚无确定发布时间。
 
-已有功能包括 SQL 推荐流程、HTTP API、UI、Redis/JDBC/MongoDB/Milvus/Kafka 等数据源、模型训练与推理、超时降级，以及指标和 Trace。
+已有功能包括 SQL 推荐流程、HTTP API、UI、Redis/JDBC/MongoDB/Milvus/OpenSearch/Kafka 等数据源、模型训练与推理、超时降级，以及指标和 Trace。
 
 HTTP 和 JDBC 已支持账号认证；当前所有认证用户拥有相同能力，尚无角色或资源级权限控制。配置见[入口认证](../operations/deployment.md#入口认证)。

@@ -197,6 +197,11 @@
         </dependency>
         <dependency>
             <groupId>io.github.sqlrec</groupId>
+            <artifactId>sqlrec-connector-opensearch</artifactId>
+            <version>${sqlrec.version}</version>
+        </dependency>
+        <dependency>
+            <groupId>io.github.sqlrec</groupId>
             <artifactId>sqlrec-connector-kafka</artifactId>
             <version>${sqlrec.version}</version>
         </dependency>

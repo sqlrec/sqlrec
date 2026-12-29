@@ -197,6 +197,7 @@ SQLRec 会根据表类型选择合适的执行方式。编写在线查询时，�
 - Join 条件尽量包含外部表的主键等值条件。
 - 不要假设所有 Connector 都支持全表扫描或所有过滤表达式。
 - 向量召回通过用户向量表与 Milvus 表 Join，再按距离函数排序和 `LIMIT` 触发。
+- [文本检索](../reference/udf/scalar-functions.md#text-search)使用请求表与 OpenSearch 表 Join，通过 `text_match` 过滤，再按相关性或发布时间为每条请求取 Top K。
 
 ```sql
 CACHE TABLE vector_recall AS
@@ -205,6 +206,18 @@ FROM user_embedding
 JOIN item_embedding ON 1 = 1
 ORDER BY ip(user_embedding.embedding, item_embedding.embedding) DESC
 LIMIT 300;
+```
+
+例如，下面从 [OpenSearch 表](../reference/connectors/builtin-connectors.md#opensearch)中为每条请求选出符合语言条件且标题或正文命中的最新两篇文章。
+
+```sql
+CACHE TABLE text_recall AS
+SELECT q.rid, d.id, d.title, d.published
+FROM requests q JOIN articles d ON TRUE
+WHERE text_match(q.words, d.title, d.body)
+  AND d.lang = q.lang
+ORDER BY d.published DESC, d.id ASC
+LIMIT 2;
 ```
 
 Connector 支持的查询和写入能力见[接入数据源](./data-sources.md)。

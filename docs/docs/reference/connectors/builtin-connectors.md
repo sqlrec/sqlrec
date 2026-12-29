@@ -18,13 +18,13 @@ JDBC、MongoDB 和 Milvus 扫描表时会翻译传入的全部过滤条件。任
 
 ### 查询缓存
 
-Redis、JDBC、MongoDB 支持主键查询缓存，`cache-ttl` 控制过期时间，`max-cache-size` 控制容量；任一参数设为 0 即关闭。SQLRec 之外的写入要等 TTL 才会被当前缓存看到，需要更及时的数据时可缩短 TTL 或关闭缓存。
+Redis、JDBC、MongoDB 和 OpenSearch 支持主键查询缓存，`cache-ttl` 控制过期时间，`max-cache-size` 控制容量；任一参数设为 0 即关闭。SQLRec 之外的写入要等 TTL 才会被当前缓存看到，需要更及时的数据时可缩短 TTL 或关闭缓存。
 
 对需要执行 UPDATE、DELETE，或为写语句提供源数据的表，建议在表定义中将 `cache-ttl` 或 `max-cache-size` 设为 `0`。写语句会按通常的规则读取缓存，因此缓存中的旧行可能影响 WHERE 选行和 SET 表达式取值。并发读取也可能在一次写入清理缓存后重新放入旧值。关闭缓存后，选行到写回之间仍可能遇到并发变化。
 
 查询缓存用于复用存储查询结果，与当前执行过程的 `CACHE TABLE` 不同。以 `id` 为主键，常见查询路径如下：
 
-| 查询条件 | Redis | JDBC / MongoDB |
+| 查询条件 | Redis / OpenSearch | JDBC / MongoDB |
 | --- | --- | --- |
 | `WHERE id = 1` | 主键缓存 | 主键缓存 |
 | `WHERE id = 1 AND status = 'active'` | 先按主键取候选行，再过滤 | 复合条件扫描，不使用主键缓存 |
@@ -146,6 +146,44 @@ CREATE TABLE item_embedding (
 - Milvus 连接器支持复杂的过滤条件
 - 向量搜索需要指定向量字段和查询向量
 - 支持投影列优化，只返回需要的列
+
+### OpenSearch Connector {#opensearch}
+
+OpenSearch 连接器将已有索引映射为只读表。按主键查询和主键 Join 使用 `_mget`，全文检索使用 `_search`。建表只注册映射，不创建索引。连接器不支持全表扫描、非主键扫描或写入。
+
+**建表与主键查询**
+
+```sql
+CREATE TABLE articles (
+  id BIGINT,
+  title STRING,
+  body STRING,
+  lang STRING,
+  tags ARRAY<STRING>,
+  published BIGINT,
+  PRIMARY KEY (id) NOT ENFORCED
+) WITH (
+  'connector' = 'opensearch',
+  'url' = 'http://localhost:9200',
+  'index' = 'sqlrec_articles'
+);
+
+SELECT id, title FROM articles WHERE id = 101;
+```
+
+`_source` 必须包含声明的单列主键，主键值转为字符串后必须与 `_id` 相同。例如，`id` 为 101 的文档必须使用 `"101"` 作为 `_id`。列名对应 `_source` 的顶层字段。
+
+| 参数 | 默认值 | 说明 |
+| --- | --- | --- |
+| `connector` | 必填 | 固定为 `opensearch` |
+| `url` | 必填 | HTTP 或 HTTPS 服务地址，不含索引名、凭据或查询参数 |
+| `index` | 必填 | 单个索引名，不支持通配符 |
+| `username`、`password` | 均省略 | HTTP Basic 认证，两个参数必须同时提供或同时省略 |
+| `timeout-ms` | `10000` | 单次 HTTP 请求的超时毫秒数，必须为正数 |
+| `max-cache-size` | `0` | 本地主键缓存容量，默认关闭 |
+| `cache-ttl` | `30` | 主键缓存写入后的有效秒数，设为 0 则关闭缓存 |
+
+全文检索不使用主键缓存。匹配字段通常映射为 `text`，精确过滤字段可使用 `keyword`，排序字段需支持 OpenSearch 排序。参见[文本检索函数与示例](../udf/scalar-functions.md#text-search)和[可选部署步骤](../../operations/deployment.md#opensearch)。
 
 ### 3. Kafka Connector
 

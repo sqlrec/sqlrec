@@ -2,6 +2,7 @@ package com.sqlrec.schema;
 
 import com.google.common.collect.ImmutableList;
 import com.sqlrec.udf.SqlRecScalarFunctionImpl;
+import com.sqlrec.udf.VarArgSqlUserDefinedFunction;
 import org.apache.calcite.config.CalciteConnectionConfig;
 import org.apache.calcite.jdbc.CalciteSchema;
 import org.apache.calcite.prepare.CalciteCatalogReader;
@@ -35,11 +36,11 @@ public class RootFirstCatalogReader extends CalciteCatalogReader {
         int start = operators.size();
         super.lookupOperatorOverloads(name, category, syntax, operators, matcher);
         for (int i = start; i < operators.size(); i++) {
-            SqlOperator operator = operators.get(i);
-            if (operator instanceof SqlUserDefinedFunction) {
-                SqlUserDefinedFunction function = (SqlUserDefinedFunction) operator;
-                if (function.getFunction() instanceof SqlRecScalarFunctionImpl
-                        && !((SqlRecScalarFunctionImpl) function.getFunction()).isDeterministic()) {
+            if (operators.get(i) instanceof SqlUserDefinedFunction function
+                    && function.getFunction() instanceof SqlRecScalarFunctionImpl scalar) {
+                if (scalar.method.isVarArgs()) {
+                    operators.set(i, new VarArgSqlUserDefinedFunction(function, getTypeFactory()));
+                } else if (!scalar.isDeterministic()) {
                     // Calcite 1.32 does not propagate Hive's UDFType to the SQL operator.
                     // Mark it before SQL-to-Rex conversion so remote calls are never folded.
                     operators.set(i, new SqlUserDefinedFunction(function.getNameAsId(), function.getKind(),

@@ -18,6 +18,7 @@ Use a built-in connector with similar capabilities as a guide to organizing your
 | Relational database and complex filter pushdown | `sqlrec-connector-jdbc` |
 | Document database | `sqlrec-connector-mongodb` |
 | Vector search | `sqlrec-connector-milvus` |
+| Text search | `sqlrec-connector-opensearch` |
 | Write-only sink | `sqlrec-connector-kafka` |
 | Minimal readable/writable key-value implementation | `sqlrec-connector-filesystem` |
 
@@ -66,6 +67,20 @@ public interface VectorSearchable extends org.apache.calcite.schema.Table {
 ```
 
 `VectorSearchable` is an optional capability interface for Calcite tables. Implementations provide `getTableName()` and Table's schema methods so the shared search wrapper can convert row types and record logs and metrics; extending `SqlRecTable` is not required. Milvus extends `SqlRecKvTable`, and its existing base class and implementation already provide these methods.
+
+### TextSearchable
+
+The OpenSearch table extends `SqlRecKvTable` for primary-key access and implements `TextSearchable` for [text search](../reference/udf/scalar-functions.md#text-search). Implement these methods.
+
+```java
+public interface TextSearchable extends org.apache.calcite.schema.Table {
+    String getTableName();
+    void validateJoinFilter(RexNode condition, int leftFieldCount);
+    List<TextSearchResult> searchByTextImpl(TextSearchRequest request);
+}
+```
+
+Use `validateJoinFilter` to reject unsupported predicates during planning. Each `TextSearchRequest` carries one left row, the filter, score expressions, sort keys, minimum score, and top K. Filter before selecting the top K documents and return them in the requested order. Each `TextSearchResult` contains a row in table column order and scores in `getScores()` order.
 
 ## Implementation Steps
 

@@ -70,6 +70,7 @@ public class RuleManager {
         planner.addRule(KV_JOIN);
         planner.addRule(VECTOR_JOIN_WITH_FILTER);
         planner.addRule(VECTOR_JOIN_NO_FILTER);
+        planner.addRule(SqlRecTextJoinRule.INSTANCE);
 
         planner.removeRule(CoreRules.JOIN_PUSH_EXPRESSIONS);
         planner.removeRule(CoreRules.JOIN_COMMUTE);

@@ -30,7 +30,7 @@ SQLRec compiles and schedules SQL recommendation flows within the JVM, using UDF
                         ┌───────────────▼──────────────────────────┐
                         │            sqlrec-connectors             │
                         │    Redis / JDBC / MongoDB / Milvus /     │
-                        │            Kafka / filesystem            │
+                        │     OpenSearch / Kafka / filesystem      │
                         └──────────────────────────────────────────┘
 ```
 
@@ -301,6 +301,12 @@ Vector lookup join
     → Build VectorSearchRequest per left row
     → Search through VectorSearchable / Milvus
     → Combine left row, right row, and score → Continue outer relational plan
+
+Text lookup join
+  Bind scores to match predicates and validate filters and sort keys
+    → Build TextSearchRequest per left row
+    → Filter, sort, and select top K through TextSearchable / OpenSearch
+    → Combine the left row, document, and requested scores
 ```
 
 | Path | Implementation and limits |
@@ -309,6 +315,7 @@ Vector lookup join
 | KV primary-key join | `SqlrecEnumerableKvJoin` → `KvJoinUtils` → `SqlRecKvTable.getByPrimaryKey()`; support multiple rows per key, filling unmatched LEFT rows with NULL |
 | KV non-key join | Build filtered scans for distinct join keys, with different costs from batched primary-key access |
 | Vector join | `SqlRecVectorJoinRule` → `SqlrecEnumerableVectorLookupJoin` → `VectorJoinExecutor`; build vector, field, filter, and Top K requests per left row |
+| [Text lookup join](./udf/scalar-functions.md#text-search) | `SqlRecTextJoinRule` → `SqlrecEnumerableTextLookupJoin` → `TextJoinExecutor` applies filters, minimum score, ordering, and LIMIT per request |
 | Subsequent computation | Continue outer projections and sorting after combining search results; supported local plans handle predicates that were not pushed down |
 
 These specialized paths depend on table capabilities and query shape. Unsupported queries are rejected; see [Built-in Connectors](./connectors/builtin-connectors.md).

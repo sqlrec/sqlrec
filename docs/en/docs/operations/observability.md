@@ -164,6 +164,7 @@ Prometheus metric names use underscores. Counters have the `_total` suffix; time
 | Business executor workers / pending tasks | `netty_eventexecutor_workers`, `netty_eventexecutor_tasks_pending`, filtered by `pool="rest-business"` |
 | Mean node duration and status | `sqlrec_node_exec_duration_seconds_sum`, `sqlrec_node_exec_duration_seconds_count` |
 | Table scan duration | `sqlrec_table_scan_duration_seconds_sum`, `sqlrec_table_scan_duration_seconds_count` |
+| Text search duration and rows returned | `sqlrec_table_text_search_duration_seconds_sum`, `sqlrec_table_text_search_duration_seconds_count`, and `sqlrec_table_text_search_rows_sum`, grouped by `table` and `outcome` |
 | Failed merge branch treated as empty | `sqlrec_cache_table_ignore_exception_total` |
 | Direct TIMEIN fallback for a non-positive budget | `sqlrec_if_timein_outcome_total{reason="direct"}` |
 | TIMEIN timeout while waiting for THEN | `sqlrec_if_timein_outcome_total{reason="timeout"}` |

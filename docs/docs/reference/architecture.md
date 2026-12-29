@@ -30,7 +30,7 @@ SQLRec 在 JVM 内编译和调度 SQL 推荐流程，通过 UDF 扩展计算、C
                         ┌───────────────▼──────────────────────────┐
                         │            sqlrec-connectors             │
                         │    Redis / JDBC / MongoDB / Milvus /     │
-                        │            Kafka / filesystem            │
+                        │     OpenSearch / Kafka / filesystem      │
                         └──────────────────────────────────────────┘
 ```
 
@@ -300,6 +300,12 @@ KV 主键 Join（INNER / LEFT）
     → 按左行构造 VectorSearchRequest
     → VectorSearchable / Milvus 检索
     → 拼接左行、右行与分数 → 继续外层关系计划
+
+文本检索 Join
+  绑定匹配字段与分数，校验过滤和排序
+    → 按左行构造 TextSearchRequest
+    → TextSearchable / OpenSearch 过滤、排序并取 Top K
+    → 拼接左行、文档与请求的分数
 ```
 
 | 路径 | 实现与限制 |
@@ -308,6 +314,7 @@ KV 主键 Join（INNER / LEFT）
 | KV 主键 Join | `SqlrecEnumerableKvJoin` → `KvJoinUtils` → `SqlRecKvTable.getByPrimaryKey()`；返回同键多行，LEFT 无匹配补 NULL |
 | KV 非主键 Join | 按不同关联键构造过滤扫描，成本不同于批量主键读取 |
 | 向量 Join | `SqlRecVectorJoinRule` → `SqlrecEnumerableVectorLookupJoin` → `VectorJoinExecutor`；按左行构造向量、字段、过滤及 Top K 请求 |
+| [文本检索 Join](./udf/scalar-functions.md#text-search) | `SqlRecTextJoinRule` → `SqlrecEnumerableTextLookupJoin` → `TextJoinExecutor`，每条请求独立应用过滤、最低分、排序和 LIMIT |
 | 后续计算 | 检索结果拼接后继续外层投影、排序；未下推条件由支持的本地计划处理 |
 
 特化路径受表能力与查询形态限制，不支持的查询会拒绝执行，见[内置 Connector](./connectors/builtin-connectors.md)。

@@ -18,13 +18,13 @@ Calcite rechecks the full predicate for ordinary queries. Non-key KV joins use t
 
 ### Query Caching
 
-Redis, JDBC, and MongoDB support primary-key query caching. `cache-ttl` controls expiration and `max-cache-size` controls capacity; setting either to 0 disables caching. Writes outside SQLRec become visible to an existing cache after TTL expiry. Shorten the TTL or disable caching when freshness is more important.
+Redis, JDBC, MongoDB, and OpenSearch support primary-key query caching. `cache-ttl` controls expiration and `max-cache-size` controls capacity; setting either to 0 disables caching. Writes outside SQLRec become visible to an existing cache after TTL expiry. Shorten the TTL or disable caching when freshness is more important.
 
 For tables updated or deleted through SQLRec, and tables read to supply rows for a write, set either `cache-ttl` or `max-cache-size` to `0`. Writes follow the usual lookup rules, so cached rows can affect WHERE matching and SET expressions. A concurrent lookup can also repopulate the cache with an older value after a write invalidates it. With caching disabled, concurrent changes can still occur between row selection and the write.
 
 Query caching reuses storage query results, unlike `CACHE TABLE` results in the current execution scope. With `id` as the primary key, common query paths are:
 
-| Query condition | Redis | JDBC / MongoDB |
+| Query condition | Redis / OpenSearch | JDBC / MongoDB |
 | --- | --- | --- |
 | `WHERE id = 1` | Primary-key cache | Primary-key cache |
 | `WHERE id = 1 AND status = 'active'` | Fetch candidates by key, then filter | Compound scan; no primary-key cache |
@@ -146,6 +146,44 @@ CREATE TABLE item_embedding (
 - Milvus connector supports complex filter conditions
 - Vector search requires specifying the vector field and query vector
 - Supports projection column optimization, returning only needed columns
+
+### OpenSearch Connector {#opensearch}
+
+The OpenSearch connector maps an existing index to a read-only table. Primary-key lookups and joins use `_mget`. Full-text queries use `_search`. Creating a table registers the mapping and leaves the index unchanged. Full scans, non-key scans, and writes are unsupported.
+
+**Create a table and look up a document**
+
+```sql
+CREATE TABLE articles (
+  id BIGINT,
+  title STRING,
+  body STRING,
+  lang STRING,
+  tags ARRAY<STRING>,
+  published BIGINT,
+  PRIMARY KEY (id) NOT ENFORCED
+) WITH (
+  'connector' = 'opensearch',
+  'url' = 'http://localhost:9200',
+  'index' = 'sqlrec_articles'
+);
+
+SELECT id, title FROM articles WHERE id = 101;
+```
+
+Declare a single primary-key column. Its value in `_source` must equal `_id` when converted to a string. For example, a document with `id = 101` must have `"101"` as its `_id`. Column names correspond to top-level fields in `_source`.
+
+| Option | Default | Description |
+| --- | --- | --- |
+| `connector` | Required | Set to `opensearch` |
+| `url` | Required | HTTP or HTTPS endpoint without the index name, credentials, or query parameters |
+| `index` | Required | One index name without wildcards |
+| `username`, `password` | Both omitted | HTTP Basic authentication. Supply both or omit both |
+| `timeout-ms` | `10000` | Positive timeout in milliseconds per HTTP request |
+| `max-cache-size` | `0` | Local primary-key cache capacity, disabled by default |
+| `cache-ttl` | `30` | Seconds after a cache entry is written. Zero disables caching |
+
+Text search bypasses the key cache. Use `text` for full-text matching, `keyword` for exact string filters, and sortable fields for ordering. See the [text search functions and examples](../udf/scalar-functions.md#text-search) and [optional deployment steps](../../operations/deployment.md#opensearch).
 
 ### 3. Kafka Connector
 

@@ -15,7 +15,7 @@ features:
   - title: Cloud Native
     details: Includes a Docker demo and scripts for a Minikube development environment
   - title: Connect Existing Data
-    details: Connect Redis, JDBC, and Milvus, and reuse HMS tables and HDFS data
+    details: Connect Redis, JDBC, Milvus, and OpenSearch, and reuse HMS tables and HDFS data
   - title: Highly Extensible
     details: Extend functions, data sources, and model backends as needed
 ---

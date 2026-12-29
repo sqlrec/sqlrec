@@ -53,6 +53,7 @@ The Calcite reference may describe a newer version than the one used by SQLRec a
 |---------|-----------|
 | Array predicates | [`array_contains`](#array-contains), [`array_contains_all`](#array-contains-all), [`array_contains_any`](#array-contains-any) |
 | Vector operations | [`random_vec`](#random-vec), [`l2_norm`](#l2-norm), [`ip`](#ip) |
+| [Text search](#text-search) | `text_match`, `text_match_all`, `text_match_phrase`, `text_score` |
 | Request identifiers | [`uuid`](#uuid) |
 | Execution variables | [`get`](#get) |
 | Remote models | [`llm_embed_text`, `llm_complete`, `ark_embed_image`](#remote-model-functions) |
@@ -268,6 +269,43 @@ LIMIT 300;
 Use `cosine(...)` or `l2(...)` in the example's `ORDER BY` to search Milvus with `COSINE` or `L2`. The vector field's index must use the matching metric. `LIMIT` still selects Top‑K per left row. A search triggered by `ip(...)` continues to use the Milvus index metric.
 
 For vector lookups, use a single vector score expression in `ORDER BY`. Omit `OFFSET` or specify `OFFSET 0`. Multiple sort keys or a nonzero offset cause a planning error to prevent a full table scan.
+
+---
+
+### Text search functions {#text-search}
+
+Use these functions in a text search join with an [OpenSearch table](../connectors/builtin-connectors.md#opensearch). Pass a string column from the left input or a string literal, followed by one or more string columns from the right table.
+
+| Call | Returns | Meaning |
+| --- | --- | --- |
+| `text_match(query, field, ...)` | BOOLEAN | Any term in any field |
+| `text_match_all(query, field, ...)` | BOOLEAN | All terms in at least one field |
+| `text_match_phrase(query, field, ...)` | BOOLEAN | A contiguous, ordered phrase in at least one field |
+| `text_score(query, field, ...)` | DOUBLE | Score for the named field or the highest score across the named fields |
+
+This example uses the `articles` table from the connector reference. It ranks articles by the better of the title and body scores, breaking ties by publication time.
+
+```sql
+CACHE TABLE requests AS
+SELECT 1 AS rid, 'red fox' AS words, 'en' AS lang;
+
+SELECT q.rid, d.id, d.title,
+       text_score(q.words, d.title) AS title_score,
+       text_score(q.words, d.body) AS body_score,
+       text_score(q.words, d.title, d.body) AS relevance
+FROM requests q JOIN articles d ON TRUE
+WHERE text_match(q.words, d.title, d.body)
+  AND d.lang = q.lang
+ORDER BY relevance DESC, d.published DESC, d.id ASC
+LIMIT 3;
+```
+
+If only the body matches, `title_score` is zero and `relevance` equals `body_score`. Returning multiple distinct scores requires OpenSearch support for `include_named_queries_score=true`.
+
+- Put matches in `WHERE`. Each path through an `OR` needs a positive match. Blank or `NULL` search terms match nothing. You can add ranges, `IN`, `LIKE`, and array membership filters.
+- `text_score` uses the match mode for the same search terms and fields. Planning fails if a field has no positive match or the mode is ambiguous.
+- Add a minimum score as a top-level condition such as `AND text_score(q.words, d.title, d.body) >= 1.5`. If you also sort by score, use the same scoring expression in both places.
+- Specify `ORDER BY` and a positive integer literal for `LIMIT`. Each left row gets its own top K hits. Nonzero `OFFSET` is unsupported. To retrieve the latest matches, [sort by publication time](../../guides/recommendation-flow.md#join-guidelines).
 
 ---
 

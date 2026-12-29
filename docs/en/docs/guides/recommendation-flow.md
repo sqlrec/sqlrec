@@ -195,6 +195,7 @@ SQLRec selects execution behavior from the table capabilities. For online querie
 - include an equality condition on the external table's primary key where possible;
 - do not assume every connector supports a full scan or every filter expression;
 - trigger Milvus vector recall by joining a user-vector table to the Milvus table, ordering by a distance function, and applying `LIMIT`.
+- use [text search](../reference/udf/scalar-functions.md#text-search) to join requests to OpenSearch, filter with `text_match`, and retrieve the top K hits per request by relevance or publication time.
 
 ```sql
 CACHE TABLE vector_recall AS
@@ -203,6 +204,18 @@ FROM user_embedding
 JOIN item_embedding ON 1 = 1
 ORDER BY ip(user_embedding.embedding, item_embedding.embedding) DESC
 LIMIT 300;
+```
+
+This example selects the two newest articles per request from the [OpenSearch table](../reference/connectors/builtin-connectors.md#opensearch). Each article must match the requested language and contain a search term in its title or body.
+
+```sql
+CACHE TABLE text_recall AS
+SELECT q.rid, d.id, d.title, d.published
+FROM requests q JOIN articles d ON TRUE
+WHERE text_match(q.words, d.title, d.body)
+  AND d.lang = q.lang
+ORDER BY d.published DESC, d.id ASC
+LIMIT 2;
 ```
 
 See [Connecting Data Sources](./data-sources.md) for connector capabilities.

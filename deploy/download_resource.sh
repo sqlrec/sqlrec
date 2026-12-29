@@ -22,5 +22,6 @@ bash "${dir}/flink/init.sh"  # Flink JARs and Kubernetes operator
 bash "${dir}/milvus/init.sh"
 bash "${dir}/jupyter/init.sh"
 bash "${dir}/prometheus/init.sh"
+bash "${dir}/opensearch/init.sh"
 
 echo 'download resource done'

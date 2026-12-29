@@ -53,6 +53,7 @@ Calcite 官方参考页可能对应比 SQLRec 依赖更新的版本，并且包�
 |------|------|
 | 数组判断 | [`array_contains`](#array-contains)、[`array_contains_all`](#array-contains-all)、[`array_contains_any`](#array-contains-any) |
 | 向量计算 | [`random_vec`](#random-vec)、[`l2_norm`](#l2-norm)、[`ip`](#ip) |
+| [文本检索](#text-search) | `text_match`、`text_match_all`、`text_match_phrase`、`text_score` |
 | 请求标识 | [`uuid`](#uuid) |
 | 执行变量 | [`get`](#get) |
 | 远程模型 | [`llm_embed_text`、`llm_complete`、`ark_embed_image`](#远程模型函数) |
@@ -268,6 +269,43 @@ LIMIT 300;
 在上例的 `ORDER BY` 中使用 `cosine(...)` 或 `l2(...)`，会分别用 `COSINE` 或 `L2` 检索 Milvus，向量字段的索引度量需要与函数匹配。`LIMIT` 仍按每条左表记录取 Top‑K。使用 `ip(...)` 触发检索时，继续沿用 Milvus 索引的度量。
 
 向量召回的 `ORDER BY` 只允许一个向量评分表达式。`OFFSET` 可以省略或写成 `OFFSET 0`。指定多个排序字段或非零偏移量会在生成执行计划时报错，避免回退到全表扫描。
+
+---
+
+### 文本检索函数 {#text-search}
+
+这四个函数用于 [OpenSearch 表](../connectors/builtin-connectors.md#opensearch)的文本检索 Join。第一个参数是左表字符串列或字符串常量，后面至少指定一个右表字符串列。
+
+| 调用 | 返回类型 | 含义 |
+| --- | --- | --- |
+| `text_match(query, field, ...)` | BOOLEAN | 任一字段命中任一词 |
+| `text_match_all(query, field, ...)` | BOOLEAN | 至少一个字段命中全部词 |
+| `text_match_phrase(query, field, ...)` | BOOLEAN | 至少一个字段按顺序命中连续短语 |
+| `text_score(query, field, ...)` | DOUBLE | 指定字段的匹配分数，多字段取最高分 |
+
+下面使用连接器示例中的 `articles` 表，按标题和正文的最佳匹配分数排序。同分时优先返回最新文章。
+
+```sql
+CACHE TABLE requests AS
+SELECT 1 AS rid, 'red fox' AS words, 'en' AS lang;
+
+SELECT q.rid, d.id, d.title,
+       text_score(q.words, d.title) AS title_score,
+       text_score(q.words, d.body) AS body_score,
+       text_score(q.words, d.title, d.body) AS relevance
+FROM requests q JOIN articles d ON TRUE
+WHERE text_match(q.words, d.title, d.body)
+  AND d.lang = q.lang
+ORDER BY relevance DESC, d.published DESC, d.id ASC
+LIMIT 3;
+```
+
+只命中正文时，`title_score` 为 0，`relevance` 等于 `body_score`。一次返回多个不同分数需要 OpenSearch 支持 `include_named_queries_score=true`。
+
+- 在 `WHERE` 中匹配，每条 `OR` 路径至少包含一个正向匹配条件。空白或 `NULL` 搜索词不会命中。可叠加范围、`IN`、`LIKE` 和数组包含等过滤条件。
+- `text_score` 沿用相同搜索词和字段对应的匹配模式。字段未参与正向匹配或匹配模式有歧义时，规划会报错。
+- 最低分可写成顶层条件 `AND text_score(q.words, d.title, d.body) >= 1.5`。若同时按分数排序，两处必须使用同一个评分表达式。
+- 必须指定 `ORDER BY` 和正整数常量 `LIMIT`。每条左表记录独立取 Top K，不支持非零 `OFFSET`。只关心最新结果时可[按发布时间排序](../../guides/recommendation-flow.md#join-使用建议)。
 
 ---
 

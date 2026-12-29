@@ -37,6 +37,28 @@ SELECT add_prefix(CAST(item_id AS VARCHAR), 'item-')
 FROM item_info;
 ```
 
+### Scalar Function Varargs
+
+The last parameter of `evaluate` can use Java varargs. SQLRec validates the fixed parameters and packs the remaining SQL arguments into an array of the declared element type. When there are no trailing arguments, the method receives an empty array.
+
+```java
+package com.example.udf;
+
+public class JoinWordsFunction {
+    public static String evaluate(String separator, String... words) {
+        return String.join(separator, words);
+    }
+}
+```
+
+```sql
+CREATE FUNCTION join_words AS 'com.example.udf.JoinWordsFunction';
+SELECT join_words('-'), join_words('-', 'sql', 'rec');
+-- Returns an empty string and sql-rec, respectively.
+```
+
+A method declared as `evaluate(String... words)` accepts zero arguments. Use `Object...` for mixed types such as strings and numbers. Use `List<?>` to receive one SQL array. SQLRec injects `DataContext` parameters without consuming SQL arguments.
+
 ## Implement a Table Function
 
 A table function uses `evaluate` as its entry point. Explicit SQL arguments support `CacheTable`, `String`, `Integer`, `Long`, `Double`, `Boolean`, and the corresponding primitive types. SQLRec automatically injects declared `ExecuteContext` or `ReadonlyContext` parameters; callers do not pass them.

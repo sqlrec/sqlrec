@@ -20,6 +20,7 @@ CREATE TABLE user_profile (
 |-----------|----------|------|------|------------|----------|
 | Redis | 在线特征、召回结果、曝光记录 | 是 | 是 | 是 | 主键查询、本地缓存 |
 | Milvus | 向量召回 | 是 | 是 | 是 | 向量近邻检索 |
+| [OpenSearch](../reference/connectors/builtin-connectors.md#opensearch) | 文本检索 | 是 | 否 | 是 | 主键查询、全文匹配、按相关性或时间排序 |
 | JDBC | PostgreSQL、MySQL 等关系数据库 | 是 | 是 | 是 | 过滤下推、连接池 |
 | MongoDB | 文档数据 | 是 | 是 | 是 | 复杂过滤下推 |
 | Kafka | 推荐日志、行为事件 | 否 | 是 | 由 Kafka 保证 | 异步消息写入 |
@@ -41,6 +42,7 @@ SQLRec 可以利用这个字段进行批量查找并优化 Join。`NOT ENFORCED`
 
 - Redis 的 `list` 模式和 Filesystem 将主键当作索引键，同一键下允许多行，包括内容完全相同的行。建表时应选择用于分组查找的字段，例如 `user_id`。
 - Redis 的 `json`、`string` 模式每个键只保存一个值，写入相同键会覆盖原值。
+- OpenSearch 表需要单列主键。文档 `_source` 中的主键值转为字符串后必须等于 `_id`。
 - 其他 Connector 的唯一性和写入行为由对应实现及底层存储决定，请查看各自的[连接器说明](../reference/connectors/builtin-connectors.md)。
 
 因此，声明 `PRIMARY KEY` 不等于要求每行都有唯一的键；对于支持多行的模式，它只用于定位一组记录。

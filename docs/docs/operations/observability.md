@@ -164,6 +164,7 @@ Prometheus 暴露的指标名使用下划线；计数器带 `_total`，计时器
 | 业务执行器线程数 / 待处理任务数 | `netty_eventexecutor_workers`、`netty_eventexecutor_tasks_pending`，筛选 `pool="rest-business"` |
 | 节点平均耗时与状态 | `sqlrec_node_exec_duration_seconds_sum`、`sqlrec_node_exec_duration_seconds_count` |
 | 表扫描耗时 | `sqlrec_table_scan_duration_seconds_sum`、`sqlrec_table_scan_duration_seconds_count` |
+| 文本检索耗时与返回行数 | `sqlrec_table_text_search_duration_seconds_sum`、`sqlrec_table_text_search_duration_seconds_count`、`sqlrec_table_text_search_rows_sum`，按 `table` 和 `outcome` 区分 |
 | 合并分支失败后按空表继续 | `sqlrec_cache_table_ignore_exception_total` |
 | TIMEIN 非正数预算直接降级 | `sqlrec_if_timein_outcome_total{reason="direct"}` |
 | TIMEIN 等待 THEN 超时 | `sqlrec_if_timein_outcome_total{reason="timeout"}` |

@@ -133,6 +133,7 @@ deploy_test_environment() (
     run_stage deploy-rocketmq bash "${PROJECT_DIR}/deploy/rocketmq/deploy.sh"
     run_stage deploy-mongodb bash "${PROJECT_DIR}/deploy/mongodb/deploy_default.sh"
     run_stage deploy-mysql bash "${PROJECT_DIR}/deploy/mysql/deploy.sh"
+    run_stage deploy-opensearch bash "${PROJECT_DIR}/deploy/opensearch/deploy.sh"
     run_stage deploy-redis bash "${PROJECT_DIR}/deploy/redis/deploy-cluster.sh"
     run_stage deploy-growthbook bash "${PROJECT_DIR}/deploy/growthbook/deploy.sh"
     run_stage wait-workloads wait_for_workloads

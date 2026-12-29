@@ -28,22 +28,26 @@ import static org.apache.calcite.util.Static.RESOURCE;
 public class SqlRecScalarFunctionImpl extends ReflectiveFunctionBase
         implements ScalarFunction, ImplementableFunction {
     private final CallImplementor implementor;
+    private final List<FunctionParameter> sqlParameters;
 
     private SqlRecScalarFunctionImpl(Method method, CallImplementor implementor) {
         super(method);
         this.implementor = implementor;
+        var visible = builder();
+        Class<?>[] types = method.getParameterTypes();
+        for (int i = 0; i < types.length; i++) {
+            if (types[i] == DataContext.class) continue;
+            // Expose the element type before Calcite translates Java arrays to SQL ARRAY.
+            Class<?> type = method.isVarArgs() && i == types.length - 1 ? types[i].getComponentType() : types[i];
+            FunctionParameter parameter = parameters.get(i);
+            visible.add(type, parameter.getName(), parameter.isOptional());
+        }
+        sqlParameters = visible.build();
     }
 
+    @Override
     public List<FunctionParameter> getParameters() {
-        List<FunctionParameter> retParams = new ArrayList<>();
-        Class<?>[] paramTypes = method.getParameterTypes();
-        for (int i = 0; i < paramTypes.length; i++) {
-            if (paramTypes[i].equals(DataContext.class)) {
-                continue;
-            }
-            retParams.add(parameters.get(i));
-        }
-        return retParams;
+        return sqlParameters;
     }
 
     public static List<ScalarFunction> createAll(Class<?> clazz, String methodName) {

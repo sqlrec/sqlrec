@@ -270,6 +270,7 @@ public final class MetricsUtils {
                         || name.equals(Consts.METRICS_TABLE_SCAN_DURATION)
                         || name.equals(Consts.METRICS_TABLE_GET_BY_PRIMARY_KEY_DURATION)
                         || name.equals(Consts.METRICS_TABLE_VECTOR_SEARCH_DURATION)
+                        || name.equals(Consts.METRICS_TABLE_TEXT_SEARCH_DURATION)
                         || (name.equals(Consts.METRICS_NODE_EXEC_DURATION)
                             && HISTOGRAM_NODES.contains(id.getTag("name")));
                 if (!histogram || id.getType() != Meter.Type.TIMER) {
