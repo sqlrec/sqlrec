@@ -1,8 +1,8 @@
 package com.sqlrec.utils;
 
 import com.sqlrec.common.config.SqlRecConfigs;
-import com.sqlrec.common.schema.VectorSearchMetric;
 import com.sqlrec.common.schema.VectorSearchRequest;
+import com.sqlrec.common.schema.VectorSearchRequest.VectorSearchMetric;
 import com.sqlrec.common.schema.VectorSearchResult;
 import com.sqlrec.common.schema.VectorSearchable;
 import com.sqlrec.common.utils.VectorMathUtils;

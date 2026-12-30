@@ -7,6 +7,12 @@ import java.util.Objects;
 
 /** Describes one vector lookup for one row from the left input. */
 public final class VectorSearchRequest {
+    public enum VectorSearchMetric {
+        INDEX_DEFAULT,
+        COSINE,
+        L2
+    }
+
     private final Object[] leftRow;
     private final List<Float> embedding;
     private final String vectorField;

@@ -1,6 +1,6 @@
 package com.sqlrec.utils;
 
-import com.sqlrec.common.schema.VectorSearchMetric;
+import com.sqlrec.common.schema.VectorSearchRequest.VectorSearchMetric;
 import com.sqlrec.common.schema.VectorSearchable;
 import com.sqlrec.common.utils.FilterUtils;
 import org.apache.calcite.plan.RelOptTable;

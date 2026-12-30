@@ -1,6 +1,6 @@
 package com.sqlrec.node;
 
-import com.sqlrec.common.schema.VectorSearchMetric;
+import com.sqlrec.common.schema.VectorSearchRequest.VectorSearchMetric;
 import org.apache.calcite.adapter.enumerable.EnumerableConvention;
 import org.apache.calcite.jdbc.JavaTypeFactoryImpl;
 import org.apache.calcite.plan.RelOptCluster;

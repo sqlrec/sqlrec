@@ -83,7 +83,7 @@ class MilvusVectorSqlTest {
     }
 
     @ParameterizedTest
-    @CsvSource({"cosine, COSINE", "l2, L2"})
+    @CsvSource({"ip,", "cosine, COSINE", "l2, L2"})
     void sendsRequestedMetricWithTopKAndFilter(String function, IndexParam.MetricType metric) throws Exception {
         var client = mock(MilvusClientV2.class);
         var matchingItem = searchResult(101, "book");

@@ -1,6 +1,6 @@
 package com.sqlrec.node;
 
-import com.sqlrec.common.schema.VectorSearchMetric;
+import com.sqlrec.common.schema.VectorSearchRequest.VectorSearchMetric;
 import com.sqlrec.common.schema.VectorSearchable;
 import com.sqlrec.utils.VectorJoinExecutor;
 import org.apache.calcite.adapter.enumerable.EnumerableConvention;
