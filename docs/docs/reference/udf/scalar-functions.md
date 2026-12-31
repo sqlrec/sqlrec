@@ -266,9 +266,18 @@ LIMIT 300;
 
 `cosine(emb1, emb2)` 返回余弦相似度，`l2(emb1, emb2)` 返回平方 L2 距离。两者都接收两个数值数组并返回 `DOUBLE`。
 
-在上例的 `ORDER BY` 中使用 `cosine(...)` 或 `l2(...)`，会分别用 `COSINE` 或 `L2` 检索 Milvus，向量字段的索引度量需要与函数匹配。`LIMIT` 仍按每条左表记录取 Top‑K。使用 `ip(...)` 触发检索时，继续沿用 Milvus 索引的度量。
+Milvus 向量召回每条左表记录独立取 Top K。只允许一个排序表达式，显式度量必须与向量索引匹配。省略 `LIMIT` 时使用 `DEFAULT_VECTOR_SEARCH_LIMIT`（默认 100）。仅支持省略 `OFFSET` 或指定 `OFFSET 0`。
 
-向量召回的 `ORDER BY` 只允许一个向量评分表达式。`OFFSET` 可以省略或写成 `OFFSET 0`。指定多个排序字段或非零偏移量会在生成执行计划时报错，避免回退到全表扫描。
+| 排序表达式 | 度量 | 顶层 AND 中可用的分数条件 |
+| --- | --- | --- |
+| `inner_product(q.vec, d.vec) DESC` | IP，普通计算与 `ip` 相同 | `inner_product(q.vec, d.vec) >= q.min_score` |
+| `cosine(q.vec, d.vec) DESC` | COSINE | `cosine(q.vec, d.vec) >= 0.8` |
+| `l2(q.vec, d.vec) ASC` | L2 | `l2(q.vec, d.vec) <= 5` |
+| `ip(q.vec, d.vec)` | 沿用索引度量，兼容已有 SQL，排序方向由索引决定 | 不支持，请改用显式度量 |
+
+分数条件须与排序使用相同的函数和参数。SQLRec 在 Milvus 返回的 Top K 中剔除尾部不达标的结果。阈值可以是数值常量或请求表数值列，值为 NULL 时该请求没有结果。
+
+候选过滤在 Milvus 取 Top K 前执行。支持比较、`IN`、`NOT IN`、`BETWEEN`、`LIKE`、布尔列、`IS NULL`、`IS NOT NULL` 和数组包含。使用 `array_contains(q.ids, d.id)` 限定候选，前面加 `NOT` 排除候选。ID 支持整数或字符串。
 
 ---
 
@@ -302,10 +311,20 @@ LIMIT 3;
 
 只命中正文时，`title_score` 为 0，`relevance` 等于 `body_score`。一次返回多个不同分数需要 OpenSearch 支持 `include_named_queries_score=true`。
 
-- 在 `WHERE` 中匹配，每条 `OR` 路径至少包含一个正向匹配条件。空白或 `NULL` 搜索词不会命中。可叠加范围、`IN`、`LIKE` 和数组包含等过滤条件。
+- 使用文本匹配时，在 `WHERE` 中匹配，每条 `OR` 路径至少包含一个正向匹配条件。空白或 `NULL` 搜索词不会命中。可叠加范围、`IN`、`LIKE` 和数组包含等过滤条件。
 - `text_score` 沿用相同搜索词和字段对应的匹配模式。字段未参与正向匹配或匹配模式有歧义时，规划会报错。
-- 最低分可写成顶层条件 `AND text_score(q.words, d.title, d.body) >= 1.5`。若同时按分数排序，两处必须使用同一个评分表达式。
+- 最低分可写成顶层条件 `AND text_score(q.words, d.title, d.body) >= 1.5`。阈值也可以用请求表数值列，如 `q.min_score`。阈值须非负，NULL 会跳过该请求。若同时按分数排序，两处必须使用同一个评分表达式。
 - 必须指定 `ORDER BY` 和正整数常量 `LIMIT`。每条左表记录独立取 Top K，不支持非零 `OFFSET`。只关心最新结果时可[按发布时间排序](../../guides/recommendation-flow.md#join-使用建议)。
+
+也可以只按文档字段过滤和排序。保留 `JOIN ... ON TRUE`、`ORDER BY` 和 `LIMIT`，省略文本匹配和评分函数。例如为每条请求取同语言的最新三篇文章。
+
+```sql
+SELECT q.rid, d.id, d.title
+FROM requests q JOIN articles d ON TRUE
+WHERE d.lang = q.lang
+ORDER BY d.published DESC NULLS LAST, d.id
+LIMIT 3;
+```
 
 ---
 

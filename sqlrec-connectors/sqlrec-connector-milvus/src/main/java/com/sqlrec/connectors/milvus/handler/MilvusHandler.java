@@ -78,6 +78,9 @@ public class MilvusHandler {
                 .outputFields(fieldNames)
                 .topK(request.getTopK());
         switch (request.getMetric()) {
+            case IP:
+                builder.metricType(IndexParam.MetricType.IP);
+                break;
             case COSINE:
                 builder.metricType(IndexParam.MetricType.COSINE);
                 break;

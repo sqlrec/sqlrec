@@ -11,6 +11,7 @@ import com.sqlrec.connectors.ConnectorSqlMatrix;
 import com.sqlrec.connectors.ConnectorSqlMatrix.KeyType;
 import com.sqlrec.connectors.milvus.calcite.MilvusCalciteTable;
 import com.sqlrec.connectors.milvus.config.MilvusConfig;
+import com.sqlrec.runtime.BindableInterface;
 import com.sqlrec.runtime.ExecuteContextImpl;
 import com.sqlrec.sql.parser.SqlRecSqlParser;
 import com.sqlrec.udf.UdfManager;
@@ -30,9 +31,9 @@ import org.apache.calcite.jdbc.CalciteSchema;
 import org.apache.calcite.jdbc.JavaTypeFactoryImpl;
 import org.apache.calcite.linq4j.Enumerable;
 import org.apache.calcite.linq4j.Linq4j;
-import org.apache.calcite.plan.RelOptPlanner;
 import org.apache.calcite.rel.type.RelDataType;
 import org.apache.calcite.rel.type.RelDataTypeFactory;
+import org.apache.calcite.runtime.CalciteException;
 import org.apache.calcite.schema.ScannableTable;
 import org.apache.calcite.schema.Table;
 import org.apache.calcite.schema.impl.AbstractSchema;
@@ -70,10 +71,10 @@ class MilvusSqlTest {
     private static final List<Float> X = List.of(1f, 0f, 0f, 0f);
     private static final List<Float> Y = List.of(0f, 1f, 0f, 0f);
     private static final Map<Long, Candidate> CANDIDATES = Map.of(
-            101L, new Candidate("Alpha", "book", "archive", X),
-            102L, new Candidate("Beta", "book", "featured", List.of(.8f, .6f, 0f, 0f)),
-            201L, new Candidate("Gamma", "movie", "archive", Y),
-            202L, new Candidate("Delta", "movie", "featured", List.of(.6f, .8f, 0f, 0f)));
+            101L, new Candidate("Alpha", "book", "archive", X, true, "en", 100),
+            102L, new Candidate("Beta", "book", "featured", List.of(.8f, .6f, 0f, 0f), false, "fr", 102),
+            201L, new Candidate("Gamma", "movie", "archive", Y, false, null, 300),
+            202L, new Candidate("Delta", "movie", "featured", List.of(.6f, .8f, 0f, 0f), true, "en", 202));
     private static final List<VectorQuery> TOP_K_QUERIES = List.of(
             new VectorQuery(1L, "book", List.of(.70710677f, .70710677f, 0f, 0f)),
             new VectorQuery(2L, "movie", X),
@@ -264,8 +265,8 @@ class MilvusSqlTest {
         // The vector lookup must apply all right-side filters before selecting top-K for each input.
         new SqlTestCase("select * from t2 join t1 on 1=1 " +
                 "where t2.title = t1.title and t1.id + 1 > 1 " +
-                "order by ip(t2.embedding, t1.embedding) limit 10", null,
-                new RelOptPlanner.CannotPlanException("Missing conversion is LogicalJoin")).test(schema);
+                "order by ip(t2.embedding, t1.embedding) limit 10")
+                .setExpectedRootCause(new IllegalArgumentException("Unsupported vector lookup filter")).test(schema);
         new SqlTestCase("select * from t2 join t1 on 1=1 where array_contains(t1.genres, t2.title) order by ip(t2.embedding, t1.embedding) limit 1", null).test(schema);
         new SqlTestCase("select * from t2 join t1 on 1=1 where array_contains_all(t1.genres, t2.genres) order by ip(t2.embedding, t1.embedding) limit 1", null).test(schema);
         new SqlTestCase("select * from t2 join t1 on 1=1 where array_contains_any(t1.genres, t2.genres) order by ip(t2.embedding, t1.embedding) limit 1", null).test(schema);
@@ -460,7 +461,11 @@ class MilvusSqlTest {
                         CreateCollectionReq.FieldSchema.builder().name("genres").dataType(DataType.Array)
                                 .elementType(DataType.VarChar).maxCapacity(4).maxLength(32).build(),
                         CreateCollectionReq.FieldSchema.builder().name("embedding").dataType(DataType.FloatVector)
-                                .dimension(4).build()))
+                                .dimension(4).build(),
+                        CreateCollectionReq.FieldSchema.builder().name("active").dataType(DataType.Bool).build(),
+                        CreateCollectionReq.FieldSchema.builder().name("lang").dataType(DataType.VarChar)
+                                .maxLength(16).isNullable(true).build(),
+                        CreateCollectionReq.FieldSchema.builder().name("published").dataType(DataType.Int64).build()))
                 .build();
         // FLAT provides exact search, and cosine and inner product agree for unit vectors.
         vectorClient.createCollection(CreateCollectionReq.builder().databaseName("default").collectionName(VECTOR_COLLECTION)
@@ -477,7 +482,9 @@ class MilvusSqlTest {
         config.primaryKey = "id";
         config.primaryKeyIndex = 0;
         config.fieldSchemas = List.of(new FieldSchema("id", "BIGINT"), new FieldSchema("title", "VARCHAR"),
-                new FieldSchema("genres", "ARRAY<VARCHAR>"), new FieldSchema("embedding", "ARRAY<FLOAT>"));
+                new FieldSchema("genres", "ARRAY<VARCHAR>"), new FieldSchema("embedding", "ARRAY<FLOAT>"),
+                new FieldSchema("active", "BOOLEAN"), new FieldSchema("lang", "VARCHAR"),
+                new FieldSchema("published", "BIGINT"));
         Table candidates = new MilvusCalciteTable(config);
         CalciteSchema schema = CalciteSchema.createRootSchema(false);
         schema.add(Consts.DEFAULT_SCHEMA_NAME, new AbstractSchema() {
@@ -497,13 +504,27 @@ class MilvusSqlTest {
                         "empty_queries", new QueryTable());
             }
         });
+        var requestFields = List.of(new FieldSchema("id", "BIGINT"), new FieldSchema("embedding", "ARRAY<FLOAT>"),
+                new FieldSchema("low_id", "BIGINT"), new FieldSchema("high_id", "BIGINT"),
+                new FieldSchema("title_pattern", "VARCHAR"), new FieldSchema("lang", "VARCHAR"),
+                new FieldSchema("min_score", "DOUBLE"), new FieldSchema("enabled", "BOOLEAN"),
+                new FieldSchema("topics", "ARRAY<VARCHAR>"), new FieldSchema("seen", "ARRAY<BIGINT>"));
+        schema.getSubSchema(Consts.DEFAULT_SCHEMA_NAME, false).add("bounded_queries",
+                CacheTable.fromRows("bounded_queries", rows(
+                        row(1L, X, 102L, 201L, "B%", "en", 0.75d, true, List.of("movie"), List.of(101L)),
+                        row(2L, Y, 101L, 102L, "D%", "fr", 0.95d, true, List.of("book"), List.of(201L)),
+                        row(3L, X, 101L, 202L, "A%", null, null, false, List.of(), List.of()),
+                        row(4L, null, 101L, 202L, "G%", "en", 0.0d, false, null, null)),
+                        DataTypeUtils.getRelDataType(new JavaTypeFactoryImpl(), requestFields).getFieldList()));
         registerVectorFunctions(schema);
         for (var entry : CANDIDATES.entrySet()) {
             Candidate candidate = entry.getValue();
             String vector = candidate.embedding().stream().map(String::valueOf).collect(Collectors.joining(","));
-            execute(schema, "INSERT INTO candidates (id, title, genres, embedding) VALUES (" + entry.getKey()
-                    + ", '" + candidate.title() + "', ARRAY['" + candidate.genre() + "', '" + candidate.tag()
-                    + "'], ARRAY[" + vector + "])");
+            String lang = candidate.lang() == null ? "NULL" : sqlString(candidate.lang());
+            ConnectorSqlMatrix.check(schema, """
+                    INSERT INTO candidates VALUES (%d, '%s', ARRAY['%s', '%s'], ARRAY[%s], %s, %s, %d)
+                    """.formatted(entry.getKey(), candidate.title(), candidate.genre(), candidate.tag(),
+                    vector, candidate.active(), lang, candidate.published()), 1L);
         }
         // A strong read also verifies that all four fixture rows were inserted.
         assertEquals(List.of(101L, 102L, 201L, 202L), execute(schema, "SELECT id FROM candidates ORDER BY id")
@@ -565,6 +586,138 @@ class MilvusSqlTest {
             score += (double) left.get(i) * right.get(i);
         }
         return score;
+    }
+
+    // The two requests rank the same four candidates in different orders. Each column
+    // below is the expected sequence of IDs for one request, including its cutoff.
+    @ParameterizedTest(name = "{0}")
+    @CsvSource(delimiter = '|', quoteCharacter = '"', textBlock = """
+            c.id = 102                                           | 102     | 102
+            c.id <> 101                                          | 102 202 | 201 202
+            c.id IN (102,201)                                    | 102 201 | 201 102
+            c.id IN (1,2,3,4,5,6,7,8,202)                        | 202     | 202
+            c.id NOT IN (101,201)                                | 102 202 | 202 102
+            c.id = 102 OR c.id = 201                             | 102 201 | 201 102
+            c.title IN ('Beta','Delta')                          | 102 202 | 202 102
+            c.title = 'Alpha' OR c.title = 'Gamma'               | 101 201 | 201 101
+            c.id BETWEEN 102 AND 201                             | 102 201 | 201 102
+            c.id >= 102 AND c.id <= 201                          | 102 201 | 201 102
+            c.id > 101 AND c.id < 202                            | 102 201 | 201 102
+            c.id > 101 AND c.published < 300                     | 102 202 | 202 102
+            c.id > c.published                                   | 101     | 101
+            c.id BETWEEN q.low_id AND q.high_id                  | 102 201 | 102 101
+            c.id >= q.low_id AND c.id < q.high_id                | 102     | 101
+            q.low_id <= c.id AND q.high_id >= c.id               | 102 201 | 102 101
+            c.active                                             | 101 202 | 202 101
+            c.active = TRUE                                      | 101 202 | 202 101
+            NOT c.active                                         | 102 201 | 201 102
+            c.lang IS NULL                                       | 201     | 201
+            c.lang IS NOT NULL                                   | 101 102 | 202 102
+            c.id IS NOT NULL                                     | 101 102 | 201 202
+            c.lang <> q.lang                                     | 102     | 202 101
+            c.lang = q.lang                                      | 101 202 | 102
+            c.lang = 'en'                                        | 101 202 | 202 101
+            c.title LIKE 'B%'                                    | 102     | 102
+            c.title LIKE q.title_pattern                          | 102     | 202
+            c.lang = 'fr' OR c.id = 202                          | 102 202 | 202 102
+            (c.lang IS NULL OR c.active) AND c.id <> 101         | 202 201 | 201 202
+            array_contains_any(c.genres,q.topics) AND c.id > 101 | 202 201 | 102
+            array_contains(c.genres,'featured')                   | 102 202 | 202 102
+            array_contains_any(c.genres,ARRAY['book','movie'])   | 101 102 | 201 202
+            array_contains_all(c.genres,ARRAY['book','archive']) | 101     | 101
+            array_contains(ARRAY[102,202],c.id)                  | 102 202 | 202 102
+            NOT array_contains(ARRAY[101,201],c.id)              | 102 202 | 202 102
+            array_contains(ARRAY[q.low_id,q.high_id],c.id)       | 102 201 | 102 101
+            c.lang = q.lang AND c.published >= q.low_id AND array_contains_any(c.genres,q.topics) AND NOT array_contains(q.seen,c.id) | 202 | 102
+            """)
+    void searchesFilteredCandidatesInRankOrder(String predicate, String first, String second) throws Exception {
+        var hits = search(vectorSchema(), """
+                SELECT q.id, c.id AS item_id, c.title, cosine(q.embedding,c.embedding) AS similarity
+                FROM bounded_queries q JOIN candidates c ON TRUE
+                WHERE q.enabled AND (%s)
+                ORDER BY similarity DESC LIMIT 2
+                """.formatted(predicate));
+        assertMatches(hits, Map.of(1L, ids(first), 2L, ids(second)));
+        for (var hit : hits) {
+            var candidate = CANDIDATES.get((Long) hit[1]);
+            var query = (Long) hit[0] == 1L ? X : Y;
+            assertEquals(innerProduct(query, candidate.embedding()), (Double) hit[3], 1e-5);
+        }
+    }
+
+    private static List<Long> ids(String values) {
+        return Arrays.stream(values.split(" ")).map(Long::valueOf).toList();
+    }
+
+    @ParameterizedTest(name = "{0} {1}")
+    @CsvSource(delimiter = '|', textBlock = """
+            JOIN candidates c ON TRUE | LIMIT 2
+            JOIN candidates c ON 1=1  | LIMIT 2 OFFSET 0
+            CROSS JOIN candidates c   | FETCH FIRST 2 ROWS ONLY
+            , candidates c            | LIMIT 2
+            """)
+    void ranksPerRequestWithHiddenReversedScore(String join, String limit) throws Exception {
+        var hits = search(vectorSchema(), "SELECT q.id, c.id AS item_id FROM queries q " + join
+                + " ORDER BY cosine(c.embedding,q.embedding) DESC " + limit);
+        assertEquals(List.of(List.of(1L, 101L), List.of(1L, 102L), List.of(2L, 201L), List.of(2L, 202L)),
+                hits.stream().map(hit -> List.of(hit[0], hit[1])).toList());
+    }
+
+    @Test
+    void usesIndexRankingWithoutLimitAndReusesScoresInProjections() throws Exception {
+        for (String direction : List.of("ASC", "DESC")) {
+            var hits = search(vectorSchema(), """
+                    SELECT q.id, c.id AS item_id, c.title, ip(q.embedding,c.embedding) * 2 AS twice
+                    FROM queries q JOIN candidates c ON TRUE
+                    ORDER BY ip(q.embedding,c.embedding) %s
+                    """.formatted(direction));
+            assertMatches(hits, Map.of(1L, List.of(101L, 102L, 202L, 201L),
+                    2L, List.of(201L, 202L, 102L, 101L)));
+            assertScores(hits, Map.of(1L, List.of(2d, 1.6d, 1.2d, 0d), 2L, List.of(2d, 1.6d, 1.2d, 0d)));
+        }
+    }
+
+    @Test
+    void appliesAllowListBeforeTopKAndHandlesEmptyAndNullLists() throws Exception {
+        // Reuse the same lists as allow-lists. Empty and NULL lists match no ID.
+        var hits = search(vectorSchema(), """
+                SELECT q.id, c.id AS item_id, c.title, cosine(q.embedding,c.embedding) AS similarity
+                FROM excluded_id_queries q JOIN candidates c ON TRUE
+                WHERE array_contains(q.excluded_ids, c.id) AND c.id > 100
+                ORDER BY similarity DESC LIMIT 1
+                """);
+        assertMatches(hits, Map.of(1L, List.of(101L), 2L, List.of(201L)));
+        assertScores(hits, Map.of(1L, List.of(1d), 2L, List.of(1d)));
+    }
+
+    @Test
+    void combinesVectorFiltersAndUsesTheStrictestThresholdPerInput() throws Exception {
+        String sql = """
+                SELECT q.id, c.id AS item_id, c.title, cosine(q.embedding,c.embedding) AS similarity
+                FROM bounded_queries q JOIN candidates c ON TRUE
+                WHERE cosine(q.embedding,c.embedding) >= q.min_score
+                  AND cosine(q.embedding,c.embedding) >= 0.7
+                ORDER BY similarity DESC LIMIT 4
+                """;
+        // Request 3 has a NULL threshold and request 4 has a NULL vector.
+        var hits = search(vectorSchema(), sql);
+        assertMatches(hits, Map.of(1L, List.of(101L, 102L), 2L, List.of(201L)));
+        assertScores(hits, Map.of(1L, List.of(1d, .8d), 2L, List.of(1d)));
+        assertMatches(search(vectorSchema(), sql.replace(">= 0.7", ">= 0.9")),
+                Map.of(1L, List.of(101L), 2L, List.of(201L)));
+        assertTrue(search(vectorSchema(), sql.replace(">= 0.7", ">= 2.0")).isEmpty());
+
+        var filtered = search(vectorSchema(), """
+                SELECT q.id, c.id AS item_id, c.title, cosine(q.embedding,c.embedding) AS similarity
+                FROM excluded_id_queries q JOIN candidates c ON TRUE
+                WHERE q.id <= 2 AND c.id BETWEEN 101 AND 202
+                  AND array_contains_any(c.genres, ARRAY[q.category, 'featured'])
+                  AND NOT array_contains(q.excluded_ids, c.id)
+                  AND cosine(q.embedding,c.embedding) >= 0.7
+                ORDER BY similarity DESC LIMIT 1
+                """);
+        assertMatches(filtered, Map.of(1L, List.of(102L), 2L, List.of(202L)));
+        assertScores(filtered, Map.of(1L, List.of(.8d), 2L, List.of(.8d)));
     }
 
     @Test
@@ -672,10 +825,77 @@ class MilvusSqlTest {
                 WHERE array_contains(c.genres, q.category) OR CHAR_LENGTH(c.title) = 5
                 ORDER BY ip(q.embedding, c.embedding) DESC LIMIT 1
                 """;
-        var error = assertThrows(RelOptPlanner.CannotPlanException.class,
-                () -> new CompileManager().compileSql(SqlRecSqlParser.parse(sql), schema, Consts.DEFAULT_SCHEMA_NAME, sql));
-        assertTrue(error.getMessage().contains("Missing conversion is LogicalJoin"), error::getMessage);
-        ConnectorSqlMatrix.assertCannotPlan(schema, "SELECT q.id FROM queries q WHERE q.id IN (" + sql + ")");
+        for (String query : List.of(sql, "SELECT q.id FROM queries q WHERE q.id IN (" + sql + ")")) {
+            new SqlTestCase(query).setExpectedRootCause(new IllegalArgumentException("CHAR_LENGTH")).test(schema);
+        }
+    }
+
+    @ParameterizedTest(name = "{0}")
+    @CsvSource(delimiter = '|', quoteCharacter = '"', textBlock = """
+            ORDER BY cosine(q.embedding,c.embedding) ASC LIMIT 1                        | DESC
+            ORDER BY inner_product(q.embedding,c.embedding) ASC LIMIT 1                 | DESC
+            ORDER BY l2(q.embedding,c.embedding) DESC LIMIT 1                           | ASC
+            ORDER BY cosine(q.embedding,c.embedding) DESC, c.id LIMIT 1                 | one ORDER BY
+            ORDER BY ip(q.embedding,c.embedding) LIMIT 1 OFFSET 1                       | OFFSET 0
+            WHERE ip(q.embedding,c.embedding) >= 0.5 ORDER BY ip(q.embedding,c.embedding) DESC LIMIT 1 | Use inner_product
+            WHERE cosine(q.embedding,c.embedding) <= 0.5 ORDER BY cosine(q.embedding,c.embedding) DESC LIMIT 1 | similarity >=
+            WHERE l2(q.embedding,c.embedding) >= 1 ORDER BY l2(q.embedding,c.embedding) ASC LIMIT 1 | l2(...) <=
+            WHERE cosine(q.embedding,c.embedding) > 0.5 ORDER BY cosine(q.embedding,c.embedding) DESC LIMIT 1 | Unsupported vector
+            WHERE inner_product(q.embedding,c.embedding) >= 0.5 ORDER BY cosine(q.embedding,c.embedding) DESC LIMIT 1 | Unsupported vector
+            WHERE cosine(q.embedding,c.embedding) >= c.id ORDER BY cosine(q.embedding,c.embedding) DESC LIMIT 1 | numeric request
+            WHERE cosine(q.embedding,c.embedding) >= 0.5 OR c.active ORDER BY cosine(q.embedding,c.embedding) DESC LIMIT 1 | Unsupported vector
+            WHERE NOT array_contains(c.genres,'book') ORDER BY ip(q.embedding,c.embedding) LIMIT 1 | Unsupported vector
+            WHERE q.category = 'book' OR c.active ORDER BY ip(q.embedding,c.embedding) LIMIT 1 | Unsupported vector
+            """)
+    void rejectsInvalidVectorLookupsBeforeSearch(String clause, String message) throws Exception {
+        String sql = "SELECT c.id FROM queries q JOIN candidates c ON TRUE " + clause;
+        new SqlTestCase(sql).setExpectedRootCause(new IllegalArgumentException(message)).test(vectorSchema());
+    }
+
+    @Test
+    void rejectsUnsupportedRankingAndPagination() throws Exception {
+        var schema = vectorSchema();
+        String from = "SELECT c.id FROM queries q JOIN candidates c ON TRUE ";
+        String order = "ORDER BY ip(q.embedding,c.embedding)";
+        ConnectorSqlMatrix.assertCannotPlan(schema, from + order + " * 2 DESC LIMIT 2");
+        ConnectorSqlMatrix.assertCannotPlan(schema, from + "WHERE c.active ORDER BY c.published DESC LIMIT 2");
+        assertTrue(execute(schema, from + order + " DESC LIMIT 0").isEmpty());
+        new SqlTestCase(from + order + " DESC LIMIT 0,2")
+                .setExpectedRootCause(new CalciteException("LIMIT start, count", null)).test(schema);
+    }
+
+    @Test
+    void appliesGlobalLimitAfterOrdinaryKeyJoin() throws Exception {
+        var schema = vectorSchema();
+        String sql = """
+                SELECT q.id, c.id AS item_id, ip(q.embedding,c.embedding) AS similarity
+                FROM bounded_queries q JOIN candidates c ON q.low_id = c.id
+                WHERE q.enabled ORDER BY similarity DESC LIMIT 1
+                """;
+        var plan = new CompileManager().compileSql(SqlRecSqlParser.parse(sql), schema, Consts.DEFAULT_SCHEMA_NAME, sql);
+        assertTrue(plan.getPhysicalPlan().contains("SqlrecEnumerableKvJoin"), plan::getPhysicalPlan);
+        var rows = execute(schema, plan);
+        assertEquals(1, rows.size());
+        var hit = rows.getFirst();
+        assertEquals(1L, hit[0]);
+        assertEquals(102L, hit[1]);
+        assertEquals(.8d, (Double) hit[2], 1e-5);
+    }
+
+    @Test
+    void distinguishesOrdinaryVectorScoringFromIndexLookup() throws Exception {
+        var schema = vectorSchema();
+        String sql = """
+                SELECT c.id, cosine(ARRAY[CAST(1 AS FLOAT), CAST(0 AS FLOAT),
+                    CAST(0 AS FLOAT), CAST(0 AS FLOAT)], c.embedding) AS similarity
+                FROM candidates c ORDER BY similarity DESC LIMIT 2
+                """;
+        var plan = new CompileManager().compileSql(SqlRecSqlParser.parse(sql), schema, Consts.DEFAULT_SCHEMA_NAME, sql);
+        assertFalse(plan.getPhysicalPlan().contains("SqlrecEnumerableVectorLookupJoin"), plan::getPhysicalPlan);
+        var hits = execute(schema, plan);
+        assertEquals(List.of(101L, 102L), hits.stream().map(r -> r[0]).toList());
+        assertEquals(1d, (Double) hits.get(0)[1], 1e-5);
+        assertEquals(.8d, (Double) hits.get(1)[1], 1e-5);
     }
 
     @Test
@@ -734,14 +954,24 @@ class MilvusSqlTest {
                 + (pushedFilter == null ? "" : "pushedFilter=[" + pushedFilter + "], ")
                 + "leftEmbeddingIndex=[2], rightEmbeddingField=[embedding], topKPerLeftRow=[" + topK + "])";
         assertEquals(List.of(expected), lookups, plan::getPhysicalPlan);
-        ExecuteContextImpl context = new ExecuteContextImpl(schema);
-        context.setVariable("IGNORE_JOIN_QUERY_EXCEPTION", "false");
-        return plan.bind(context).toList();
+        return execute(schema, plan);
+    }
+
+    private static List<Object[]> search(CalciteSchema schema, String sql) throws Exception {
+        var plan = new CompileManager().compileSql(SqlRecSqlParser.parse(sql), schema, Consts.DEFAULT_SCHEMA_NAME, sql);
+        assertTrue(plan.getPhysicalPlan().contains("SqlrecEnumerableVectorLookupJoin"), plan::getPhysicalPlan);
+        return execute(schema, plan);
     }
 
     private static List<Object[]> execute(CalciteSchema schema, String sql) throws Exception {
         var plan = new CompileManager().compileSql(SqlRecSqlParser.parse(sql), schema, Consts.DEFAULT_SCHEMA_NAME, sql);
-        var rows = plan.bind(new ExecuteContextImpl(schema));
+        return execute(schema, plan);
+    }
+
+    private static List<Object[]> execute(CalciteSchema schema, BindableInterface plan) {
+        var context = new ExecuteContextImpl(schema);
+        context.setVariable("IGNORE_JOIN_QUERY_EXCEPTION", "false");
+        var rows = plan.bind(context);
         return rows == null ? List.of() : rows.toList();
     }
 
@@ -784,7 +1014,8 @@ class MilvusSqlTest {
         }
     }
 
-    private record Candidate(String title, String genre, String tag, List<Float> embedding) {}
+    private record Candidate(String title, String genre, String tag, List<Float> embedding,
+                             boolean active, String lang, long published) {}
 
     private record VectorQuery(long id, String category, List<Float> embedding) {
         Object[] row() {
@@ -857,6 +1088,10 @@ class MilvusSqlTest {
                         ORDER BY ip(q.embedding, i.embedding) DESC LIMIT 2
                         """.formatted(field);
                 awaitRowsVisible(schema, sql, rows(row(1L, 4L), row(1L, 5L), row(2L, 2L), row(2L, 3L)));
+                // The nearest item (1) has no value and must not consume a slot.
+                var allowed = search(schema, sql.replace("NOT array_contains", "array_contains"));
+                assertEquals(List.of(List.of(1L, 2L), List.of(1L, 3L)),
+                        allowed.stream().map(hit -> List.of(hit[0], hit[1])).toList());
             }
         } finally {
             dropCollection(client, config.collection);
@@ -864,9 +1099,9 @@ class MilvusSqlTest {
     }
 
     @ParameterizedTest
-    @CsvSource({"cosine, COSINE, 1, 1.0", "l2, L2, 2, 4.0"})
+    @CsvSource({"inner_product, IP, 1, 4.0, 1.0", "cosine, COSINE, 1, 1.0, 0.4472135955", "l2, L2, 2, 4.0, 9.0"})
     void searchesMatchingVectorIndexAndReturnsItsScore(String function, IndexParam.MetricType metric,
-            long expectedId, double expectedScore) throws Exception {
+            long expectedId, double expectedScore, double otherScore) throws Exception {
         var config = matrixConfig(KeyType.BIGINT);
         var client = connect();
         try {
@@ -883,9 +1118,48 @@ class MilvusSqlTest {
                     FROM (SELECT ARRAY[CAST(1 AS FLOAT), CAST(0 AS FLOAT)] AS embedding) q
                     JOIN matrix_items i ON 1 = 1
                     WHERE i.id > 0
-                    ORDER BY similarity LIMIT 1
-                    """.formatted(function);
-            awaitRowsVisible(schema, sql, rows(row(expectedId, expectedScore)));
+                    ORDER BY similarity %s LIMIT 1
+                    """.formatted(function, metric == IndexParam.MetricType.L2 ? "ASC" : "DESC");
+            awaitRowsVisible(schema, "SELECT id FROM matrix_items ORDER BY id", rows(row(1L), row(2L)));
+            for (String query : List.of(sql, sql.replace(function + "(", "ip("))) {
+                var hits = search(schema, query);
+                assertEquals(1, hits.size());
+                assertEquals(expectedId, hits.getFirst()[0]);
+                assertEquals(expectedScore, (Double) hits.getFirst()[1], 1e-5);
+            }
+
+            // Same vector, different cutoffs. Include an exact equality, a NULL between
+            // successful requests and a looser bound that keeps the second hit.
+            boolean distance = metric == IndexParam.MetricType.L2;
+            var inputs = rows(row(1L, List.of(1f, 0f), expectedScore), row(2L, List.of(1f, 0f), null),
+                    row(3L, List.of(1f, 0f), distance ? 10d : 0d));
+            var fields = List.of(new FieldSchema("rid", "BIGINT"), new FieldSchema("embedding", "ARRAY<FLOAT>"),
+                    new FieldSchema("cutoff", "DOUBLE"));
+            schema.getSubSchema(Consts.DEFAULT_SCHEMA_NAME, false).add("thresholds",
+                    CacheTable.fromRows("thresholds", inputs,
+                            DataTypeUtils.getRelDataType(new JavaTypeFactoryImpl(), fields).getFieldList()));
+            String bounded = """
+                    SELECT q.rid, i.id, %1$s(q.embedding, i.embedding) AS similarity
+                    FROM thresholds q JOIN matrix_items i ON TRUE
+                    WHERE %1$s(q.embedding, i.embedding) %2$s q.cutoff
+                      AND %1$s(q.embedding, i.embedding) %2$s %3$s
+                    ORDER BY similarity %4$s LIMIT 2
+                    """.formatted(function, distance ? "<=" : ">=", distance ? "9" : "0", distance ? "ASC" : "DESC");
+            var hits = search(schema, bounded);
+            assertEquals(List.of(1L, 3L, 3L), hits.stream().map(r -> r[0]).toList());
+            assertEquals(List.of(expectedId, expectedId, 3L - expectedId), hits.stream().map(r -> r[1]).toList());
+            assertEquals(expectedScore, (Double) hits.get(0)[2], 1e-5);
+            assertEquals(expectedScore, (Double) hits.get(1)[2], 1e-5);
+            assertEquals(otherScore, (Double) hits.get(2)[2], 1e-5);
+            if (distance) {
+                var ranged = search(schema, """
+                        SELECT q.rid, i.id FROM thresholds q JOIN matrix_items i ON TRUE
+                        WHERE i.id BETWEEN q.rid AND 2
+                        ORDER BY l2(q.embedding, i.embedding) LIMIT 2
+                        """);
+                assertEquals(List.of(List.of(1L, 2L), List.of(1L, 1L), List.of(2L, 2L)),
+                        ranged.stream().map(r -> List.of(r[0], r[1])).toList());
+            }
         } finally {
             dropCollection(client, config.collection);
         }
@@ -926,7 +1200,7 @@ class MilvusSqlTest {
         }
     }
 
-    private static MilvusConfig matrixConfig(KeyType keyType) {
+    static MilvusConfig matrixConfig(KeyType keyType) {
         var config = new MilvusConfig();
         config.url = MILVUS_URL;
         config.token = "root:Milvus";
@@ -939,7 +1213,7 @@ class MilvusSqlTest {
         return config;
     }
 
-    private static void createMatrixCollection(MilvusClientV2 client, MilvusConfig config, KeyType keyType) {
+    static void createMatrixCollection(MilvusClientV2 client, MilvusConfig config, KeyType keyType) {
         createMatrixCollection(client, config, keyType, IndexParam.MetricType.COSINE);
     }
 
@@ -1042,7 +1316,7 @@ class MilvusSqlTest {
                 .build());
     }
 
-    private static void dropCollection(MilvusClientV2 client, String collection) {
+    static void dropCollection(MilvusClientV2 client, String collection) {
         if (client == null) {
             return;
         }
@@ -1056,14 +1330,14 @@ class MilvusSqlTest {
         }
     }
 
-    private static MilvusClientV2 connect() {
+    static MilvusClientV2 connect() {
         return new MilvusClientV2(ConnectConfig.builder().uri(MILVUS_URL)
                 .token("root:Milvus").dbName("default").build());
     }
 
     private static void registerVectorFunctions(CalciteSchema schema) throws Exception {
         var database = schema.getSubSchema(Consts.DEFAULT_SCHEMA_NAME, false);
-        for (String name : List.of("ip", "cosine", "l2")) {
+        for (String name : List.of("ip", "inner_product", "cosine", "l2")) {
             UdfManager.addFunction(database, name, FunctionConfigs.DEFAULT_SCALAR_FUNCTION_CONFIGS.get(name));
         }
         UdfManager.addFunction(schema.getSubSchema(Consts.DEFAULT_SCHEMA_NAME, false), "array_contains",

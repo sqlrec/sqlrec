@@ -9,6 +9,7 @@ import java.util.Objects;
 public final class VectorSearchRequest {
     public enum VectorSearchMetric {
         INDEX_DEFAULT,
+        IP,
         COSINE,
         L2
     }

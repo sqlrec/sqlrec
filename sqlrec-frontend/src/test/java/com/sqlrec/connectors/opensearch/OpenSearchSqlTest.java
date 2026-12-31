@@ -3,9 +3,7 @@ package com.sqlrec.connectors.opensearch;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.sqlrec.common.config.Consts;
-import com.sqlrec.common.config.SqlRecConfigs;
 import com.sqlrec.common.schema.CacheTable;
-import com.sqlrec.common.schema.ConnectorTableMetadata;
 import com.sqlrec.common.schema.FieldSchema;
 import com.sqlrec.common.utils.DataTypeUtils;
 import com.sqlrec.compiler.CompileManager;
@@ -14,11 +12,12 @@ import com.sqlrec.runtime.ExecuteContextImpl;
 import com.sqlrec.sql.parser.SqlRecSqlParser;
 import com.sqlrec.udf.UdfManager;
 import com.sqlrec.udf.config.FunctionConfigs;
-import com.sqlrec.utils.TableFactoryUtils;
+import com.sqlrec.utils.SqlTestCase;
 import org.apache.calcite.jdbc.CalciteSchema;
 import org.apache.calcite.jdbc.JavaTypeFactoryImpl;
 import org.apache.calcite.plan.RelOptPlanner;
 import org.apache.calcite.runtime.CalciteContextException;
+import org.apache.calcite.runtime.CalciteException;
 import org.apache.calcite.schema.impl.AbstractSchema;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
@@ -29,18 +28,12 @@ import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 
-import java.net.URI;
-import java.net.http.HttpClient;
-import java.net.http.HttpRequest;
-import java.net.http.HttpResponse;
-import java.time.Duration;
 import java.util.Arrays;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
-import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -48,60 +41,17 @@ import static org.junit.jupiter.api.Assertions.*;
 @Timeout(60)
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
 class OpenSearchSqlTest {
-    private static final String URL = System.getenv().getOrDefault("SQLREC_TEST_OPENSEARCH_URL",
-            "http://" + SqlRecConfigs.DEFAULT_TEST_IP.getValue() + ":"
-                    + System.getenv().getOrDefault("OPENSEARCH_HTTP_PORT", "30026")).replaceFirst("/+$", "");
     private static final String MATCH = "text_match(q.words, d.title, d.body)";
     private static final String FROM = " FROM requests q JOIN docs d ON TRUE WHERE ";
     private static final ObjectMapper JSON = new ObjectMapper();
-    private final HttpClient http = HttpClient.newHttpClient();
-    private final String index = "sqlrec_search_" + UUID.randomUUID();
+    private final OpenSearchTestIndex index = new OpenSearchTestIndex();
     private final CalciteSchema root = CalciteSchema.createRootSchema(false);
     private OpenSearchCalciteTable table;
-    private boolean created;
 
     @BeforeAll
     void setup() throws Exception {
-        // One shard gives all documents the same term statistics for score comparisons.
-        request("PUT", "", """
-                {"settings":{"number_of_shards":1,"number_of_replicas":0},
-                 "mappings":{"properties":{
-                   "id":{"type":"long"}, "title":{"type":"text"}, "body":{"type":"text"},
-                   "lang":{"type":"keyword"}, "category":{"type":"integer"}, "tags":{"type":"keyword"},
-                   "published":{"type":"long"}, "active":{"type":"boolean"}
-                 }}}
-                """);
-        created = true;
-        StringBuilder bulk = new StringBuilder();
-        String documents = """
-                {"id":101,"title":"red fox","body":"quiet forest","lang":"en","category":7,"tags":["forest","canine"],"published":100,"active":true}
-                {"id":102,"title":"blue whale","body":"red fox","lang":"en","category":9,"tags":["ocean","mammal"],"published":500,"active":true}
-                {"id":103,"title":"red agile fox","body":"red fox jumps","lang":"fr","category":7,"tags":["forest","active"],"published":300,"active":false}
-                {"id":104,"title":"fox red","body":"blue river","lang":"en","category":9,"tags":["river"],"published":400,"active":true}
-                {"id":105,"title":"red panda","body":"fox cub","category":7,"tags":[],"published":500,"active":false}
-                {"id":106,"title":"sleeping fox","body":"quiet meadow","lang":"en","category":8,"tags":["forest"],"active":true}
-                {"id":107,"title":"red bicycle","body":"city commute","lang":"en","category":8,"tags":["city"],"published":600,"active":false}
-                {"id":108,"title":"latest news","body":"city park","lang":"en","category":7,"tags":["city"],"published":900,"active":true}
-                {"id":109,"title":"无线耳机","body":"蓝牙耳机","lang":"zh","category":9,"tags":["科技"],"published":800,"active":true}
-                """;
-        for (String doc : documents.lines().toList()) {
-            bulk.append(JSON.writeValueAsString(Map.of("index", Map.of("_id", JSON.readTree(doc).get("id").asText()))))
-                    .append('\n').append(doc).append('\n');
-        }
-        JsonNode result = request("POST", "/_bulk?refresh=true", bulk.toString());
-        assertFalse(result.path("errors").asBoolean(true), result::toString);
-
         var db = root.add(Consts.DEFAULT_SCHEMA_NAME, new AbstractSchema());
-        var columns = List.of(new FieldSchema("id", "BIGINT"), new FieldSchema("title", "STRING"),
-                new FieldSchema("body", "STRING"), new FieldSchema("lang", "STRING"),
-                new FieldSchema("category", "INT"), new FieldSchema("tags", "ARRAY<STRING>"),
-                new FieldSchema("published", "BIGINT"), new FieldSchema("active", "BOOLEAN"));
-        var factory = TableFactoryUtils.getTableFactory("opensearch");
-        assertNotNull(factory, "ConnectorTableFactory SPI registration");
-        table = (OpenSearchCalciteTable) factory.createTable(new ConnectorTableMetadata(
-                Consts.DEFAULT_SCHEMA_NAME, "docs", Map.of("url", URL, "index", index, "max-cache-size", "100"),
-                columns, List.of("id")));
-        table.setTableName("docs");
+        table = index.create();
         db.add("docs", table);
         for (String name : List.of("text_match", "text_match_all", "text_match_phrase", "text_score",
                 "array_contains", "array_contains_any", "array_contains_all")) {
@@ -121,21 +71,19 @@ class OpenSearchSqlTest {
                 new Object[]{5, "blue", "en", 100L, List.of(), List.of("river"), 104L},
                 new Object[]{6, "fox", null, 300L, null, null, 105L}), inputs));
         db.add("empty_requests", CacheTable.fromRows("empty_requests", List.of(), inputs));
+
+        var thresholds = DataTypeUtils.getRelDataType(new JavaTypeFactoryImpl(), List.of(
+                new FieldSchema("rid", "INT"), new FieldSchema("words", "STRING"),
+                new FieldSchema("min_score", "DOUBLE"))).getFieldList();
+        db.add("thresholds", CacheTable.fromRows("thresholds", List.of(
+                new Object[]{1, "red fox", 0d}, new Object[]{2, "red fox", null},
+                new Object[]{3, "red fox", 0.001d}, new Object[]{4, "red fox", 999d},
+                new Object[]{5, "blue", 0.001d}), thresholds));
     }
 
     @AfterAll
     void deleteIndex() throws Exception {
-        if (created) request("DELETE", "", "");
-    }
-
-    private JsonNode request(String method, String path, String body) throws Exception {
-        var req = HttpRequest.newBuilder(URI.create(URL + "/" + index + path))
-                .timeout(Duration.ofSeconds(15)).header("Content-Type", "application/json")
-                .method(method, body.isEmpty() ? HttpRequest.BodyPublishers.noBody() :
-                        HttpRequest.BodyPublishers.ofString(body)).build();
-        var response = http.send(req, HttpResponse.BodyHandlers.ofString());
-        assertEquals(200, response.statusCode(), response::body);
-        return JSON.readTree(response.body());
+        index.close();
     }
 
     private BindableInterface compile(String sql) throws Exception {
@@ -144,16 +92,27 @@ class OpenSearchSqlTest {
 
     private List<Object[]> query(String sql) throws Exception {
         var plan = compile(sql);
-        if (sql.contains("text_match")) {
-            assertTrue(plan.getPhysicalPlan().contains("SqlrecEnumerableTextLookupJoin"), plan::getPhysicalPlan);
-        }
+        assertTrue(plan.getPhysicalPlan().contains("SqlrecEnumerableTextLookupJoin"), plan::getPhysicalPlan);
+        return execute(plan);
+    }
+
+    private List<Object[]> execute(BindableInterface plan) {
         var context = new ExecuteContextImpl(root);
         context.setVariable("IGNORE_JOIN_QUERY_EXCEPTION", "false");
         return plan.bind(context).toList();
     }
 
     private void assertRows(String sql, Object[]... expected) throws Exception {
-        var rows = query(sql);
+        assertResult(sql, query(sql), expected);
+    }
+
+    private void assertKeyRows(String sql, Object[]... expected) throws Exception {
+        var plan = compile(sql);
+        assertFalse(plan.getPhysicalPlan().contains("SqlrecEnumerableTextLookupJoin"), plan::getPhysicalPlan);
+        assertResult(sql, execute(plan), expected);
+    }
+
+    private static void assertResult(String sql, List<Object[]> rows, Object[]... expected) {
         assertEquals(expected.length, rows.size(), () -> sql + " => " + Arrays.deepToString(rows.toArray()));
         for (int i = 0; i < expected.length; i++) assertArrayEquals(expected[i], rows.get(i), sql);
     }
@@ -189,21 +148,23 @@ class OpenSearchSqlTest {
     }
 
     private long searchCount() throws Exception {
-        var count = request("GET", "/_stats/search", "").at("/_all/primaries/search/query_total");
+        var count = index.request("GET", "/_stats/search", "").at("/_all/primaries/search/query_total");
         assertTrue(count.isIntegralNumber());
         return count.longValue();
     }
 
-    @Test
-    void returnsIndividualAndBestFieldScoresInProjectionOrder() throws Exception {
+    @ParameterizedTest
+    @CsvSource({"text_match, or", "text_match_all, and"})
+    void returnsIndividualAndBestFieldScoresInProjectionOrder(String function, String operator) throws Exception {
         var rows = query("SELECT d.id, text_score(q.words,d.body), text_score(q.words,d.title), "
-                + "text_score(q.words,d.title,d.body) AS total_score" + FROM + MATCH
+                + "text_score(q.words,d.title,d.body) AS total_score" + FROM + function + "(q.words,d.title,d.body)"
                 + " ORDER BY total_score DESC, d.id LIMIT 10");
-        assertEquals(7, rows.size());
-        var titles = nativeScores(Map.of("match", Map.of("title", "red fox")));
-        var bodies = nativeScores(Map.of("match", Map.of("body", "red fox")));
-        assertEquals(List.of(101L, 102L, 103L, 104L, 105L, 106L, 107L),
-                rows.stream().map(row -> (Long) row[0]).sorted().toList());
+        var terms = Map.of("query", "red fox", "operator", operator);
+        var titles = nativeScores(Map.of("match", Map.of("title", terms)));
+        var bodies = nativeScores(Map.of("match", Map.of("body", terms)));
+        var expected = operator.equals("and") ? List.of(101L, 102L, 103L, 104L)
+                : List.of(101L, 102L, 103L, 104L, 105L, 106L, 107L);
+        assertEquals(expected, rows.stream().map(row -> (Long) row[0]).sorted().toList());
         double previous = Double.POSITIVE_INFINITY;
         for (Object[] row : rows) {
             double title = titles.getOrDefault(row[0], 0d);
@@ -220,7 +181,7 @@ class OpenSearchSqlTest {
     private Map<Long, Double> nativeScores(Map<String, ?> query) throws Exception {
         String json = JSON.writeValueAsString(Map.of("query", query));
         Map<Long, Double> result = new HashMap<>();
-        for (JsonNode hit : request("POST", "/_search", json).path("hits").path("hits")) {
+        for (JsonNode hit : index.request("POST", "/_search", json).path("hits").path("hits")) {
             result.put(hit.path("_source").get("id").longValue(), hit.get("_score").doubleValue());
         }
         return result;
@@ -232,6 +193,12 @@ class OpenSearchSqlTest {
             d.category <> 7                                 | 102 104 106 107
             d.category IN (7,9)                             | 101 102 103 104 105
             d.category NOT IN (7,9)                         | 106 107
+            d.id IN (101,103,105)                           | 101 103 105
+            d.lang IN ('fr','en')                           | 101 102 103 104 106 107
+            d.category = 7 OR d.category = 9                 | 101 102 103 104 105
+            d.active AND d.published BETWEEN 100 AND 500    | 101 102 104
+            d.published >= 300 AND d.published <= 500       | 102 103 104 105
+            d.published BETWEEN q.since_ms AND 400          | 103 104
             d.published BETWEEN 300 AND 500                 | 102 103 104 105
             d.published > 300 AND d.published <= 500        | 102 104 105
             300 <= d.published AND 500 > d.published        | 103 104
@@ -256,10 +223,131 @@ class OpenSearchSqlTest {
             array_contains(q.seen, d.id)                    | 102
             array_contains(ARRAY[101,105], d.id)            | 101 105
             NOT array_contains(q.seen, d.id)                | 101 103 104 105 106 107
+            NOT array_contains(ARRAY[101,105], d.id)        | 102 103 104 106 107
+            array_contains(ARRAY[q.lookup_id,102], d.id)    | 101 102
             """)
     void pushesCompletePredicate(String predicate, String expected) throws Exception {
-        assertIds(MATCH + " AND (" + predicate + ")",
-                Arrays.stream(expected.split(" ")).mapToLong(Long::parseLong).toArray());
+        long[] ids = Arrays.stream(expected.split(" ")).mapToLong(Long::parseLong).toArray();
+        assertIds(MATCH + " AND (" + predicate + ")", ids);
+        // The same seven documents, selected solely by metadata.
+        assertIds("d.id BETWEEN 101 AND 107 AND (" + predicate + ")", ids);
+    }
+
+    @ParameterizedTest(name = "{0} {1}")
+    @CsvSource(delimiter = '|', textBlock = """
+            JOIN docs d ON TRUE | LIMIT 2
+            JOIN docs d ON 1=1  | LIMIT 2 OFFSET 0
+            CROSS JOIN docs d   | FETCH FIRST 2 ROWS ONLY
+            , docs d            | LIMIT 2
+            """)
+    void supportsJoinAndLimitFormsWithAndWithoutText(String join, String limit) throws Exception {
+        String from = "SELECT q.rid, d.id FROM batch q " + join + " WHERE q.rid IN (1,5) AND ";
+        String order = " ORDER BY d.published DESC NULLS LAST, d.id " + limit;
+        assertRows(from + MATCH + order, new Object[]{1, 107L}, new Object[]{1, 102L},
+                new Object[]{5, 102L}, new Object[]{5, 104L});
+        // 108 does not match either keyword. Field-only lookup must still return it.
+        assertRows(from + "d.lang = q.lang AND d.active AND NOT array_contains(q.seen,d.id)" + order,
+                new Object[]{1, 108L}, new Object[]{1, 104L}, new Object[]{5, 108L}, new Object[]{5, 102L});
+    }
+
+    @Test
+    void retrievesLatestDocumentsWithoutAnyPredicateOrWithOnlyLocalFilters() throws Exception {
+        assertRows("""
+                SELECT q.rid, d.id, d.title FROM requests q JOIN docs d ON TRUE
+                ORDER BY d.published DESC NULLS LAST, d.id LIMIT 2
+                """, new Object[]{1, 108L, "latest news"}, new Object[]{1, 109L, "无线耳机"});
+        assertRows("""
+                SELECT q.rid, d.id FROM batch q JOIN docs d ON TRUE
+                WHERE q.rid IN (3,4)
+                ORDER BY d.published DESC NULLS FIRST, d.id LIMIT 2
+                """, new Object[]{3, 106L}, new Object[]{3, 108L}, new Object[]{4, 106L}, new Object[]{4, 108L});
+        assertRows("""
+                SELECT q.rid, d.id FROM batch q JOIN docs d ON TRUE
+                WHERE q.rid IN (1,4,6) AND d.lang = q.lang
+                ORDER BY d.published DESC NULLS LAST, d.id LIMIT 2
+                """, new Object[]{1, 108L}, new Object[]{1, 107L}, new Object[]{4, 103L});
+        assertRows("SELECT d.id" + FROM + "d.category = 99 ORDER BY d.id LIMIT 2");
+        assertRows("SELECT d.id FROM empty_requests q JOIN docs d ON TRUE ORDER BY d.id LIMIT 2");
+    }
+
+    @Test
+    void searchesLiteralAndSingleRowInputs() throws Exception {
+        assertRows("""
+                SELECT d.id, d.title FROM (SELECT '无线耳机' AS words) q JOIN docs d ON TRUE
+                WHERE text_match_phrase(q.words,d.title,d.body)
+                ORDER BY d.published DESC NULLS LAST, d.id LIMIT 5
+                """, new Object[]{109L, "无线耳机"});
+        assertRows("""
+                SELECT d.id FROM (SELECT 1 AS rid) q JOIN docs d ON TRUE
+                WHERE text_match('red fox',d.title) AND d.id = 101
+                ORDER BY text_score('red fox',d.title) DESC LIMIT 1
+                """, new Object[]{101L});
+    }
+
+    @Test
+    void filtersOnRequestScoreBeforeTakingLatestHits() throws Exception {
+        String sql = """
+                SELECT q.rid, d.id, text_score(q.words,d.title) AS relevance
+                FROM thresholds q JOIN docs d ON TRUE
+                WHERE text_match(q.words,d.title,d.body)
+                  AND text_score(q.words,d.title) >= q.min_score
+                ORDER BY d.published DESC NULLS LAST, d.id LIMIT 3
+                """;
+        var red = nativeScores(Map.of("match", Map.of("title", "red fox")));
+        var blue = nativeScores(Map.of("match", Map.of("title", "blue")));
+        var hits = query(sql);
+        // Body-only 102 scores zero on the title. A positive threshold must
+        // replace it with 104 before LIMIT. NULL and impossible cutoffs yield no rows.
+        assertEquals(List.of(List.of(1, 107L), List.of(1, 102L), List.of(1, 105L),
+                        List.of(3, 107L), List.of(3, 105L), List.of(3, 104L), List.of(5, 102L)),
+                hits.stream().map(r -> List.of(r[0], r[1])).toList());
+        for (var hit : hits) {
+            var scores = (Integer) hit[0] == 5 ? blue : red;
+            assertEquals(scores.getOrDefault((Long) hit[1], 0d), (Double) hit[2], 1e-6);
+        }
+        var stricter = query(sql.replace("ORDER BY", "AND text_score(q.words,d.title) >= 0.001 ORDER BY"));
+        assertEquals(List.of(107L, 105L, 104L, 107L, 105L, 104L, 102L),
+                stricter.stream().map(r -> r[1]).toList());
+    }
+
+    @Test
+    void comparesScoreWithAnIntegerRequestColumn() throws Exception {
+        var scores = nativeScores(Map.of("match", Map.of("title", "red fox")));
+        var expected = scores.keySet().stream().filter(id -> scores.get(id) >= 1d).sorted().toList();
+        var hits = query("SELECT d.id" + FROM + MATCH
+                + " AND text_score(q.words,d.title) >= q.rid ORDER BY d.id LIMIT 10");
+        assertEquals(expected, hits.stream().map(hit -> hit[0]).toList());
+    }
+
+    @Test
+    void combinesMetadataExclusionsAndMultipleScoresBeforeRanking() throws Exception {
+        var hits = query("""
+                SELECT q.rid, d.id, text_score(q.words,d.title) AS title_score,
+                       text_score(q.words,d.body) AS body_score,
+                       text_score(q.words,d.title,d.body) AS relevance
+                FROM requests q JOIN docs d ON TRUE
+                WHERE text_match(q.words,d.title,d.body) AND d.active AND d.lang = q.lang
+                  AND d.category IN (7,9) AND d.published >= q.since_ms
+                  AND NOT array_contains(q.seen,d.id)
+                  AND text_score(q.words,d.title,d.body) >= 0.001
+                ORDER BY relevance DESC, d.published DESC NULLS LAST, d.id ASC LIMIT 10
+                """);
+        assertEquals(1, hits.size());
+        var hit = hits.getFirst();
+        assertEquals(1, hit[0]);
+        assertEquals(104L, hit[1]);
+        double score = nativeScores(Map.of("match", Map.of("title", "red fox"))).get(104L);
+        assertEquals(score, (Double) hit[2], 1e-6);
+        assertEquals(0d, (Double) hit[3], 1e-6);
+        assertEquals(score, (Double) hit[4], 1e-6);
+    }
+
+    @Test
+    void breaksPublicationTiesByRelevanceThenId() throws Exception {
+        // 105 and 102 share timestamp 500. Only 105 matches the title.
+        assertRows("SELECT d.id" + FROM + MATCH
+                        + " ORDER BY d.published DESC NULLS LAST, text_score(q.words,d.title) DESC, d.id LIMIT 3",
+                new Object[]{107L}, new Object[]{105L}, new Object[]{102L});
     }
 
     @Test
@@ -270,7 +358,7 @@ class OpenSearchSqlTest {
         assertIds("text_match('fox',d.title) AND NOT text_match('red',d.body)", 101, 104, 106);
         // Calcite can fold NOT IN with NULL to an empty result before lookup.
         var empty = compile("SELECT d.id" + FROM + MATCH + " AND d.lang NOT IN ('fr', NULL) ORDER BY d.id LIMIT 20");
-        assertTrue(empty.bind(new ExecuteContextImpl(root)).toList().isEmpty());
+        assertTrue(execute(empty).isEmpty());
         assertIds(MATCH + " AND d.id = 108");
         assertRows("SELECT q.rid,d.id FROM batch q JOIN docs d ON TRUE WHERE q.rid IN (3, 4)"
                         + " AND (" + MATCH + " OR text_match('whale',d.title)) ORDER BY d.id LIMIT 1",
@@ -285,6 +373,8 @@ class OpenSearchSqlTest {
         assertRows(sql, new Object[]{1, 107L}, new Object[]{1, 104L},
                 new Object[]{5, 102L}, new Object[]{5, 104L});
         assertRows(sql.replace("WHERE ", "WHERE q.rid = 5 AND "), new Object[]{5, 102L}, new Object[]{5, 104L});
+        assertRows(sql.replace("WHERE ", "WHERE array_contains_any(d.tags,q.topics) AND "),
+                new Object[]{5, 104L});
         // NULL lang and seen yield UNKNOWN, but the independent OR branch can still match.
         assertRows("SELECT q.rid, d.id FROM batch q JOIN docs d ON TRUE WHERE q.rid = 6 AND " + MATCH
                         + " AND (d.lang = q.lang OR array_contains(q.seen, d.id) OR d.id = 103) ORDER BY d.id LIMIT 2",
@@ -301,14 +391,14 @@ class OpenSearchSqlTest {
 
     @Test
     void readsByPrimaryKeyAndPreservesMissingAndDuplicateKeysInLeftJoin() throws Exception {
-        assertRows("SELECT d.title,d.tags,d.active,d.published FROM docs d WHERE d.id = 101",
+        assertKeyRows("SELECT d.title,d.tags,d.active,d.published FROM docs d WHERE d.id = 101",
                 new Object[]{"red fox", List.of("forest", "canine"), true, 100L});
         assertEquals("red fox", table.getCachedByPrimaryKey(Set.of(101L)).get(101L).getFirst()[1]);
-        assertRows("SELECT d.id FROM docs d WHERE d.id = 999");
-        assertRows("SELECT q.rid, d.id, d.lang FROM batch q LEFT JOIN docs d ON q.lookup_id = d.id ORDER BY q.rid",
+        assertKeyRows("SELECT d.id FROM docs d WHERE d.id = 999");
+        assertKeyRows("SELECT q.rid, d.id, d.lang FROM batch q LEFT JOIN docs d ON q.lookup_id = d.id ORDER BY q.rid",
                 new Object[]{1, 101L, "en"}, new Object[]{2, null, null}, new Object[]{3, null, null},
                 new Object[]{4, 101L, "en"}, new Object[]{5, 104L, "en"}, new Object[]{6, 105L, null});
-        assertRows("SELECT q.rid, d.id FROM batch q JOIN docs d ON q.lookup_id = d.id ORDER BY q.rid",
+        assertKeyRows("SELECT q.rid, d.id FROM batch q JOIN docs d ON q.lookup_id = d.id ORDER BY q.rid",
                 new Object[]{1, 101L}, new Object[]{4, 101L}, new Object[]{5, 104L}, new Object[]{6, 105L});
     }
 
@@ -360,9 +450,19 @@ class OpenSearchSqlTest {
 
     @ParameterizedTest(name = "{0}")
     @CsvSource(delimiter = '|', textBlock = """
+            d.active ORDER BY text_score(q.words,d.title) DESC LIMIT 2 | No matching WHERE
+            d.active ORDER BY q.rid LIMIT 2 | Order text results by
+            d.active ORDER BY d.id LIMIT 2 OFFSET 1 | only supports OFFSET 0
+            NOT text_match(q.words,d.title) ORDER BY d.id LIMIT 2 | positive text_match
+            text_match(q.words,d.title,d.body) ORDER BY text_score(q.words,d.title) DESC, text_score(q.words,d.body) DESC LIMIT 2 | single text_score
+            text_match(q.words,d.title) ORDER BY text_score(q.words,d.title) * 2 DESC LIMIT 2 | Order text results by
+            text_match(q.words,d.title) AND text_score(q.words,d.title) > 0.2 ORDER BY d.id LIMIT 2 | Unsupported OpenSearch
+            text_match(q.words,d.title) AND text_score(q.words,d.title) <= 1 ORDER BY d.id LIMIT 2 | non-negative constant
+            text_match(q.words,d.title) AND text_score(q.words,d.title) >= d.category ORDER BY d.id LIMIT 2 | numeric request
+            text_match(q.words,d.title) AND d.id > d.published ORDER BY d.id LIMIT 2 | Unsupported OpenSearch
             text_match(q.words,d.title) OR d.active ORDER BY d.id LIMIT 2 | positive text_match
             text_match(q.words,d.title) ORDER BY q.rid LIMIT 2 | Order text results by
-            text_match(q.words,d.title) ORDER BY d.id LIMIT 2 OFFSET 1 | no OFFSET
+            text_match(q.words,d.title) ORDER BY d.id LIMIT 2 OFFSET 1 | only supports OFFSET 0
             text_match(q.words,d.title) LIMIT 2 | requires ORDER BY
             text_match(q.words,d.title) ORDER BY text_score(q.words,d.body) LIMIT 2 | No matching WHERE
             text_match(q.words,d.title) ORDER BY text_score('other',d.title) LIMIT 2 | No matching WHERE
@@ -417,9 +517,33 @@ class OpenSearchSqlTest {
     }
 
     @Test
-    void rejectsUnboundedTextLookup() {
-        assertThrows(RelOptPlanner.CannotPlanException.class,
-                () -> compile("SELECT d.id" + FROM + MATCH + " ORDER BY d.id"));
+    void rejectsUnboundedAndUnsupportedJoinForms() {
+        for (String sql : List.of("SELECT d.id" + FROM + MATCH + " ORDER BY d.id",
+                "SELECT d.id" + FROM + "d.active ORDER BY d.id",
+                "SELECT d.id FROM requests q LEFT JOIN docs d ON TRUE WHERE " + MATCH + " ORDER BY d.id LIMIT 2",
+                "SELECT d.id FROM requests q JOIN docs d ON " + MATCH + " ORDER BY d.id LIMIT 2")) {
+            assertThrows(RelOptPlanner.CannotPlanException.class, () -> compile(sql), sql);
+        }
+    }
+
+    @Test
+    void rejectsSingleTableScansWithoutAKey() throws Exception {
+        for (String predicate : List.of("text_match('red fox',d.title)", "d.category = 7")) {
+            new SqlTestCase("SELECT d.id FROM docs d WHERE " + predicate + " ORDER BY d.id LIMIT 2")
+                    .setExpectedRootCause(new UnsupportedOperationException("OpenSearch requires")).test(root);
+        }
+    }
+
+    @Test
+    void handlesZeroLimitAndRejectsCommaPagination() throws Exception {
+        long searches = searchCount();
+        for (String predicate : List.of(MATCH, "d.active")) {
+            String sql = "SELECT d.id" + FROM + predicate + " ORDER BY d.id LIMIT 0";
+            assertTrue(execute(compile(sql)).isEmpty());
+            new SqlTestCase(sql + ",2").setExpectedRootCause(new CalciteException("LIMIT start, count", null))
+                    .test(root);
+        }
+        assertEquals(searches, searchCount());
     }
 
     @Test

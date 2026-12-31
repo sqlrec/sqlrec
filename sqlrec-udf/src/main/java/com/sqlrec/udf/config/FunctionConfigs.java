@@ -33,6 +33,7 @@ public final class FunctionConfigs {
     private static Map<String, String> createScalarFunctionConfigs() {
         Map<String, String> configs = new LinkedHashMap<>();
         configs.put("ip", IpFunction.class.getName());
+        configs.put("inner_product", IpFunction.class.getName());
         configs.put("cosine", CosineFunction.class.getName());
         configs.put("l2", L2Function.class.getName());
         configs.put("text_match", TextMatchFunction.class.getName());

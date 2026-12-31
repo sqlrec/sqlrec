@@ -2,32 +2,18 @@ package com.sqlrec.utils;
 
 import com.sqlrec.common.schema.VectorSearchRequest.VectorSearchMetric;
 import com.sqlrec.common.schema.VectorSearchable;
-import com.sqlrec.common.utils.FilterUtils;
-import org.apache.calcite.plan.RelOptTable;
-import org.apache.calcite.plan.RelOptUtil;
-import org.apache.calcite.plan.volcano.RelSubset;
-import org.apache.calcite.rel.RelCollation;
 import org.apache.calcite.rel.RelFieldCollation;
-import org.apache.calcite.rel.RelNode;
 import org.apache.calcite.rel.core.JoinRelType;
 import org.apache.calcite.rel.logical.LogicalFilter;
 import org.apache.calcite.rel.logical.LogicalJoin;
 import org.apache.calcite.rel.logical.LogicalProject;
 import org.apache.calcite.rel.logical.LogicalSort;
-import org.apache.calcite.rel.logical.LogicalTableScan;
-import org.apache.calcite.rel.type.RelDataType;
-import org.apache.calcite.rex.RexBuilder;
 import org.apache.calcite.rex.RexCall;
 import org.apache.calcite.rex.RexInputRef;
-import org.apache.calcite.rex.RexLiteral;
 import org.apache.calcite.rex.RexNode;
 import org.apache.calcite.rex.RexShuttle;
-import org.apache.calcite.rex.RexUtil;
-import org.apache.calcite.util.ImmutableBitSet;
+import org.apache.calcite.sql.SqlKind;
 
-import java.math.BigDecimal;
-import java.util.ArrayList;
-import java.util.Collections;
 import java.util.List;
 import java.util.Locale;
 import java.util.Objects;
@@ -46,15 +32,8 @@ public final class VectorJoinPlanExtractor {
         if (join.getJoinType() != JoinRelType.INNER || !NodeUtils.isTrueCondition(join)) {
             return Optional.empty();
         }
-        // Only a plain scan is safe. Volcano may wrap it in a RelSubset, but this
-        // deliberately does not walk through filters, projects, or other operators.
-        LogicalTableScan rightScan = findLogicalTableScan(join.getRight());
-        if (rightScan == null) {
-            return Optional.empty();
-        }
-
-        RelOptTable rightTable = rightScan.getTable();
-        VectorSearchable vectorTable = rightTable.unwrap(VectorSearchable.class);
+        var table = NodeUtils.getScanTable(join.getRight());
+        VectorSearchable vectorTable = table == null ? null : table.unwrap(VectorSearchable.class);
         if (vectorTable == null) {
             return Optional.empty();
         }
@@ -73,103 +52,32 @@ public final class VectorJoinPlanExtractor {
         if (sortFields.size() != 1) {
             throw new IllegalArgumentException("Vector lookup only supports one ORDER BY expression");
         }
-        if (sort.offset != null && !isZeroOffset(sort.offset)) {
-            throw new IllegalArgumentException("Vector lookup only supports OFFSET 0");
+        VectorSearchMetric metric = vectorSort.metric();
+        boolean distance = metric == VectorSearchMetric.L2;
+        var direction = distance ? RelFieldCollation.Direction.ASCENDING : RelFieldCollation.Direction.DESCENDING;
+        // Legacy ip() delegates to the index, whose metric is unknown at planning time.
+        if (metric != VectorSearchMetric.INDEX_DEFAULT && sortFields.getFirst().getDirection() != direction) {
+            throw new IllegalArgumentException(metric + " lookup requires ORDER BY "
+                    + (distance ? "ASC" : "DESC"));
         }
-
-        int topKPerLeftRow = 0;
-        if (sort.fetch != null) {
-            if (!(sort.fetch instanceof RexLiteral)) {
-                return Optional.empty();
+        int topK = LookupJoinUtils.topK(sort, "Vector");
+        int leftSize = join.getLeft().getRowType().getFieldCount();
+        int rightSize = join.getRight().getRowType().getFieldCount();
+        var filters = LookupJoinUtils.split(join.getCluster().getRexBuilder(),
+                filter == null ? null : filter.getCondition(), leftSize, vectorSort.score()::equals);
+        if (filters.remote() != null && !vectorTable.supportsJoinFilter(filters.remote(), leftSize, rightSize)) {
+            throw new IllegalArgumentException("Unsupported vector lookup filter: " + filters.remote());
+        }
+        for (RexCall cmp : filters.scoreFilters()) {
+            if (metric == VectorSearchMetric.INDEX_DEFAULT) {
+                throw new IllegalArgumentException("Use inner_product, cosine or l2 for a vector score threshold");
             }
-            topKPerLeftRow = RexLiteral.intValue(sort.fetch);
-        }
-
-        int leftFieldCount = join.getLeft().getRowType().getFieldCount();
-        int rightFieldCount = join.getRight().getRowType().getFieldCount();
-        FilterSplit filterSplit = splitFilter(
-                filter == null ? null : filter.getCondition(),
-                leftFieldCount,
-                rightFieldCount,
-                join.getCluster().getRexBuilder(),
-                vectorTable);
-        if (!filterSplit.isSupported()) {
-            return Optional.empty();
-        }
-
-        return Optional.of(new VectorLookupPlan(
-                rightScan,
-                vectorSort.leftIndex(),
-                vectorSort.rightName(),
-                topKPerLeftRow,
-                vectorSort.metric(),
-                filterSplit.getLeftFilter(),
-                filterSplit.getPushedFilter(),
-                vectorSort.score(),
-                projects,
-                project.getRowType(),
-                sort.getCollation()));
-    }
-
-    private static boolean isZeroOffset(RexNode offset) {
-        return offset instanceof RexLiteral literal
-                && literal.getValue() instanceof BigDecimal value
-                && value.signum() == 0;
-    }
-
-    private static LogicalTableScan findLogicalTableScan(RelNode node) {
-        if (node instanceof LogicalTableScan) {
-            return (LogicalTableScan) node;
-        }
-        if (node instanceof RelSubset) {
-            for (RelNode equivalent : ((RelSubset) node).getRelList()) {
-                if (equivalent instanceof LogicalTableScan) {
-                    return (LogicalTableScan) equivalent;
-                }
+            if (!cmp.isA(distance ? SqlKind.LESS_THAN_OR_EQUAL : SqlKind.GREATER_THAN_OR_EQUAL)) {
+                throw new IllegalArgumentException("Expected l2(...) <= distance or similarity >= minimum: " + cmp);
             }
         }
-        return null;
-    }
-
-    static FilterSplit splitFilter(
-            RexNode condition,
-            int leftFieldCount,
-            int rightFieldCount,
-            RexBuilder rexBuilder,
-            VectorSearchable vectorTable) {
-        if (condition == null) {
-            return FilterSplit.supported(null, null);
-        }
-
-        int totalFieldCount = leftFieldCount + rightFieldCount;
-        List<RexNode> leftFilters = new ArrayList<>();
-        List<RexNode> pushedFilters = new ArrayList<>();
-        for (RexNode conjunct : RelOptUtil.conjunctions(condition)) {
-            ImmutableBitSet inputs = RelOptUtil.InputFinder.bits(conjunct);
-            if (inputs.length() > totalFieldCount) {
-                return FilterSplit.unsupported();
-            }
-
-            boolean referencesRight = inputs.nextSetBit(leftFieldCount) >= 0;
-            if (!referencesRight) {
-                leftFilters.add(conjunct);
-                continue;
-            }
-
-            RexNode pushed = FilterUtils.stripWideningVarcharCasts(conjunct);
-            if (!vectorTable.supportsJoinFilter(pushed, leftFieldCount, rightFieldCount)) {
-                return FilterSplit.unsupported();
-            }
-            pushedFilters.add(pushed);
-        }
-
-        return FilterSplit.supported(
-                composeConjunction(rexBuilder, leftFilters),
-                composeConjunction(rexBuilder, pushedFilters));
-    }
-
-    private static RexNode composeConjunction(RexBuilder rexBuilder, List<RexNode> conditions) {
-        return conditions.isEmpty() ? null : RexUtil.composeConjunction(rexBuilder, conditions);
+        return Optional.of(new VectorLookupPlan(vectorSort.leftIndex(), vectorSort.rightName(),
+                topK, metric, filters, vectorSort.score(), projects));
     }
 
     private record VectorSort(RexCall score, VectorSearchMetric metric, int leftIndex, String rightName) {}
@@ -183,6 +91,7 @@ public final class VectorJoinPlanExtractor {
 
         VectorSearchMetric metric = switch (call.getOperator().getName().toLowerCase(Locale.ROOT)) {
             case "ip" -> VectorSearchMetric.INDEX_DEFAULT;
+            case "inner_product" -> VectorSearchMetric.IP;
             case "cosine" -> VectorSearchMetric.COSINE;
             case "l2" -> VectorSearchMetric.L2;
             default -> null;
@@ -215,130 +124,17 @@ public final class VectorJoinPlanExtractor {
         return new VectorSort(call, metric, leftIndex, rightName);
     }
 
-    public static final class FilterSplit {
-        private final boolean supported;
-        private final RexNode leftFilter;
-        private final RexNode pushedFilter;
-
-        private FilterSplit(boolean supported, RexNode leftFilter, RexNode pushedFilter) {
-            this.supported = supported;
-            this.leftFilter = leftFilter;
-            this.pushedFilter = pushedFilter;
-        }
-
-        private static FilterSplit supported(RexNode leftFilter, RexNode pushedFilter) {
-            return new FilterSplit(true, leftFilter, pushedFilter);
-        }
-
-        private static FilterSplit unsupported() {
-            return new FilterSplit(false, null, null);
-        }
-
-        public boolean isSupported() {
-            return supported;
-        }
-
-        public RexNode getLeftFilter() {
-            return leftFilter;
-        }
-
-        public RexNode getPushedFilter() {
-            return pushedFilter;
-        }
-    }
-
-    public static final class VectorLookupPlan {
-        private final LogicalTableScan rightScan;
-        private final int leftEmbeddingIndex;
-        private final String rightEmbeddingField;
-        private final int topKPerLeftRow;
-        private final VectorSearchMetric metric;
-        private final RexNode leftFilter;
-        private final RexNode pushedFilter;
-        private final RexCall scoreCall;
-        private final List<RexNode> projects;
-        private final RelDataType projectRowType;
-        private final RelCollation collation;
-
-        private VectorLookupPlan(
-                LogicalTableScan rightScan,
-                int leftEmbeddingIndex,
-                String rightEmbeddingField,
-                int topKPerLeftRow,
-                VectorSearchMetric metric,
-                RexNode leftFilter,
-                RexNode pushedFilter,
-                RexCall scoreCall,
-                List<RexNode> projects,
-                RelDataType projectRowType,
-                RelCollation collation) {
-            this.rightScan = rightScan;
-            this.leftEmbeddingIndex = leftEmbeddingIndex;
-            this.rightEmbeddingField = rightEmbeddingField;
-            this.topKPerLeftRow = topKPerLeftRow;
-            this.metric = metric;
-            this.leftFilter = leftFilter;
-            this.pushedFilter = pushedFilter;
-            this.scoreCall = scoreCall;
-            this.projects = Collections.unmodifiableList(new ArrayList<>(projects));
-            this.projectRowType = projectRowType;
-            this.collation = collation;
-        }
-
+    public record VectorLookupPlan(int leftEmbeddingIndex, String rightEmbeddingField, int topK,
+                                   VectorSearchMetric metric, LookupJoinUtils.Filters filters,
+                                   RexCall scoreCall, List<RexNode> projects) {
         public List<RexNode> rewriteProjects(int scoreFieldIndex) {
-            RexInputRef scoreRef = new RexInputRef(scoreFieldIndex, scoreCall.getType());
-            RexShuttle shuttle = new RexShuttle() {
-                @Override
-                public RexNode visitCall(RexCall call) {
+            var scoreRef = new RexInputRef(scoreFieldIndex, scoreCall.getType());
+            var rewrite = new RexShuttle() {
+                @Override public RexNode visitCall(RexCall call) {
                     return call.equals(scoreCall) ? scoreRef : super.visitCall(call);
                 }
             };
-
-            List<RexNode> rewritten = new ArrayList<>(projects.size());
-            for (RexNode project : projects) {
-                rewritten.add(project.accept(shuttle));
-            }
-            return rewritten;
-        }
-
-        public int getLeftEmbeddingIndex() {
-            return leftEmbeddingIndex;
-        }
-
-        public LogicalTableScan getRightScan() {
-            return rightScan;
-        }
-
-        public String getRightEmbeddingField() {
-            return rightEmbeddingField;
-        }
-
-        public int getTopKPerLeftRow() {
-            return topKPerLeftRow;
-        }
-
-        public VectorSearchMetric getMetric() {
-            return metric;
-        }
-
-        public RexNode getLeftFilter() {
-            return leftFilter;
-        }
-
-        public RexNode getPushedFilter() {
-            return pushedFilter;
-        }
-
-        public RelDataType getScoreType() {
-            return scoreCall.getType();
-        }
-
-        public RelDataType getProjectRowType() {
-            return projectRowType;
-        }
-
-        public RelCollation getCollation() {
-            return collation;
+            return projects.stream().map(p -> p.accept(rewrite)).toList();
         }
     }
 }

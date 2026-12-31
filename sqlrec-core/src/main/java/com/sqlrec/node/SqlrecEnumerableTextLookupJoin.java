@@ -30,31 +30,31 @@ public final class SqlrecEnumerableTextLookupJoin extends BiRel implements Enume
     private final RexNode filterCondition;
     private final List<RexCall> scores;
     private final List<RelFieldCollation> orderBy;
-    private final Double minScore;
+    private final List<RexCall> scoreFilters;
     private final int topK;
 
     public SqlrecEnumerableTextLookupJoin(
             RelNode left, RelNode right, RexNode filterCondition, List<RexCall> scores,
-            List<RelFieldCollation> orderBy, Double minScore, int topK) {
+            List<RelFieldCollation> orderBy, List<RexCall> scoreFilters, int topK) {
         this(left.getTraitSet().replace(EnumerableConvention.INSTANCE).replace(RelCollations.EMPTY),
-                left, right, filterCondition, scores, orderBy, minScore, topK);
+                left, right, filterCondition, scores, orderBy, scoreFilters, topK);
     }
 
     private SqlrecEnumerableTextLookupJoin(
             RelTraitSet traits, RelNode left, RelNode right, RexNode filterCondition,
-            List<RexCall> scores, List<RelFieldCollation> orderBy, Double minScore, int topK) {
+            List<RexCall> scores, List<RelFieldCollation> orderBy, List<RexCall> scoreFilters, int topK) {
         super(left.getCluster(), traits, left, right);
         this.filterCondition = filterCondition;
         this.scores = List.copyOf(scores);
         this.orderBy = List.copyOf(orderBy);
-        this.minScore = minScore;
+        this.scoreFilters = List.copyOf(scoreFilters);
         this.topK = topK;
     }
 
     @Override
     public RelNode copy(RelTraitSet traits, List<RelNode> inputs) {
         return new SqlrecEnumerableTextLookupJoin(traits, inputs.get(0), inputs.get(1),
-                filterCondition, scores, orderBy, minScore, topK);
+                filterCondition, scores, orderBy, scoreFilters, topK);
     }
 
     @Override
@@ -70,7 +70,7 @@ public final class SqlrecEnumerableTextLookupJoin extends BiRel implements Enume
     public RelWriter explainTerms(RelWriter writer) {
         return super.explainTerms(writer).item("filter", filterCondition)
                 .item("scores", scores).item("orderBy", orderBy)
-                .itemIf("minScore", minScore, minScore != null)
+                .itemIf("scoreFilters", scoreFilters, !scoreFilters.isEmpty())
                 .item("topKPerLeftRow", topK);
     }
 
@@ -90,7 +90,7 @@ public final class SqlrecEnumerableTextLookupJoin extends BiRel implements Enume
                 implementor.stash(filterCondition, RexNode.class),
                 implementor.stash(scores, List.class),
                 implementor.stash(orderBy, List.class),
-                Expressions.constant(minScore, Double.class),
+                implementor.stash(scoreFilters, List.class),
                 Expressions.constant(topK),
                 implementor.getRootExpression());
         block.add(Expressions.return_(null, lookup));

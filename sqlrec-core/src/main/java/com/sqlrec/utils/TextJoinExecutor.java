@@ -20,13 +20,15 @@ public final class TextJoinExecutor {
 
     public static <T> Enumerable<Object[]> execute(
             Enumerable<T> left, TextSearchable table, int leftSize, RexNode filterCondition,
-            List<RexCall> scores, List<RelFieldCollation> orderBy, Double minScore, int topK,
+            List<RexCall> scores, List<RelFieldCollation> orderBy, List<RexCall> scoreFilters, int topK,
             DataContext context) {
         return left.selectMany(value -> {
-            Object[] row = value instanceof Object[] array ? array : new Object[]{value};
-            // SQL function inputs may contain extra columns beyond the declared schema.
-            if (row.length < leftSize) throw new IllegalArgumentException("Incomplete text lookup input");
-            Object[] input = row.length == leftSize ? row : Arrays.copyOf(row, leftSize);
+            Object[] input = LookupJoinUtils.inputRow(value, leftSize);
+            Double minScore = LookupJoinUtils.threshold(scoreFilters, input);
+            if (minScore == null && !scoreFilters.isEmpty()) return Linq4j.emptyEnumerable();
+            if (minScore != null && minScore < 0) {
+                throw new IllegalArgumentException("Text minimum score must be non-negative");
+            }
             try {
                 var request = new TextSearchRequest(input, filterCondition, scores, orderBy, minScore, topK);
                 var hits = table.searchByText(request);

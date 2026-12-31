@@ -7,10 +7,11 @@ import com.sqlrec.common.schema.VectorSearchResult;
 import com.sqlrec.common.schema.VectorSearchable;
 import com.sqlrec.common.utils.VectorMathUtils;
 import com.sqlrec.runtime.ExecutionMetrics;
+import org.apache.calcite.DataContext;
 import org.apache.calcite.linq4j.Enumerable;
 import org.apache.calcite.linq4j.Linq4j;
+import org.apache.calcite.rex.RexCall;
 import org.apache.calcite.rex.RexNode;
-import org.apache.calcite.DataContext;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -24,88 +25,50 @@ public final class VectorJoinExecutor {
     }
 
     public static <T> Enumerable<Object[]> execute(
-            Enumerable<T> left,
-            VectorSearchable rightTable,
-            Object pushedFilterObject,
-            int leftEmbeddingIndex,
-            String rightEmbeddingField,
-            int topKPerLeftRow,
-            DataContext dataContext) {
-        return execute(left, rightTable, pushedFilterObject, leftEmbeddingIndex, rightEmbeddingField,
-                topKPerLeftRow, VectorSearchMetric.INDEX_DEFAULT, dataContext);
+            Enumerable<T> left, VectorSearchable table, RexNode filter, int leftEmbeddingIndex,
+            String vectorField, int topK, DataContext context) {
+        return execute(left, table, -1, filter, leftEmbeddingIndex, vectorField,
+                VectorSearchMetric.INDEX_DEFAULT, List.of(), topK, context);
     }
 
     public static <T> Enumerable<Object[]> execute(
-            Enumerable<T> left,
-            VectorSearchable rightTable,
-            Object pushedFilterObject,
-            int leftEmbeddingIndex,
-            String rightEmbeddingField,
-            int topKPerLeftRow,
-            VectorSearchMetric metric,
-            DataContext dataContext) {
-        if (left == null) {
-            throw new IllegalArgumentException("left input is null");
-        }
-        if (rightTable == null) {
-            throw new IllegalArgumentException("right table is null");
-        }
+            Enumerable<T> left, VectorSearchable table, int leftSize, RexNode filter,
+            int leftEmbeddingIndex, String vectorField, VectorSearchMetric metric,
+            List<RexCall> scoreFilters, int topK, DataContext context) {
+        if (left == null) throw new IllegalArgumentException("left input is null");
+        if (table == null) throw new IllegalArgumentException("right table is null");
+        int limit = topK > 0 ? topK : SqlRecConfigs.DEFAULT_VECTOR_SEARCH_LIMIT.getValue();
+        return left.selectMany(value -> {
+            Object[] input = LookupJoinUtils.inputRow(value, leftSize);
+            if (leftEmbeddingIndex < 0 || leftEmbeddingIndex >= input.length) {
+                throw new IllegalArgumentException("leftEmbeddingIndex is out of bounds: " + leftEmbeddingIndex);
+            }
+            Object embedding = input[leftEmbeddingIndex];
+            if (embedding == null) return Linq4j.emptyEnumerable();
+            Double threshold = LookupJoinUtils.threshold(scoreFilters, input);
+            if (threshold == null && !scoreFilters.isEmpty()) return Linq4j.emptyEnumerable();
 
-        RexNode pushedFilter = (RexNode) pushedFilterObject;
-        final int effectiveTopK = topKPerLeftRow > 0
-                ? topKPerLeftRow
-                : SqlRecConfigs.DEFAULT_VECTOR_SEARCH_LIMIT.getValue();
-        return left.selectMany(value -> lookupOne(
-                value,
-                rightTable,
-                pushedFilter,
-                leftEmbeddingIndex,
-                rightEmbeddingField,
-                effectiveTopK,
-                metric,
-                dataContext));
-    }
-
-    private static Enumerable<Object[]> lookupOne(
-            Object value,
-            VectorSearchable rightTable,
-            RexNode pushedFilter,
-            int leftEmbeddingIndex,
-            String rightEmbeddingField,
-            int topK,
-            VectorSearchMetric metric,
-            DataContext dataContext) {
-        Object[] leftRow = value instanceof Object[] ? (Object[]) value : new Object[]{value};
-        if (leftEmbeddingIndex < 0 || leftEmbeddingIndex >= leftRow.length) {
-            throw new IllegalArgumentException(
-                    "leftEmbeddingIndex is out of bounds: " + leftEmbeddingIndex);
-        }
-        Object rawEmbedding = leftRow[leftEmbeddingIndex];
-        if (rawEmbedding == null) {
-            return Linq4j.emptyEnumerable();
-        }
-
-        VectorSearchRequest request = new VectorSearchRequest(
-                leftRow,
-                VectorMathUtils.convertToFloatVec(rawEmbedding),
-                rightEmbeddingField,
-                pushedFilter,
-                topK,
-                metric);
-        try {
-            List<VectorSearchResult> matches = rightTable.searchByEmbedding(request);
-            if (matches == null || matches.isEmpty()) {
+            try {
+                var request = new VectorSearchRequest(input, VectorMathUtils.convertToFloatVec(embedding),
+                        vectorField, filter, limit, metric);
+                var matches = table.searchByEmbedding(request);
+                if (matches == null || matches.isEmpty()) return Linq4j.emptyEnumerable();
+                // Only bounds that discard the tail of the ranking are allowed.
+                // Applying them here cannot hide a qualifying hit outside Top K.
+                var hits = Linq4j.asEnumerable(matches);
+                if (threshold != null) {
+                    hits = hits.where(hit -> metric == VectorSearchMetric.L2
+                            ? hit.getScore() <= threshold : hit.getScore() >= threshold);
+                }
+                return hits.select(hit -> join(input, hit));
+            } catch (RuntimeException e) {
+                if (e instanceof IllegalArgumentException || e instanceof UnsupportedOperationException
+                        || !KvJoinUtils.canIgnoreJoinFailure(context, e)) throw e;
+                ExecutionMetrics.recordJoinFallback(table.getTableName(), "vector", "empty", 1, 0);
+                log.warn("Vector lookup failed for one input", e);
                 return Linq4j.emptyEnumerable();
             }
-            return Linq4j.asEnumerable(matches).select(match -> join(leftRow, match));
-        } catch (RuntimeException e) {
-            if (!KvJoinUtils.canIgnoreJoinFailure(dataContext, e)) {
-                throw e;
-            }
-            ExecutionMetrics.recordJoinFallback(rightTable.getTableName(), "vector", "empty", 1, 0);
-            log.warn("Failed to execute vector lookup for one left row", e);
-            return Linq4j.emptyEnumerable();
-        }
+        });
     }
 
     private static Object[] join(Object[] leftRow, VectorSearchResult match) {

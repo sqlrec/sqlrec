@@ -266,9 +266,18 @@ LIMIT 300;
 
 `cosine(emb1, emb2)` returns cosine similarity, and `l2(emb1, emb2)` returns squared L2 distance. Each takes two numeric arrays and returns a `DOUBLE`.
 
-Use `cosine(...)` or `l2(...)` in the example's `ORDER BY` to search Milvus with `COSINE` or `L2`. The vector field's index must use the matching metric. `LIMIT` still selects Top‑K per left row. A search triggered by `ip(...)` continues to use the Milvus index metric.
+Milvus returns Top K per left row. Use a single sort expression and match the explicit metric to the vector index. Omitting `LIMIT` uses `DEFAULT_VECTOR_SEARCH_LIMIT` (100 by default). Omit `OFFSET` or use `OFFSET 0`.
 
-For vector lookups, use a single vector score expression in `ORDER BY`. Omit `OFFSET` or specify `OFFSET 0`. Multiple sort keys or a nonzero offset cause a planning error to prevent a full table scan.
+| Sort expression | Metric | Optional top-level AND condition |
+| --- | --- | --- |
+| `inner_product(q.vec, d.vec) DESC` | IP, same scalar calculation as `ip` | `inner_product(q.vec, d.vec) >= q.min_score` |
+| `cosine(q.vec, d.vec) DESC` | COSINE | `cosine(q.vec, d.vec) >= 0.8` |
+| `l2(q.vec, d.vec) ASC` | L2 | `l2(q.vec, d.vec) <= 5` |
+| `ip(q.vec, d.vec)` | Legacy index metric and ranking direction | Use an explicit metric for thresholds |
+
+Use the same function and arguments for the threshold and the sort key. SQLRec drops hits below the required quality from the tail of the returned Top K. A threshold can be a numeric literal or a numeric request column. A NULL threshold skips the request.
+
+Milvus filters candidates before Top K. Filters include comparisons, `IN`, `NOT IN`, `BETWEEN`, `LIKE`, boolean columns, `IS NULL`, `IS NOT NULL` and array membership. Use `array_contains(q.ids, d.id)` to include IDs or prefix it with `NOT` to exclude them. IDs can be integers or strings.
 
 ---
 
@@ -302,10 +311,20 @@ LIMIT 3;
 
 If only the body matches, `title_score` is zero and `relevance` equals `body_score`. Returning multiple distinct scores requires OpenSearch support for `include_named_queries_score=true`.
 
-- Put matches in `WHERE`. Each path through an `OR` needs a positive match. Blank or `NULL` search terms match nothing. You can add ranges, `IN`, `LIKE`, and array membership filters.
+- When using text search, put matches in `WHERE`. Each path through an `OR` needs a positive match. Blank or `NULL` search terms match nothing. You can add ranges, `IN`, `LIKE`, and array membership filters.
 - `text_score` uses the match mode for the same search terms and fields. Planning fails if a field has no positive match or the mode is ambiguous.
-- Add a minimum score as a top-level condition such as `AND text_score(q.words, d.title, d.body) >= 1.5`. If you also sort by score, use the same scoring expression in both places.
+- Add a minimum score as a top-level condition such as `AND text_score(q.words, d.title, d.body) >= 1.5`. A non-negative numeric request column such as `q.min_score` also works. A NULL threshold skips the request. If you also sort by score, use the same scoring expression in both places.
 - Specify `ORDER BY` and a positive integer literal for `LIMIT`. Each left row gets its own top K hits. Nonzero `OFFSET` is unsupported. To retrieve the latest matches, [sort by publication time](../../guides/recommendation-flow.md#join-guidelines).
+
+For a field-only lookup, keep `JOIN ... ON TRUE`, `ORDER BY` and `LIMIT` and omit the match and score functions. This example returns the three latest articles in the requested language per input.
+
+```sql
+SELECT q.rid, d.id, d.title
+FROM requests q JOIN articles d ON TRUE
+WHERE d.lang = q.lang
+ORDER BY d.published DESC NULLS LAST, d.id
+LIMIT 3;
+```
 
 ---
 

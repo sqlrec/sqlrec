@@ -20,9 +20,9 @@ public class RuleManager {
     public static final SqlRecKvJoinRule KV_JOIN =
             SqlRecKvJoinRule.DEFAULT_CONFIG.toRule(SqlRecKvJoinRule.class);
     public static final SqlRecVectorJoinRule VECTOR_JOIN_WITH_FILTER =
-            SqlRecVectorJoinRule.VectorJoinConfig.WITH_FILTER.toRule();
+            new SqlRecVectorJoinRule(true);
     public static final SqlRecVectorJoinRule VECTOR_JOIN_NO_FILTER =
-            SqlRecVectorJoinRule.VectorJoinConfig.NO_FILTER.toRule();
+            new SqlRecVectorJoinRule(false);
     public static final SqlRecTableModifyRule SQLREC_TABLE_MODIFY =
             SqlRecTableModifyRule.DEFAULT_CONFIG.toRule(SqlRecTableModifyRule.class);
     public static final SqlRecUnionRule SQLREC_UNION =
@@ -70,7 +70,8 @@ public class RuleManager {
         planner.addRule(KV_JOIN);
         planner.addRule(VECTOR_JOIN_WITH_FILTER);
         planner.addRule(VECTOR_JOIN_NO_FILTER);
-        planner.addRule(SqlRecTextJoinRule.INSTANCE);
+        planner.addRule(new SqlRecTextJoinRule(true));
+        planner.addRule(new SqlRecTextJoinRule(false));
 
         planner.removeRule(CoreRules.JOIN_PUSH_EXPRESSIONS);
         planner.removeRule(CoreRules.JOIN_COMMUTE);

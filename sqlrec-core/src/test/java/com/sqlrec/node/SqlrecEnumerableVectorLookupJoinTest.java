@@ -39,7 +39,7 @@ public class SqlrecEnumerableVectorLookupJoinTest {
         RelNode right = input(cluster, rightType);
 
         SqlrecEnumerableVectorLookupJoin join =
-                SqlrecEnumerableVectorLookupJoin.create(
+                new SqlrecEnumerableVectorLookupJoin(
                         left,
                         right,
                         null,
@@ -47,7 +47,7 @@ public class SqlrecEnumerableVectorLookupJoinTest {
                         "embedding",
                         10,
                         VectorSearchMetric.INDEX_DEFAULT,
-                        typeFactory.createSqlType(SqlTypeName.DOUBLE));
+                        typeFactory.createSqlType(SqlTypeName.DOUBLE), Collections.emptyList());
 
         assertEquals(2, join.getInputs().size());
         assertSame(left, join.getLeft());
@@ -67,7 +67,7 @@ public class SqlrecEnumerableVectorLookupJoinTest {
         RelNode left = input(cluster, rowType);
         RelNode right = input(cluster, rowType);
         SqlrecEnumerableVectorLookupJoin join =
-                SqlrecEnumerableVectorLookupJoin.create(
+                new SqlrecEnumerableVectorLookupJoin(
                         left,
                         right,
                         null,
@@ -75,7 +75,7 @@ public class SqlrecEnumerableVectorLookupJoinTest {
                         "embedding",
                         1,
                         VectorSearchMetric.L2,
-                        typeFactory.createSqlType(SqlTypeName.DOUBLE));
+                        typeFactory.createSqlType(SqlTypeName.DOUBLE), Collections.emptyList());
         RelNode newLeft = input(cluster, rowType);
         RelNode newRight = input(cluster, rowType);
 

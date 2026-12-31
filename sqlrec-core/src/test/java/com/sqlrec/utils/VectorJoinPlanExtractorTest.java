@@ -66,11 +66,10 @@ public class VectorJoinPlanExtractorTest {
                 input(0),
                 integer(10));
 
-        VectorJoinPlanExtractor.FilterSplit split = split(condition);
+        var split = split(condition);
 
-        assertTrue(split.isSupported());
-        assertNotNull(split.getLeftFilter());
-        assertNull(split.getPushedFilter());
+        assertNotNull(split.local());
+        assertNull(split.remote());
     }
 
     @Test
@@ -80,11 +79,10 @@ public class VectorJoinPlanExtractorTest {
                 input(3),
                 rexBuilder.makeLiteral("book"));
 
-        VectorJoinPlanExtractor.FilterSplit split = split(condition);
+        var split = split(condition);
 
-        assertTrue(split.isSupported());
-        assertNull(split.getLeftFilter());
-        assertNotNull(split.getPushedFilter());
+        assertNull(split.local());
+        assertNotNull(split.remote());
     }
 
     @Test
@@ -96,9 +94,9 @@ public class VectorJoinPlanExtractorTest {
         var equals = SqlStdOperatorTable.EQUALS;
         var widened = rexBuilder.makeCast(left.getType(), right);
         var pushed = split(rexBuilder.makeCall(equals, left, widened));
-        assertTrue(pushed.isSupported());
-        assertEquals(rexBuilder.makeCall(equals, left, right), pushed.getPushedFilter());
-        assertFalse(split(rexBuilder.makeCall(equals, rexBuilder.makeCast(bounded, left), right)).isSupported());
+        assertEquals(rexBuilder.makeCall(equals, left, right), pushed.remote());
+        assertThrows(IllegalArgumentException.class, () ->
+                split(rexBuilder.makeCall(equals, rexBuilder.makeCast(bounded, left), right)));
     }
 
     @Test
@@ -108,11 +106,10 @@ public class VectorJoinPlanExtractorTest {
                 input(1),
                 input(3));
 
-        VectorJoinPlanExtractor.FilterSplit split = split(condition);
+        var split = split(condition);
 
-        assertTrue(split.isSupported());
-        assertNull(split.getLeftFilter());
-        assertNotNull(split.getPushedFilter());
+        assertNull(split.local());
+        assertNotNull(split.remote());
     }
 
     @Test
@@ -124,11 +121,10 @@ public class VectorJoinPlanExtractorTest {
         RexNode condition = rexBuilder.makeCall(
                 SqlStdOperatorTable.AND, leftCondition, rightCondition);
 
-        VectorJoinPlanExtractor.FilterSplit split = split(condition);
+        var split = split(condition);
 
-        assertTrue(split.isSupported());
-        assertNotNull(split.getLeftFilter());
-        assertNotNull(split.getPushedFilter());
+        assertNotNull(split.local());
+        assertNotNull(split.remote());
     }
 
     @Test
@@ -138,9 +134,7 @@ public class VectorJoinPlanExtractorTest {
         RexNode condition = rexBuilder.makeCall(
                 SqlStdOperatorTable.GREATER_THAN, itemIdPlusOne, integer(10));
 
-        VectorJoinPlanExtractor.FilterSplit split = split(condition);
-
-        assertFalse(split.isSupported());
+        assertThrows(IllegalArgumentException.class, () -> split(condition));
     }
 
     @Test
@@ -154,9 +148,7 @@ public class VectorJoinPlanExtractorTest {
         RexNode condition = rexBuilder.makeCall(
                 SqlStdOperatorTable.OR, supported, unsupported);
 
-        VectorJoinPlanExtractor.FilterSplit split = split(condition);
-
-        assertFalse(split.isSupported());
+        assertThrows(IllegalArgumentException.class, () -> split(condition));
     }
 
     @Test
@@ -168,11 +160,10 @@ public class VectorJoinPlanExtractorTest {
         RexNode condition = rexBuilder.makeCall(
                 SqlStdOperatorTable.OR, first, second);
 
-        VectorJoinPlanExtractor.FilterSplit split = split(condition);
+        var split = split(condition);
 
-        assertTrue(split.isSupported());
-        assertNull(split.getLeftFilter());
-        assertNotNull(split.getPushedFilter());
+        assertNull(split.local());
+        assertNotNull(split.remote());
     }
 
     @Test
@@ -186,9 +177,7 @@ public class VectorJoinPlanExtractorTest {
         RexNode condition = rexBuilder.makeCall(
                 SqlStdOperatorTable.AND, supported, unsupported);
 
-        VectorJoinPlanExtractor.FilterSplit split = split(condition);
-
-        assertFalse(split.isSupported());
+        assertThrows(IllegalArgumentException.class, () -> split(condition));
     }
 
     @Test
@@ -198,10 +187,8 @@ public class VectorJoinPlanExtractorTest {
         RexNode rightCondition = rexBuilder.makeCall(
                 SqlStdOperatorTable.EQUALS, input(3), rexBuilder.makeLiteral("book"));
 
-        VectorJoinPlanExtractor.FilterSplit split = split(rexBuilder.makeCall(
-                SqlStdOperatorTable.OR, leftCondition, rightCondition));
-
-        assertFalse(split.isSupported());
+        RexNode condition = rexBuilder.makeCall(SqlStdOperatorTable.OR, leftCondition, rightCondition);
+        assertThrows(IllegalArgumentException.class, () -> split(condition));
     }
 
     @Test
@@ -235,7 +222,7 @@ public class VectorJoinPlanExtractorTest {
     public void acceptsOnlyZeroOffsetForVectorLookup() {
         PlanFixture fixture = planFixture(true);
         fixture.offset = integer(0);
-        assertEquals(3, fixture.extract().orElseThrow().getTopKPerLeftRow());
+        assertEquals(3, fixture.extract().orElseThrow().topK());
 
         fixture.offset = integer(1);
         assertThrows(IllegalArgumentException.class, fixture::extract);
@@ -262,7 +249,7 @@ public class VectorJoinPlanExtractorTest {
     }
 
     @Test
-    public void acceptsReversedIpOperandsAndPreservesDescendingCollation() {
+    public void acceptsReversedIpOperandsWithDescendingCollation() {
         PlanFixture fixture = planFixture(true);
         fixture.setScoreCall(3, 1);
         fixture.collation = RelCollations.of(
@@ -271,24 +258,19 @@ public class VectorJoinPlanExtractorTest {
         Optional<VectorJoinPlanExtractor.VectorLookupPlan> extracted = fixture.extract();
 
         assertTrue(extracted.isPresent());
-        assertEquals(1, extracted.get().getLeftEmbeddingIndex());
-        assertEquals("embedding", extracted.get().getRightEmbeddingField());
-        assertEquals(3, extracted.get().getTopKPerLeftRow());
-        assertEquals(
-                RelFieldCollation.Direction.DESCENDING,
-                extracted.get().getCollation().getFieldCollations().get(0).getDirection());
+        assertEquals(1, extracted.get().leftEmbeddingIndex());
+        assertEquals("embedding", extracted.get().rightEmbeddingField());
+        assertEquals(3, extracted.get().topK());
         assertEquals(4, ((org.apache.calcite.rex.RexInputRef)
                 extracted.get().rewriteProjects(4).get(0)).getIndex());
     }
 
-    private VectorJoinPlanExtractor.FilterSplit split(RexNode condition) {
-        VectorSearchable vectorTable = mock(VectorSearchable.class);
-        when(vectorTable.supportsJoinFilter(
-                org.mockito.ArgumentMatchers.any(),
-                org.mockito.ArgumentMatchers.eq(2),
-                org.mockito.ArgumentMatchers.eq(2))).thenAnswer(invocation ->
-                supportsTestFilter(invocation.getArgument(0)));
-        return VectorJoinPlanExtractor.splitFilter(condition, 2, 2, rexBuilder, vectorTable);
+    private LookupJoinUtils.Filters split(RexNode condition) {
+        var fixture = planFixture(true);
+        var filter = mock(LogicalFilter.class);
+        when(filter.getCondition()).thenReturn(condition);
+        var sort = LogicalSort.create(fixture.project, fixture.collation, null, fixture.fetch);
+        return VectorJoinPlanExtractor.extract(sort, fixture.project, filter, fixture.join).orElseThrow().filters();
     }
 
     private boolean supportsTestFilter(RexNode condition) {
@@ -361,7 +343,7 @@ public class VectorJoinPlanExtractorTest {
             when(vectorTable.supportsJoinFilter(
                     org.mockito.ArgumentMatchers.any(),
                     org.mockito.ArgumentMatchers.anyInt(),
-                    org.mockito.ArgumentMatchers.anyInt())).thenReturn(true);
+                    org.mockito.ArgumentMatchers.anyInt())).thenAnswer(call -> supportsTestFilter(call.getArgument(0)));
             when(rightTable.unwrap(VectorSearchable.class)).thenReturn(
                     vectorRight ? vectorTable : null);
 

@@ -83,13 +83,14 @@ class MilvusVectorSqlTest {
     }
 
     @ParameterizedTest
-    @CsvSource({"ip,", "cosine, COSINE", "l2, L2"})
+    @CsvSource({"ip,", "inner_product, IP", "cosine, COSINE", "l2, L2"})
     void sendsRequestedMetricWithTopKAndFilter(String function, IndexParam.MetricType metric) throws Exception {
         var client = mock(MilvusClientV2.class);
         var matchingItem = searchResult(101, "book");
         when(client.search(any(SearchReq.class))).thenReturn(matchingItem);
 
-        String sql = QUERY.formatted("AND").replace("ip(", function + "(");
+        String sql = QUERY.formatted("AND").replace("ip(", function + "(")
+                .replace("DESC", metric == IndexParam.MetricType.L2 ? "ASC" : "DESC");
         assertEquals(List.of(List.of(1, 101)), executeQuery(sql, client));
 
         var request = ArgumentCaptor.forClass(SearchReq.class);
@@ -142,7 +143,7 @@ class MilvusVectorSqlTest {
         var items = new MilvusCalciteTable(config);
         items.setTableName("items");
         database.add("items", items);
-        for (String name : List.of("array_contains", "array_contains_any", "ip", "cosine", "l2")) {
+        for (String name : List.of("array_contains", "array_contains_any", "ip", "inner_product", "cosine", "l2")) {
             UdfManager.addFunction(database, name, FunctionConfigs.DEFAULT_SCALAR_FUNCTION_CONFIGS.get(name));
         }
 
