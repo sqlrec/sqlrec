@@ -36,6 +36,10 @@ public final class VectorJoinExecutor {
             List<RexCall> scoreFilters, int topK, DataContext context) {
         if (left == null) throw new IllegalArgumentException("left input is null");
         if (table == null) throw new IllegalArgumentException("right table is null");
+        if (topK <= 0) throw new IllegalArgumentException("topK must be greater than zero");
+        int effectiveTopK = LookupJoinUtils.resolveRecallTopK(context, table.getTableName(), topK);
+        if (effectiveTopK == 0) return Linq4j.emptyEnumerable();
+
         return left.selectMany(value -> {
             Object[] input = LookupJoinUtils.inputRow(value, leftSize);
             if (leftEmbeddingIndex < 0 || leftEmbeddingIndex >= input.length) {
@@ -48,7 +52,7 @@ public final class VectorJoinExecutor {
 
             try {
                 var request = new VectorSearchRequest(input, VectorMathUtils.convertToFloatVec(embedding),
-                        vectorField, filter, topK, metric);
+                        vectorField, filter, effectiveTopK, metric);
                 var matches = table.searchByEmbedding(request);
                 if (matches == null || matches.isEmpty()) return Linq4j.emptyEnumerable();
                 // Only bounds that discard the tail of the ranking are allowed.

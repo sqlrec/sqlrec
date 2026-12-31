@@ -22,6 +22,10 @@ public final class TextJoinExecutor {
             Enumerable<T> left, TextSearchable table, int leftSize, RexNode filterCondition,
             List<RexCall> scores, List<RelFieldCollation> orderBy, List<RexCall> scoreFilters, int topK,
             DataContext context) {
+        if (topK <= 0) throw new IllegalArgumentException("topK must be greater than zero");
+        int effectiveTopK = LookupJoinUtils.resolveRecallTopK(context, table.getTableName(), topK);
+        if (effectiveTopK == 0) return Linq4j.emptyEnumerable();
+
         return left.selectMany(value -> {
             Object[] input = LookupJoinUtils.inputRow(value, leftSize);
             Double minScore = LookupJoinUtils.threshold(scoreFilters, input);
@@ -30,7 +34,7 @@ public final class TextJoinExecutor {
                 throw new IllegalArgumentException("Text minimum score must be non-negative");
             }
             try {
-                var request = new TextSearchRequest(input, filterCondition, scores, orderBy, minScore, topK);
+                var request = new TextSearchRequest(input, filterCondition, scores, orderBy, minScore, effectiveTopK);
                 var hits = table.searchByText(request);
                 return Linq4j.asEnumerable(hits).select(hit -> join(input, hit));
             } catch (RuntimeException e) {

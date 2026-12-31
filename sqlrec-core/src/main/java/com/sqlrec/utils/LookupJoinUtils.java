@@ -1,6 +1,8 @@
 package com.sqlrec.utils;
 
+import com.sqlrec.common.internal.SqlRecDataContext;
 import com.sqlrec.common.utils.FilterUtils;
+import org.apache.calcite.DataContext;
 import org.apache.calcite.adapter.enumerable.EnumerableProject;
 import org.apache.calcite.plan.RelOptUtil;
 import org.apache.calcite.rel.RelNode;
@@ -15,6 +17,8 @@ import org.apache.calcite.rex.RexNode;
 import org.apache.calcite.rex.RexUtil;
 import org.apache.calcite.sql.SqlKind;
 import org.apache.calcite.sql.type.SqlTypeName;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 import java.math.BigDecimal;
 import java.util.ArrayList;
@@ -24,6 +28,8 @@ import java.util.function.Predicate;
 
 /** Common SQL semantics of per-input vector and document lookups. */
 public final class LookupJoinUtils {
+    private static final Logger log = LoggerFactory.getLogger(LookupJoinUtils.class);
+
     private LookupJoinUtils() {}
 
     public record Filters(RexNode local, RexNode remote, List<RexCall> scoreFilters) {
@@ -99,6 +105,29 @@ public final class LookupJoinUtils {
             throw new IllegalArgumentException(lookup + " lookup requires a positive integer LIMIT");
         }
         return size.intValueExact();
+    }
+
+    /** Only a zero recall ratio disables the lookup. */
+    static int resolveRecallTopK(DataContext context, String tableName, int topK) {
+        if (!(context instanceof SqlRecDataContext sqlContext)) return topK;
+
+        String key = "RECALL_RATIO." + tableName;
+        String value = sqlContext.getVariable(key);
+        if (value == null) return topK;
+
+        double ratio;
+        try {
+            ratio = Double.parseDouble(value);
+        } catch (NumberFormatException e) {
+            log.warn("Invalid {}={}, keeping original TopK {}", key, value, topK, e);
+            return topK;
+        }
+        if (!Double.isFinite(ratio) || ratio < 0 || ratio > 1) {
+            log.warn("{}={} is outside [0, 1], keeping original TopK {}", key, value, topK);
+            return topK;
+        }
+        if (ratio == 0) return 0;
+        return Math.max(1, (int) (topK * ratio));
     }
 
     // The lookup already applies ORDER BY and LIMIT per input. Avoid a second, global sort.

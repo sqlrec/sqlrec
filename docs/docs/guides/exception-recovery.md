@@ -5,6 +5,7 @@
 | 目标 | 方式 | 默认值 |
 | --- | --- | --- |
 | 主方案失败时使用备用方案 | `IF TIMEIN ... ELSE ...` | 显式编写 |
+| 按表减少或关闭文本、向量召回 | `RECALL_RATIO.<表名>` | `1` |
 | 多路召回缺一路仍继续合并 | `IGNORE_UNION_EXCEPTION` | `true` |
 | 外部 Join 查询失败时继续处理 | `IGNORE_JOIN_QUERY_EXCEPTION` | `true` |
 | 分区调用保留成功分区 | `IGNORE_PARTITION_EXCEPTION` | `false` |
@@ -41,6 +42,21 @@ IF TIMEIN (SELECT CAST(`get`('rank_timeout_ms', '80') AS BIGINT)) THEN (
 ```
 
 普通 `IF` 只选择条件分支，THEN 失败不会自动执行 ELSE。`TIMEIN <= 0` 表示直接降级；`NODE_EXEC_TIMEOUT <= 0` 则表示不设置节点超时。
+
+## 按表调整召回条数
+
+通过 SQL `SET` 或 [API 的 `params`](./api.md#传递执行参数) 设置召回保留比例。默认库使用表名，其他库使用 `库名.表名`，均使用原表名。
+
+```sql
+SET 'RECALL_RATIO.item_text' = '0.5';
+SET 'RECALL_RATIO.shop.item_vector' = '0';
+```
+
+如果文本检索原本是 `LIMIT 101`，上例会让每条输入最多召回 50 条。向量检索直接返回空结果，不向 `shop.item_vector` 发起检索请求。主键查询、扫描和写入不受影响。
+
+取值范围为 `[0, 1]`。比例为正时，召回上限按原始 `LIMIT` 乘以比例后向下取整，最小为 1。设为 `1` 或不传该变量即可使用原始 `LIMIT`。
+
+每个 Join 在开始执行时读取一次配置，不读取环境变量。格式错误、超出范围或传入 `NaN`、无穷大时，系统记录一条 WARN 日志，按原始 `LIMIT` 继续检索。
 
 ## 多路召回继续合并：`IGNORE_UNION_EXCEPTION`
 
@@ -105,7 +121,7 @@ PARTITION BY items SIZE GET('partition_size', 100);
 
 ## 配置与排障
 
-这些开关的取值优先级为“本次执行参数 > 同名环境变量 > 默认值”。SQL `SET` 和 API 的 `params` 可设置本次执行参数。
+`IGNORE_*` 开关的取值优先级为“本次执行参数 > 同名环境变量 > 默认值”。SQL `SET` 和 API 的 `params` 可设置本次执行参数。
 
 `NODE_EXEC_TIMEOUT` 为节点执行预算，单位为毫秒，默认 `0`（不限制）。整个 IF 共用这一预算，条件、THEN、ELSE 不会分别重置计时。
 

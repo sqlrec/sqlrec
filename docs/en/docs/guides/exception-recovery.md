@@ -5,6 +5,7 @@ Choose a recovery strategy according to whether the application accepts fallback
 | Goal | Option | Default |
 | --- | --- | --- |
 | Use a fallback when the primary path fails | `IF TIMEIN ... ELSE ...` | Explicit SQL |
+| Reduce or disable text and vector searches per table | `RECALL_RATIO.<table>` | `1` |
 | Continue merging when a recall source fails | `IGNORE_UNION_EXCEPTION` | `true` |
 | Continue after an external Join lookup failure | `IGNORE_JOIN_QUERY_EXCEPTION` | `true` |
 | Keep successful partitions | `IGNORE_PARTITION_EXCEPTION` | `false` |
@@ -41,6 +42,21 @@ IF TIMEIN (SELECT CAST(`get`('rank_timeout_ms', '80') AS BIGINT)) THEN (
 ```
 
 Ordinary `IF` selects a branch; it does not run ELSE after a THEN failure. `TIMEIN <= 0` selects the fallback immediately, whereas `NODE_EXEC_TIMEOUT <= 0` disables the node timeout.
+
+## Adjust Recall per Table
+
+Use SQL `SET` or [API `params`](./api.md#pass-execution-parameters) to set the fraction of the original `LIMIT` to keep. Use the table's original name for the default database and `database.table` for other databases.
+
+```sql
+SET 'RECALL_RATIO.item_text' = '0.5';
+SET 'RECALL_RATIO.shop.item_vector' = '0';
+```
+
+With `LIMIT 101`, the text search now returns at most 50 results per input row. The vector join returns an empty result without sending a search request to `shop.item_vector`. Primary-key lookups, scans, and writes are unaffected.
+
+The valid range is `[0, 1]`. For a positive ratio, SQLRec multiplies the original `LIMIT` by the ratio and rounds down, with a minimum limit of 1. Set the ratio to `1` or omit it to keep the original `LIMIT`.
+
+Each join reads the setting once when execution starts. SQLRec does not read this setting from environment variables. If the value is malformed, outside the valid range, `NaN`, or infinite, SQLRec logs a warning and continues with the original `LIMIT`.
 
 ## Continue Merging Recall Sources: `IGNORE_UNION_EXCEPTION`
 
@@ -105,7 +121,7 @@ Empty input returns an empty result. Avoid `ASYNC` when the caller needs to obse
 
 ## Configuration and Troubleshooting
 
-Precedence is current execution parameter > same-named environment variable > default. Set execution parameters with SQL `SET` or API `params`.
+For `IGNORE_*` options, precedence is current execution parameter > same-named environment variable > default. Set execution parameters with SQL `SET` or API `params`.
 
 `NODE_EXEC_TIMEOUT` sets the node budget in milliseconds; the default `0` disables it. One budget covers the whole IF, including condition, THEN, and ELSE; branches do not reset the timer.
 
