@@ -84,7 +84,7 @@ public final class SqlrecEnumerableVectorLookupJoin extends BiRel implements Enu
                 .itemIf("pushedFilter", pushedFilter, pushedFilter != null)
                 .item("leftEmbeddingIndex", leftEmbeddingIndex)
                 .item("rightEmbeddingField", rightEmbeddingField)
-                .itemIf("topKPerLeftRow", topKPerLeftRow, topKPerLeftRow > 0)
+                .item("topKPerLeftRow", topKPerLeftRow)
                 .itemIf("metric", metric, metric != VectorSearchMetric.INDEX_DEFAULT)
                 .itemIf("scoreFilters", scoreFilters, !scoreFilters.isEmpty());
     }

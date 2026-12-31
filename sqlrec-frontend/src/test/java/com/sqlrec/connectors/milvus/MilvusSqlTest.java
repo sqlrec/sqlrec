@@ -173,8 +173,9 @@ class MilvusSqlTest {
     @Test
     void plansVectorQueriesAndSupportsArrayPredicates() throws Exception {
         CalciteSchema schema = movieSchema();
-        new SqlTestCase("select * from t2 join t1 on 1=1 order by ip(t2.embedding, t1.embedding)", null).test(schema);
-        new SqlTestCase("cache table tmp as select * from t2 join t1 on 1=1 order by ip(t2.embedding, t1.embedding)", null).test(schema);
+        String query = "select * from t2 join t1 on 1=1 order by ip(t2.embedding, t1.embedding)";
+        ConnectorSqlMatrix.assertCannotPlan(schema, query);
+        new SqlTestCase("cache table tmp as " + query + " limit 10", null).test(schema);
         new SqlTestCase("select count(*) from tmp", rows(row(15L))).test(schema);
         new SqlTestCase("select * from t2 join t1 on 1=1 order by ip(t2.embedding, t1.embedding) limit 10", null,
                 """
@@ -201,20 +202,6 @@ class MilvusSqlTest {
                         EnumerableCalc(expr#0..4=[{inputs}], proj#0..3=[{exprs}])
                           EnumerableCalc(expr#0..8=[{inputs}], id=[$t4], title=[$t5], genres=[$t6], embedding=[$t7], EXPR$4=[$t8])
                             SqlrecEnumerableVectorLookupJoin(leftEmbeddingIndex=[3], rightEmbeddingField=[embedding], topKPerLeftRow=[10])
-                              EnumerableTableScan(table=[[default, t2]])
-                              EnumerableTableScan(table=[[default, t1]])""",
-                null).test(schema);
-        new SqlTestCase("select t2.ID, t1.id, t1.title from t2 join t1 on 1=1 order by ip(t2.embedding, t1.embedding)", null,
-                """
-                        LogicalSort(sort0=[$3], dir0=[ASC])
-                          LogicalProject(ID=[$0], id0=[$4], title=[$5], EXPR$3=[ip($3, $7)])
-                            LogicalJoin(condition=[true], joinType=[inner])
-                              LogicalTableScan(table=[[default, t2]])
-                              LogicalTableScan(table=[[default, t1]])""",
-                """
-                        EnumerableCalc(expr#0..3=[{inputs}], proj#0..2=[{exprs}])
-                          EnumerableCalc(expr#0..8=[{inputs}], ID=[$t0], id0=[$t4], title=[$t5], EXPR$3=[$t8])
-                            SqlrecEnumerableVectorLookupJoin(leftEmbeddingIndex=[3], rightEmbeddingField=[embedding])
                               EnumerableTableScan(table=[[default, t2]])
                               EnumerableTableScan(table=[[default, t1]])""",
                 null).test(schema);
@@ -664,12 +651,23 @@ class MilvusSqlTest {
     }
 
     @Test
-    void usesIndexRankingWithoutLimitAndReusesScoresInProjections() throws Exception {
+    void rejectsExplicitMetricsWithoutLimit() throws Exception {
+        var schema = vectorSchema();
+        String from = "SELECT c.id FROM queries q JOIN candidates c ON TRUE ";
+        for (String order : List.of("cosine(q.embedding,c.embedding) DESC",
+                "inner_product(q.embedding,c.embedding) DESC", "l2(q.embedding,c.embedding) ASC")) {
+            ConnectorSqlMatrix.assertCannotPlan(schema, from + "ORDER BY " + order);
+            ConnectorSqlMatrix.assertCannotPlan(schema, from + "WHERE c.active ORDER BY " + order);
+        }
+    }
+
+    @Test
+    void usesIndexRankingAndReusesScoresInProjections() throws Exception {
         for (String direction : List.of("ASC", "DESC")) {
             var hits = search(vectorSchema(), """
                     SELECT q.id, c.id AS item_id, c.title, ip(q.embedding,c.embedding) * 2 AS twice
                     FROM queries q JOIN candidates c ON TRUE
-                    ORDER BY ip(q.embedding,c.embedding) %s
+                    ORDER BY ip(q.embedding,c.embedding) %s LIMIT 4
                     """.formatted(direction));
             assertMatches(hits, Map.of(1L, List.of(101L, 102L, 202L, 201L),
                     2L, List.of(201L, 202L, 102L, 101L)));

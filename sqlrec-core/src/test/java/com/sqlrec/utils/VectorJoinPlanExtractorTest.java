@@ -219,6 +219,13 @@ public class VectorJoinPlanExtractorTest {
     }
 
     @Test
+    public void skipsVectorLookupWithoutLimit() {
+        PlanFixture fixture = planFixture(true);
+        fixture.fetch = null;
+        assertTrue(fixture.extract().isEmpty());
+    }
+
+    @Test
     public void acceptsOnlyZeroOffsetForVectorLookup() {
         PlanFixture fixture = planFixture(true);
         fixture.offset = integer(0);

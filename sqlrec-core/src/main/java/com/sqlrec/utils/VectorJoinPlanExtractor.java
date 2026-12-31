@@ -37,6 +37,9 @@ public final class VectorJoinPlanExtractor {
         if (vectorTable == null) {
             return Optional.empty();
         }
+        // Calcite also explores a separate Limit above a fetch-less Sort.
+        // Only the combined node can implement per-input Top K.
+        if (sort.fetch == null) return Optional.empty();
 
         List<RelFieldCollation> sortFields = sort.getCollation().getFieldCollations();
         List<RexNode> projects = project.getProjects();

@@ -94,7 +94,6 @@ public final class LookupJoinUtils {
                 || !(offset.getValue() instanceof BigDecimal value) || value.signum() != 0)) {
             throw new IllegalArgumentException(lookup + " lookup only supports OFFSET 0");
         }
-        if (sort.fetch == null) return 0; // Vector lookup uses its configured default.
         if (!(sort.fetch instanceof RexLiteral limit) || !(limit.getValue() instanceof BigDecimal size)
                 || size.signum() <= 0 || size.compareTo(BigDecimal.valueOf(Integer.MAX_VALUE)) > 0) {
             throw new IllegalArgumentException(lookup + " lookup requires a positive integer LIMIT");

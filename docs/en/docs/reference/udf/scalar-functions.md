@@ -266,7 +266,7 @@ LIMIT 300;
 
 `cosine(emb1, emb2)` returns cosine similarity, and `l2(emb1, emb2)` returns squared L2 distance. Each takes two numeric arrays and returns a `DOUBLE`.
 
-Milvus returns Top K per left row. Use a single sort expression and match the explicit metric to the vector index. Omitting `LIMIT` uses `DEFAULT_VECTOR_SEARCH_LIMIT` (100 by default). Omit `OFFSET` or use `OFFSET 0`.
+Milvus returns Top K per left row. Use a single sort expression and match the explicit metric to the vector index. Specify `LIMIT K` or `FETCH FIRST K ROWS ONLY` with a positive integer literal. Planning fails if you omit the limit. Omit `OFFSET` or use `OFFSET 0`.
 
 | Sort expression | Metric | Optional top-level AND condition |
 | --- | --- | --- |

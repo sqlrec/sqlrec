@@ -119,25 +119,16 @@ public class VectorJoinExecutorTest {
     }
 
     @Test
-    public void usesConfiguredDefaultWhenLimitIsAbsent() {
+    public void rejectsNonPositiveTopKBeforeCallingRightTable() {
         VectorSearchable rightTable = mock(VectorSearchable.class);
-        when(rightTable.searchByEmbedding(any())).thenReturn(Collections.emptyList());
+        Enumerable<Object[]> left = Linq4j.asEnumerable(Collections.singletonList(
+                new Object[]{1, Arrays.asList(0.1f, 0.2f)}));
 
-        VectorJoinExecutor.execute(
-                Linq4j.asEnumerable(Collections.singletonList(
-                        new Object[]{1, Arrays.asList(0.1f, 0.2f)})),
-                rightTable,
-                null,
-                1,
-                "embedding",
-                0, null).count();
-
-        ArgumentCaptor<VectorSearchRequest> captor =
-                ArgumentCaptor.forClass(VectorSearchRequest.class);
-        verify(rightTable).searchByEmbedding(captor.capture());
-        assertEquals(
-                SqlRecConfigs.DEFAULT_VECTOR_SEARCH_LIMIT.getValue(),
-                captor.getValue().getTopK());
+        for (int topK : List.of(0, -1)) {
+            assertThrows(IllegalArgumentException.class, () -> VectorJoinExecutor.execute(
+                    left, rightTable, null, 1, "embedding", topK, null).count());
+        }
+        verify(rightTable, never()).searchByEmbedding(any());
     }
 
     @Test

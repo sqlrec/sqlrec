@@ -221,14 +221,6 @@ public class SqlRecConfigs {
             Boolean.class
     );
 
-    public static final ConfigOption<Integer> DEFAULT_VECTOR_SEARCH_LIMIT = new ConfigOption<>(
-            "DEFAULT_VECTOR_SEARCH_LIMIT",
-            100,
-            "default vector search limit",
-            null,
-            Integer.class
-    );
-
     // dependency service config
     public static final ConfigOption<String> DB_URL = new ConfigOption<>(
             "META_DB_URL",

@@ -1,6 +1,5 @@
 package com.sqlrec.utils;
 
-import com.sqlrec.common.config.SqlRecConfigs;
 import com.sqlrec.common.schema.VectorSearchRequest;
 import com.sqlrec.common.schema.VectorSearchRequest.VectorSearchMetric;
 import com.sqlrec.common.schema.VectorSearchResult;
@@ -37,7 +36,6 @@ public final class VectorJoinExecutor {
             List<RexCall> scoreFilters, int topK, DataContext context) {
         if (left == null) throw new IllegalArgumentException("left input is null");
         if (table == null) throw new IllegalArgumentException("right table is null");
-        int limit = topK > 0 ? topK : SqlRecConfigs.DEFAULT_VECTOR_SEARCH_LIMIT.getValue();
         return left.selectMany(value -> {
             Object[] input = LookupJoinUtils.inputRow(value, leftSize);
             if (leftEmbeddingIndex < 0 || leftEmbeddingIndex >= input.length) {
@@ -50,7 +48,7 @@ public final class VectorJoinExecutor {
 
             try {
                 var request = new VectorSearchRequest(input, VectorMathUtils.convertToFloatVec(embedding),
-                        vectorField, filter, limit, metric);
+                        vectorField, filter, topK, metric);
                 var matches = table.searchByEmbedding(request);
                 if (matches == null || matches.isEmpty()) return Linq4j.emptyEnumerable();
                 // Only bounds that discard the tail of the ranking are allowed.

@@ -266,7 +266,7 @@ LIMIT 300;
 
 `cosine(emb1, emb2)` 返回余弦相似度，`l2(emb1, emb2)` 返回平方 L2 距离。两者都接收两个数值数组并返回 `DOUBLE`。
 
-Milvus 向量召回每条左表记录独立取 Top K。只允许一个排序表达式，显式度量必须与向量索引匹配。省略 `LIMIT` 时使用 `DEFAULT_VECTOR_SEARCH_LIMIT`（默认 100）。仅支持省略 `OFFSET` 或指定 `OFFSET 0`。
+Milvus 向量召回每条左表记录独立取 Top K。只允许一个排序表达式，显式度量必须与向量索引匹配。必须指定正整数常量 `LIMIT K` 或 `FETCH FIRST K ROWS ONLY`，省略时查询规划失败。仅支持省略 `OFFSET` 或指定 `OFFSET 0`。
 
 | 排序表达式 | 度量 | 顶层 AND 中可用的分数条件 |
 | --- | --- | --- |
