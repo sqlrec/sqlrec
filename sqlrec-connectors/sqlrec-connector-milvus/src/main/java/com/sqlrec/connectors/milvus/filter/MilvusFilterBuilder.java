@@ -199,7 +199,7 @@ public final class MilvusFilterBuilder {
 
     /**
      * Resolves a supplied vector filter against the current left row.
-     * A null result means no candidate can satisfy the predicate.
+     * Null means no candidate can match. An empty string means no filter is needed.
      * Unsupported predicates throw instead of producing a partial filter.
      */
     public static String buildJoinFilter(
@@ -214,6 +214,8 @@ public final class MilvusFilterBuilder {
 
     private static String renderJoinFilter(
             RexNode node, Object[] leftRow, int leftSize, List<String> rightFields) {
+        var request = FilterUtils.requestPredicate(node, leftSize);
+        if (request != null) return Boolean.TRUE.equals(request.apply(leftRow)) ? "" : null;
         if (node instanceof RexInputRef) {
             return joinOperand(node, leftRow, leftSize, rightFields) + " == true";
         }
@@ -225,14 +227,16 @@ public final class MilvusFilterBuilder {
                 String expression = renderJoinFilter(operand, leftRow, leftSize, rightFields);
                 // WHERE accepts only TRUE. An UNKNOWN branch cannot help an OR,
                 // and an AND containing it can never match.
-                if (expression != null) {
+                if (expression == null) {
+                    if (and) return null;
+                } else if (expression.isEmpty()) {
+                    if (!and) return "";
+                } else {
                     expressions.add(expression);
-                } else if (and) {
-                    return null;
                 }
             }
             if (expressions.isEmpty()) {
-                return null;
+                return and ? "" : null;
             }
             if (expressions.size() == 1) {
                 return expressions.get(0);
@@ -331,6 +335,7 @@ public final class MilvusFilterBuilder {
     public static boolean supportsJoinFilter(
             RexNode condition, int leftFieldCount, int rightFieldCount) {
         if (leftFieldCount < 0 || rightFieldCount < 0) return false;
+        if (FilterUtils.requestPredicate(condition, leftFieldCount) != null) return true;
         if (isRightField(condition, leftFieldCount, rightFieldCount)) {
             return condition.getType().getSqlTypeName() == SqlTypeName.BOOLEAN;
         }

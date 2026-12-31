@@ -46,6 +46,7 @@ import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.EnumSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import java.util.*;
 import java.util.stream.Collectors;
@@ -71,10 +72,10 @@ class MilvusSqlTest {
     private static final List<Float> X = List.of(1f, 0f, 0f, 0f);
     private static final List<Float> Y = List.of(0f, 1f, 0f, 0f);
     private static final Map<Long, Candidate> CANDIDATES = Map.of(
-            101L, new Candidate("Alpha", "book", "archive", X, true, "en", 100),
-            102L, new Candidate("Beta", "book", "featured", List.of(.8f, .6f, 0f, 0f), false, "fr", 102),
-            201L, new Candidate("Gamma", "movie", "archive", Y, false, null, 300),
-            202L, new Candidate("Delta", "movie", "featured", List.of(.6f, .8f, 0f, 0f), true, "en", 202));
+            101L, new Candidate("Alpha", "book", "archive", X, true, "en", 100, 8, 100),
+            102L, new Candidate("Beta", "book", "featured", List.of(.8f, .6f, 0f, 0f), false, "fr", 102, 9, 200),
+            201L, new Candidate("Gamma", "movie", "archive", Y, false, null, 300, 7, 400),
+            202L, new Candidate("Delta", "movie", "featured", List.of(.6f, .8f, 0f, 0f), true, "en", 202, 7, 300));
     private static final List<VectorQuery> TOP_K_QUERIES = List.of(
             new VectorQuery(1L, "book", List.of(.70710677f, .70710677f, 0f, 0f)),
             new VectorQuery(2L, "movie", X),
@@ -452,7 +453,9 @@ class MilvusSqlTest {
                         CreateCollectionReq.FieldSchema.builder().name("active").dataType(DataType.Bool).build(),
                         CreateCollectionReq.FieldSchema.builder().name("lang").dataType(DataType.VarChar)
                                 .maxLength(16).isNullable(true).build(),
-                        CreateCollectionReq.FieldSchema.builder().name("published").dataType(DataType.Int64).build()))
+                        CreateCollectionReq.FieldSchema.builder().name("published").dataType(DataType.Int64).build(),
+                        CreateCollectionReq.FieldSchema.builder().name("category").dataType(DataType.Int64).build(),
+                        CreateCollectionReq.FieldSchema.builder().name("price").dataType(DataType.Int64).build()))
                 .build();
         // FLAT provides exact search, and cosine and inner product agree for unit vectors.
         vectorClient.createCollection(CreateCollectionReq.builder().databaseName("default").collectionName(VECTOR_COLLECTION)
@@ -471,7 +474,8 @@ class MilvusSqlTest {
         config.fieldSchemas = List.of(new FieldSchema("id", "BIGINT"), new FieldSchema("title", "VARCHAR"),
                 new FieldSchema("genres", "ARRAY<VARCHAR>"), new FieldSchema("embedding", "ARRAY<FLOAT>"),
                 new FieldSchema("active", "BOOLEAN"), new FieldSchema("lang", "VARCHAR"),
-                new FieldSchema("published", "BIGINT"));
+                new FieldSchema("published", "BIGINT"), new FieldSchema("category", "BIGINT"),
+                new FieldSchema("price", "BIGINT"));
         Table candidates = new MilvusCalciteTable(config);
         CalciteSchema schema = CalciteSchema.createRootSchema(false);
         schema.add(Consts.DEFAULT_SCHEMA_NAME, new AbstractSchema() {
@@ -503,15 +507,16 @@ class MilvusSqlTest {
                         row(3L, X, 101L, 202L, "A%", null, null, false, List.of(), List.of()),
                         row(4L, null, 101L, 202L, "G%", "en", 0.0d, false, null, null)),
                         DataTypeUtils.getRelDataType(new JavaTypeFactoryImpl(), requestFields).getFieldList()));
+        ConnectorSqlMatrix.addProductRequests(schema);
         registerVectorFunctions(schema);
         for (var entry : CANDIDATES.entrySet()) {
             Candidate candidate = entry.getValue();
             String vector = candidate.embedding().stream().map(String::valueOf).collect(Collectors.joining(","));
             String lang = candidate.lang() == null ? "NULL" : sqlString(candidate.lang());
             ConnectorSqlMatrix.check(schema, """
-                    INSERT INTO candidates VALUES (%d, '%s', ARRAY['%s', '%s'], ARRAY[%s], %s, %s, %d)
+                    INSERT INTO candidates VALUES (%d, '%s', ARRAY['%s', '%s'], ARRAY[%s], %s, %s, %d, %d, %d)
                     """.formatted(entry.getKey(), candidate.title(), candidate.genre(), candidate.tag(),
-                    vector, candidate.active(), lang, candidate.published()), 1L);
+                    vector, candidate.active(), lang, candidate.published(), candidate.category(), candidate.price()), 1L);
         }
         // A strong read also verifies that all four fixture rows were inserted.
         assertEquals(List.of(101L, 102L, 201L, 202L), execute(schema, "SELECT id FROM candidates ORDER BY id")
@@ -688,6 +693,86 @@ class MilvusSqlTest {
         assertScores(hits, Map.of(1L, List.of(1d), 2L, List.of(1d)));
     }
 
+    @ParameterizedTest
+    @ValueSource(strings = {
+            "CARDINALITY(q.category_ids) = 0 OR array_contains(q.category_ids, c.category)",
+            "array_contains(q.category_ids, c.category) OR 0 = CARDINALITY(q.category_ids)"
+    })
+    void filtersSelectedCategoriesBeforeVectorTopK(String predicate) throws Exception {
+        var hits = search(vectorSchema(), """
+                SELECT q.rid, c.id, c.title, cosine(q.embedding,c.embedding) AS similarity
+                FROM product_requests q JOIN candidates c ON TRUE
+                WHERE q.rid <= 6 AND (%s)
+                ORDER BY similarity DESC LIMIT 2
+                """.formatted(predicate));
+        // Neither category 7 item occurs in the unfiltered Top 2. NULL and [999] have no hits.
+        assertMatches(hits, Map.of(
+                1L, List.of(202L, 201L), 2L, List.of(102L, 202L),
+                3L, List.of(101L, 102L), 6L, List.of(102L, 202L)));
+    }
+
+    @Test
+    void combinesCategoryAndPriceBoundsIndependently() throws Exception {
+        var hits = search(vectorSchema(), """
+                SELECT q.rid, c.id, c.title, cosine(q.embedding,c.embedding) AS similarity
+                FROM product_requests q JOIN candidates c ON TRUE
+                WHERE q.rid IN (3,7,8,9,10,11,12) AND c.active
+                  AND (CARDINALITY(q.category_ids) = 0 OR array_contains(q.category_ids, c.category))
+                  AND (q.min_price IS NULL OR c.price >= q.min_price)
+                  AND (q.max_price IS NULL OR c.price <= q.max_price)
+                ORDER BY similarity DESC LIMIT 4
+                """);
+        // Request 9 has no active category 8 item at or above 200.
+        assertMatches(hits, Map.of(3L, List.of(101L, 202L), 7L, List.of(101L),
+                8L, List.of(202L), 10L, List.of(101L), 11L, List.of(202L), 12L, List.of(202L)));
+    }
+
+    @ParameterizedTest(name = "{0}")
+    @CsvSource(delimiter = '|', textBlock = """
+            q.enabled OR c.category = 7                          | 101 | 202 | 202
+            NOT q.enabled OR c.category = 7                      | 202 | 101 | 202
+            c.category = 7 OR q.enabled IS NOT NULL              | 101 | 101 | 202
+            (q.enabled AND c.category = 9) OR c.category = 7     | 102 | 202 | 202
+            """)
+    void evaluatesVectorGuardsForTrueFalseAndNull(String predicate, long on, long off, long unknown) throws Exception {
+        var hits = search(vectorSchema(), """
+                SELECT q.rid, c.id, c.title, cosine(q.embedding,c.embedding) AS similarity
+                FROM product_requests q JOIN candidates c ON TRUE
+                WHERE q.rid <= 3 AND (%s)
+                ORDER BY similarity DESC LIMIT 1
+                """.formatted(predicate));
+        assertMatches(hits, Map.of(1L, List.of(on), 2L, List.of(off), 3L, List.of(unknown)));
+    }
+
+    @Test
+    void resolvesOptionalFiltersPerRequestBeforeTopK() throws Exception {
+        String sql = """
+                SELECT q.id, c.id AS item_id, c.title, cosine(q.embedding,c.embedding) AS similarity
+                FROM excluded_id_queries q JOIN candidates c ON TRUE
+                WHERE (CARDINALITY(q.excluded_ids) = 0 OR array_contains(q.excluded_ids, c.id))
+                ORDER BY similarity DESC LIMIT 2
+                """;
+        // Reuse excluded_ids as an allow-list. Request 3 has no filter, 4 has a NULL list.
+        assertMatches(search(vectorSchema(), sql), Map.of(
+                1L, List.of(101L), 2L, List.of(201L), 3L, List.of(101L, 102L)));
+        String withActive = sql.replace("CARDINALITY", "q.excluded_ids IS NULL OR CARDINALITY")
+                .replace("ORDER BY", "AND c.active ORDER BY");
+        assertMatches(search(vectorSchema(), withActive), Map.of(
+                1L, List.of(101L), 3L, List.of(101L, 202L), 4L, List.of(202L, 101L)));
+    }
+
+    @Test
+    void combinesOptionalTopicAndLanguageFilters() throws Exception {
+        var hits = search(vectorSchema(), """
+                SELECT q.id, c.id AS item_id, c.title, cosine(q.embedding,c.embedding) AS similarity
+                FROM bounded_queries q JOIN candidates c ON TRUE
+                WHERE (NOT q.enabled OR array_contains_any(c.genres, q.topics))
+                  AND (q.lang IS NULL OR c.lang = q.lang)
+                ORDER BY similarity DESC LIMIT 2
+                """);
+        assertMatches(hits, Map.of(1L, List.of(202L), 2L, List.of(102L), 3L, List.of(101L, 102L)));
+    }
+
     @Test
     void combinesVectorFiltersAndUsesTheStrictestThresholdPerInput() throws Exception {
         String sql = """
@@ -844,6 +929,7 @@ class MilvusSqlTest {
             WHERE cosine(q.embedding,c.embedding) >= 0.5 OR c.active ORDER BY cosine(q.embedding,c.embedding) DESC LIMIT 1 | Unsupported vector
             WHERE NOT array_contains(c.genres,'book') ORDER BY ip(q.embedding,c.embedding) LIMIT 1 | Unsupported vector
             WHERE q.category = 'book' OR c.active ORDER BY ip(q.embedding,c.embedding) LIMIT 1 | Unsupported vector
+            WHERE q.category IS NULL OR CHAR_LENGTH(c.title) = 5 ORDER BY ip(q.embedding,c.embedding) LIMIT 1 | Unsupported vector
             """)
     void rejectsInvalidVectorLookupsBeforeSearch(String clause, String message) throws Exception {
         String sql = "SELECT c.id FROM queries q JOIN candidates c ON TRUE " + clause;
@@ -1013,7 +1099,7 @@ class MilvusSqlTest {
     }
 
     private record Candidate(String title, String genre, String tag, List<Float> embedding,
-                             boolean active, String lang, long published) {}
+                             boolean active, String lang, long published, long category, long price) {}
 
     private record VectorQuery(long id, String category, List<Float> embedding) {
         Object[] row() {

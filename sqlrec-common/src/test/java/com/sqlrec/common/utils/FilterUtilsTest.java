@@ -32,6 +32,57 @@ class FilterUtilsTest {
     }
 
     @Test
+    void recognizesOnlyEmptyArrayChecksOnRequestFields() {
+        var array = rexBuilder.makeInputRef(types.createArrayType(types.createSqlType(SqlTypeName.BIGINT), -1), 0);
+        var size = rexBuilder.makeCall(SqlStdOperatorTable.CARDINALITY, array);
+        for (RexNode check : List.of(
+                rexBuilder.makeCall(SqlStdOperatorTable.EQUALS, size, integer(0)),
+                rexBuilder.makeCall(SqlStdOperatorTable.EQUALS, integer(0), size))) {
+            var predicate = FilterUtils.requestPredicate(check, 1);
+            assertTrue(predicate.apply(new Object[]{List.of()}));
+            assertFalse(predicate.apply(new Object[]{List.of(101L, 102L)}));
+            assertNull(predicate.apply(new Object[]{null}));
+            assertNull(FilterUtils.requestPredicate(check, 0));
+        }
+        assertNull(FilterUtils.requestPredicate(rexBuilder.makeCall(SqlStdOperatorTable.EQUALS, size, integer(1)), 1));
+    }
+
+    @Test
+    void rejectsComputedFieldsAndUnsupportedRequestChecks() {
+        var id = input(0, SqlTypeName.INTEGER);
+        var document = input(1, SqlTypeName.BOOLEAN);
+        var computed = rexBuilder.makeCall(SqlStdOperatorTable.PLUS, id, integer(1));
+        var map = rexBuilder.makeInputRef(types.createMapType(id.getType(), id.getType()), 0);
+        var size = rexBuilder.makeCall(SqlStdOperatorTable.CARDINALITY, map);
+        for (RexNode check : List.of(id, integer(0),
+                rexBuilder.makeCall(SqlStdOperatorTable.NOT, document),
+                rexBuilder.makeCall(SqlStdOperatorTable.IS_NULL, document),
+                rexBuilder.makeCall(SqlStdOperatorTable.IS_NOT_NULL, computed),
+                rexBuilder.makeCall(SqlStdOperatorTable.EQUALS, id, integer(0)),
+                rexBuilder.makeCall(SqlStdOperatorTable.EQUALS, computed, integer(0)),
+                rexBuilder.makeCall(SqlStdOperatorTable.EQUALS, size, integer(0)))) {
+            assertNull(FilterUtils.requestPredicate(check, 1), check::toString);
+        }
+    }
+
+    @Test
+    void requestFlagsPreserveUnknownUnderNegation() {
+        var flag = input(1, SqlTypeName.BOOLEAN);
+        var enabled = FilterUtils.requestPredicate(flag, 2);
+        var disabled = FilterUtils.requestPredicate(rexBuilder.makeCall(SqlStdOperatorTable.NOT, flag), 2);
+        var missing = FilterUtils.requestPredicate(rexBuilder.makeCall(SqlStdOperatorTable.IS_NULL, flag), 2);
+        var present = FilterUtils.requestPredicate(rexBuilder.makeCall(SqlStdOperatorTable.IS_NOT_NULL, flag), 2);
+        for (Boolean value : new Boolean[]{true, false, null}) {
+            Object[] row = {false, value};
+            assertEquals(value, enabled.apply(row));
+            assertEquals(value == null ? null : !value, disabled.apply(row));
+            assertEquals(value == null, missing.apply(row));
+            assertEquals(value != null, present.apply(row));
+        }
+        assertNull(FilterUtils.requestPredicate(flag, 1));
+    }
+
+    @Test
     void likeRegexRespectsEscapesMetacharactersAndWildcards() {
         String regex = FilterUtils.likeToRegex("a!%!_[.]_%", '!', false);
         Pattern pattern = Pattern.compile(regex, Pattern.DOTALL);

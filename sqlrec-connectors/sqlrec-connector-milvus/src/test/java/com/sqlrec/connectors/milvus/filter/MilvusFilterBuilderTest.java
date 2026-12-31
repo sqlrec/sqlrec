@@ -207,6 +207,45 @@ class MilvusFilterBuilderTest {
     }
 
     @Test
+    void simplifiesRequestGuardsOnEitherSideOfAndOr() {
+        var flag = rexBuilder.makeInputRef(types.createTypeWithNullability(types.createSqlType(SqlTypeName.BOOLEAN), true), 0);
+        var remote = rexBuilder.makeCall(SqlStdOperatorTable.GREATER_THAN, input(1, SqlTypeName.INTEGER), integer(10));
+        for (var operands : List.of(List.of(flag, remote), List.of(remote, flag))) {
+            var and = rexBuilder.makeCall(SqlStdOperatorTable.AND, operands);
+            var or = rexBuilder.makeCall(SqlStdOperatorTable.OR, operands);
+            for (Boolean value : new Boolean[]{true, false, null}) {
+                var row = new Object[]{value};
+                boolean matches = Boolean.TRUE.equals(value);
+                assertEquals(matches ? "id > 10" : null, MilvusFilterBuilder.buildJoinFilter(and, row, List.of("id")));
+                assertEquals(matches ? "" : "id > 10", MilvusFilterBuilder.buildJoinFilter(or, row, List.of("id")));
+            }
+        }
+    }
+
+    @Test
+    void simplifiesConstantAndNestedRequestBranches() {
+        var first = input(0, SqlTypeName.BOOLEAN);
+        var second = input(1, SqlTypeName.BOOLEAN);
+        var id = input(2, SqlTypeName.INTEGER);
+        var a = rexBuilder.makeCall(SqlStdOperatorTable.GREATER_THAN, id, integer(10));
+        var b = rexBuilder.makeCall(SqlStdOperatorTable.LESS_THAN, id, integer(20));
+        var names = List.of("id");
+        Object[] bothTrue = {true, true};
+        Object[] bothFalse = {false, false};
+        assertEquals("", MilvusFilterBuilder.buildJoinFilter(
+                rexBuilder.makeCall(SqlStdOperatorTable.AND, first, second), bothTrue, names));
+        assertNull(MilvusFilterBuilder.buildJoinFilter(
+                rexBuilder.makeCall(SqlStdOperatorTable.OR, first, second), bothFalse, names));
+
+        var and = rexBuilder.makeCall(SqlStdOperatorTable.AND, rexBuilder.makeCall(SqlStdOperatorTable.OR, first, a), b);
+        var or = rexBuilder.makeCall(SqlStdOperatorTable.OR, rexBuilder.makeCall(SqlStdOperatorTable.AND, first, a), b);
+        assertEquals("id < 20", MilvusFilterBuilder.buildJoinFilter(and, bothTrue, names));
+        assertEquals("id < 20", MilvusFilterBuilder.buildJoinFilter(or, bothFalse, names));
+        assertEquals("(id > 10 and id < 20)", MilvusFilterBuilder.buildJoinFilter(and, bothFalse, names));
+        assertEquals("(id > 10 or id < 20)", MilvusFilterBuilder.buildJoinFilter(or, bothTrue, names));
+    }
+
+    @Test
     void rejectsPartialAndOrJoinFilters() {
         RexNode supported = rexBuilder.makeCall(SqlStdOperatorTable.EQUALS,
                 input(1, SqlTypeName.INTEGER), integer(1));

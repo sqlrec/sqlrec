@@ -172,6 +172,30 @@ public final class ConnectorSqlMatrix {
         new SqlTestCase(sql.replace("%s", ITEMS), expected).setDebugOutput(false).test(schema);
     }
 
+    /** Same selections for text and vector lookups, with one independent Top K per row. */
+    public static void addProductRequests(CalciteSchema schema) {
+        var vector = List.of(1f, 0f, 0f, 0f);
+        var fields = List.of(
+                new FieldSchema("rid", "BIGINT"), new FieldSchema("category_ids", "ARRAY<BIGINT>"),
+                new FieldSchema("min_price", "BIGINT"), new FieldSchema("max_price", "BIGINT"),
+                new FieldSchema("enabled", "BOOLEAN"), new FieldSchema("embedding", "ARRAY<FLOAT>"));
+        addTable(schema, "product_requests", fields, List.of(
+                // Single, multiple, empty, NULL, missing and duplicate categories.
+                new Object[]{1L, List.of(7L), null, null, true, vector},
+                new Object[]{2L, List.of(7L, 9L), null, null, false, vector},
+                new Object[]{3L, List.of(), null, null, null, vector},
+                new Object[]{4L, null, null, null, null, vector},
+                new Object[]{5L, List.of(999L), null, null, null, vector},
+                new Object[]{6L, List.of(7L, 7L, 9L), null, null, null, vector},
+                // Request 3 also serves as the baseline with all price and category filters off.
+                new Object[]{7L, List.of(8L), null, null, null, vector},
+                new Object[]{8L, List.of(), 200L, null, null, vector},
+                new Object[]{9L, List.of(8L), 200L, null, null, vector},
+                new Object[]{10L, List.of(), null, 200L, null, vector},
+                new Object[]{11L, List.of(), 200L, 300L, null, vector},
+                new Object[]{12L, List.of(7L, 9L), 300L, 300L, null, vector}));
+    }
+
     private static void addTable(CalciteSchema schema, String name, List<FieldSchema> fields, List<Object[]> rows) {
         Table table = new CacheTable(name, Linq4j.asEnumerable(rows),
                 DataTypeUtils.getRelDataType(new JavaTypeFactoryImpl(), fields).getFieldList());

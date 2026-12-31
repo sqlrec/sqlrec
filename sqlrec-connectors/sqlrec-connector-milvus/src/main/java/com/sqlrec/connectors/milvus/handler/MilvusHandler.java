@@ -97,7 +97,9 @@ public class MilvusHandler {
             if (filterExpression == null) {
                 return Collections.emptyList();
             }
-            builder.filter(filterExpression);
+            if (!filterExpression.isEmpty()) {
+                builder.filter(filterExpression);
+            }
         }
 
         SearchResp searchResp = withClient(client -> client.search(builder.build()));

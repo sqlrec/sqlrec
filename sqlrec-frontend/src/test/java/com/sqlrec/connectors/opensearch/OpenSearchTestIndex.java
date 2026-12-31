@@ -36,21 +36,21 @@ public final class OpenSearchTestIndex implements AutoCloseable {
                  "mappings":{"properties":{
                    "id":{"type":"long"}, "title":{"type":"text"}, "body":{"type":"text"},
                    "lang":{"type":"keyword"}, "category":{"type":"integer"}, "tags":{"type":"keyword"},
-                   "published":{"type":"long"}, "active":{"type":"boolean"}
+                   "published":{"type":"long"}, "active":{"type":"boolean"}, "price":{"type":"long"}
                  }}}
                 """);
         created = true;
         StringBuilder bulk = new StringBuilder();
         String documents = """
-                {"id":101,"title":"red fox","body":"quiet forest","lang":"en","category":7,"tags":["forest","canine"],"published":100,"active":true}
-                {"id":102,"title":"blue whale","body":"red fox","lang":"en","category":9,"tags":["ocean","mammal"],"published":500,"active":true}
-                {"id":103,"title":"red agile fox","body":"red fox jumps","lang":"fr","category":7,"tags":["forest","active"],"published":300,"active":false}
-                {"id":104,"title":"fox red","body":"blue river","lang":"en","category":9,"tags":["river"],"published":400,"active":true}
-                {"id":105,"title":"red panda","body":"fox cub","category":7,"tags":[],"published":500,"active":false}
-                {"id":106,"title":"sleeping fox","body":"quiet meadow","lang":"en","category":8,"tags":["forest"],"active":true}
-                {"id":107,"title":"red bicycle","body":"city commute","lang":"en","category":8,"tags":["city"],"published":600,"active":false}
-                {"id":108,"title":"latest news","body":"city park","lang":"en","category":7,"tags":["city"],"published":900,"active":true}
-                {"id":109,"title":"无线耳机","body":"蓝牙耳机","lang":"zh","category":9,"tags":["科技"],"published":800,"active":true}
+                {"id":101,"title":"red fox","body":"quiet forest","lang":"en","category":7,"tags":["forest","canine"],"published":100,"active":true,"price":400}
+                {"id":102,"title":"blue whale","body":"red fox","lang":"en","category":9,"tags":["ocean","mammal"],"published":500,"active":true,"price":200}
+                {"id":103,"title":"red agile fox","body":"red fox jumps","lang":"fr","category":7,"tags":["forest","active"],"published":300,"active":false,"price":250}
+                {"id":104,"title":"fox red","body":"blue river","lang":"en","category":9,"tags":["river"],"published":400,"active":true,"price":300}
+                {"id":105,"title":"red panda","body":"fox cub","category":7,"tags":[],"published":500,"active":false,"price":150}
+                {"id":106,"title":"sleeping fox","body":"quiet meadow","lang":"en","category":8,"tags":["forest"],"active":true,"price":100}
+                {"id":107,"title":"red bicycle","body":"city commute","lang":"en","category":8,"tags":["city"],"published":600,"active":false,"price":500}
+                {"id":108,"title":"latest news","body":"city park","lang":"en","category":7,"tags":["city"],"published":900,"active":true,"price":150}
+                {"id":109,"title":"无线耳机","body":"蓝牙耳机","lang":"zh","category":9,"tags":["科技"],"published":800,"active":true,"price":300}
                 """;
         for (String doc : documents.lines().toList()) {
             bulk.append(JSON.writeValueAsString(Map.of("index", Map.of("_id", JSON.readTree(doc).get("id").asText()))))
@@ -62,7 +62,8 @@ public final class OpenSearchTestIndex implements AutoCloseable {
         var columns = List.of(new FieldSchema("id", "BIGINT"), new FieldSchema("title", "STRING"),
                 new FieldSchema("body", "STRING"), new FieldSchema("lang", "STRING"),
                 new FieldSchema("category", "INT"), new FieldSchema("tags", "ARRAY<STRING>"),
-                new FieldSchema("published", "BIGINT"), new FieldSchema("active", "BOOLEAN"));
+                new FieldSchema("published", "BIGINT"), new FieldSchema("active", "BOOLEAN"),
+                new FieldSchema("price", "BIGINT"));
         var factory = TableFactoryUtils.getTableFactory("opensearch");
         assertNotNull(factory, "ConnectorTableFactory SPI registration");
         var table = (OpenSearchCalciteTable) factory.createTable(new ConnectorTableMetadata(

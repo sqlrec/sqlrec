@@ -7,6 +7,7 @@ import com.sqlrec.common.schema.CacheTable;
 import com.sqlrec.common.schema.FieldSchema;
 import com.sqlrec.common.utils.DataTypeUtils;
 import com.sqlrec.compiler.CompileManager;
+import com.sqlrec.connectors.ConnectorSqlMatrix;
 import com.sqlrec.runtime.BindableInterface;
 import com.sqlrec.runtime.ExecuteContextImpl;
 import com.sqlrec.sql.parser.SqlRecSqlParser;
@@ -27,6 +28,7 @@ import org.junit.jupiter.api.TestInstance;
 import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import java.util.Arrays;
 import java.util.Comparator;
@@ -71,6 +73,7 @@ class OpenSearchSqlTest {
                 new Object[]{5, "blue", "en", 100L, List.of(), List.of("river"), 104L},
                 new Object[]{6, "fox", null, 300L, null, null, 105L}), inputs));
         db.add("empty_requests", CacheTable.fromRows("empty_requests", List.of(), inputs));
+        ConnectorSqlMatrix.addProductRequests(root);
 
         var thresholds = DataTypeUtils.getRelDataType(new JavaTypeFactoryImpl(), List.of(
                 new FieldSchema("rid", "INT"), new FieldSchema("words", "STRING"),
@@ -365,6 +368,83 @@ class OpenSearchSqlTest {
                 new Object[]{3, 102L}, new Object[]{4, 102L});
     }
 
+    @ParameterizedTest
+    @ValueSource(strings = {
+            "CARDINALITY(q.category_ids) = 0 OR array_contains(q.category_ids, d.category)",
+            "array_contains(q.category_ids, d.category) OR 0 = CARDINALITY(q.category_ids)"
+    })
+    void filtersSelectedCategoriesBeforeTextTopK(String predicate) throws Exception {
+        // Requests 4 (NULL) and 5 ([999]) have no hits. Request 6 repeats category 7.
+        assertRows("""
+                SELECT q.rid, d.id FROM product_requests q JOIN docs d ON TRUE
+                WHERE q.rid <= 6 AND text_match('red fox', d.title, d.body) AND (%s)
+                ORDER BY d.published DESC NULLS LAST, d.id LIMIT 2
+                """.formatted(predicate),
+                new Object[]{1L, 105L}, new Object[]{1L, 103L},
+                new Object[]{2L, 102L}, new Object[]{2L, 105L},
+                new Object[]{3L, 107L}, new Object[]{3L, 102L},
+                new Object[]{6L, 102L}, new Object[]{6L, 105L});
+    }
+
+    @Test
+    void combinesCategoryAndPriceBoundsIndependently() throws Exception {
+        // Request 9 excludes 106 by price and 107 by active status.
+        assertRows("""
+                SELECT q.rid, d.id FROM product_requests q JOIN docs d ON TRUE
+                WHERE q.rid IN (3,7,8,9,10,11,12) AND text_match('red fox', d.title, d.body) AND d.active
+                  AND (CARDINALITY(q.category_ids) = 0 OR array_contains(q.category_ids, d.category))
+                  AND (q.min_price IS NULL OR d.price >= q.min_price)
+                  AND (q.max_price IS NULL OR d.price <= q.max_price)
+                ORDER BY d.id LIMIT 10
+                """,
+                new Object[]{3L, 101L}, new Object[]{3L, 102L}, new Object[]{3L, 104L}, new Object[]{3L, 106L},
+                new Object[]{7L, 106L},
+                new Object[]{8L, 101L}, new Object[]{8L, 102L}, new Object[]{8L, 104L},
+                new Object[]{10L, 102L}, new Object[]{10L, 106L},
+                new Object[]{11L, 102L}, new Object[]{11L, 104L},
+                new Object[]{12L, 104L});
+    }
+
+    @ParameterizedTest(name = "{0}")
+    @CsvSource(delimiter = '|', textBlock = """
+            q.enabled OR d.category = 7                          | 109 | 108 | 108
+            NOT q.enabled OR d.category = 7                      | 108 | 109 | 108
+            d.category = 7 OR q.enabled IS NOT NULL              | 109 | 109 | 108
+            (q.enabled AND d.category = 7) OR d.category = 8     | 108 | 107 | 107
+            """)
+    void evaluatesTextGuardsForTrueFalseAndNull(String predicate, long on, long off, long unknown) throws Exception {
+        // Without text_match a true guard can remove the entire remote filter.
+        assertRows("""
+                SELECT q.rid, d.id FROM product_requests q JOIN docs d ON TRUE
+                WHERE q.rid <= 3 AND (%s) ORDER BY d.id DESC LIMIT 1
+                """.formatted(predicate), new Object[]{1L, on}, new Object[]{2L, off}, new Object[]{3L, unknown});
+    }
+
+    @Test
+    void optionalLanguageExcludesHigherRankedDocumentsOnlyWhenPresent() throws Exception {
+        assertRows("""
+                SELECT q.rid, d.id FROM batch q JOIN docs d ON TRUE
+                WHERE q.rid IN (1,4,6) AND (q.lang IS NULL OR d.lang = q.lang)
+                ORDER BY d.id DESC LIMIT 1
+                """, new Object[]{1, 108L}, new Object[]{4, 103L}, new Object[]{6, 109L});
+    }
+
+    @Test
+    void resolvesOptionalFiltersPerRequestBeforeTopK() throws Exception {
+        String sql = """
+                SELECT q.rid, d.id FROM batch q JOIN docs d ON TRUE
+                WHERE text_match(q.words, d.title, d.body)
+                  AND (CARDINALITY(q.seen) = 0 OR array_contains(q.seen, d.id))
+                  AND (q.lang IS NULL OR d.lang = q.lang)
+                ORDER BY d.published DESC NULLS LAST, d.id LIMIT 2
+                """;
+        // Request 1 restricts the results to 102, 5 has an empty list and 6 has a NULL list.
+        assertRows(sql, new Object[]{1, 102L}, new Object[]{5, 102L}, new Object[]{5, 104L});
+        assertRows(sql.replace("CARDINALITY", "q.seen IS NULL OR CARDINALITY"),
+                new Object[]{1, 102L}, new Object[]{5, 102L}, new Object[]{5, 104L},
+                new Object[]{6, 102L}, new Object[]{6, 105L});
+    }
+
     @Test
     void filtersBeforeTopKAndResolvesLeftValuesForEachRequest() throws Exception {
         String sql = "SELECT q.rid, d.id FROM batch q JOIN docs d ON TRUE WHERE " + MATCH
@@ -461,6 +541,8 @@ class OpenSearchSqlTest {
             text_match(q.words,d.title) AND text_score(q.words,d.title) >= d.category ORDER BY d.id LIMIT 2 | numeric request
             text_match(q.words,d.title) AND d.id > d.published ORDER BY d.id LIMIT 2 | Unsupported OpenSearch
             text_match(q.words,d.title) OR d.active ORDER BY d.id LIMIT 2 | positive text_match
+            q.words IS NULL OR text_match(q.words,d.title) ORDER BY d.id LIMIT 2 | positive text_match
+            q.lang IS NULL OR char_length(d.lang) > 1 ORDER BY d.id LIMIT 2 | Unsupported OpenSearch
             text_match(q.words,d.title) ORDER BY q.rid LIMIT 2 | Order text results by
             text_match(q.words,d.title) ORDER BY d.id LIMIT 2 OFFSET 1 | only supports OFFSET 0
             text_match(q.words,d.title) LIMIT 2 | requires ORDER BY

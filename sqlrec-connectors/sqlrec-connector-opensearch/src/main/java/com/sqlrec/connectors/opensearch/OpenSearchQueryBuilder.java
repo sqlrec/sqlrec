@@ -2,6 +2,7 @@ package com.sqlrec.connectors.opensearch;
 
 import com.sqlrec.common.schema.FieldSchema;
 import com.sqlrec.common.schema.TextSearchRequest;
+import com.sqlrec.common.utils.FilterUtils;
 import org.apache.calcite.rel.RelFieldCollation;
 import org.apache.calcite.rex.RexCall;
 import org.apache.calcite.rex.RexInputRef;
@@ -108,6 +109,10 @@ final class OpenSearchQueryBuilder {
     // Push NOT down to leaves. In particular, NOT (x = y) must exclude missing x,
     // and a comparison to a NULL parameter is UNKNOWN in either polarity.
     private Map<String, Object> predicate(RexNode node, boolean negated) {
+        var request = FilterUtils.requestPredicate(node, left.length);
+        if (request != null) {
+            return Boolean.valueOf(!negated).equals(request.apply(left)) ? ALL : NONE;
+        }
         if (node instanceof RexInputRef && node.getType().getSqlTypeName() == SqlTypeName.BOOLEAN) {
             return Map.of("term", Map.of(field(node), !negated));
         }
