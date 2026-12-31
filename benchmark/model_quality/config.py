@@ -1,12 +1,13 @@
-"""Fixed benchmark choices. Change model parameters and budgets here."""
+"""Dataset definitions, model recipes, evaluation budgets and deployment settings."""
 from dataclasses import dataclass
 from pathlib import Path
 import os
 import xml.etree.ElementTree as ET
 
+import pandas as pd
 import yaml
 
-from .common import digest
+from .common import digest, identifier
 
 PACKAGE = Path(__file__).parent
 DATASETS = ('movielens100k', 'kuairand', 'kuairec', 'criteo1m')
@@ -17,64 +18,8 @@ API_BATCH = 512  # Prediction request rows; independent of training batch_size.
 ITEM_BATCH = 256  # Item embeddings per catalog-loading request.
 RECALL_WORKERS = 4
 K = 50
-TREE_MODELS = ('catboost', 'lightgbm', 'xgboost')
-MODELS = ('dssm', 'wide_and_deep', 'deepfm', 'rocket_launching', *TREE_MODELS, 'mmoe')
-NEURAL_PARAMS = dict(embedding_dim=8, batch_size=64, num_workers=1, num_epochs=1)
-MODEL_PARAMS = {
-    'dssm': dict(user_hidden_units='32,16', item_hidden_units='32,16', output_dim=16,
-                 negative_sampling='pool', negative_sample_count=256,
-                 negative_pool_size=4096, item_id_column='video_id'),
-    'wide_and_deep': dict(hidden_units='64,32'),
-    'deepfm': dict(hidden_units='64,32'),
-    'rocket_launching': dict(booster_hidden_units='64,32', light_hidden_units='32,16'),
-    'mmoe': dict(num_expert=4, expert_hidden_units='64,32', task_hidden_units='16'),
-    'catboost': dict(objective='binary', cb_iterations=100, cb_depth=6, learning_rate=.05),
-    'lightgbm': dict(objective='binary', num_iterations=100, num_leaves=31, learning_rate=.05),
-    'xgboost': dict(objective='binary', num_iterations=100, max_depth=6, learning_rate=.05),
-}
-# Fixed dataset budgets and validation-selected overrides; evaluation never searches parameters.
-DATASET_MODEL_PARAMS = {
-    **{('criteo1m', model): {
-        'batch_size': 256,
-        **{f'column.i{i}.normalizer': 'method=log10,threshold=1,default=0' for i in range(1, 14)},
-    } for model in ('wide_and_deep', 'deepfm', 'rocket_launching')},
-    ('kuairand', 'dssm'): dict(embedding_dim=16, batch_size=256, num_epochs=6, sparse_lr=.01,
-                             user_hidden_units='64,32', item_hidden_units='64,32', output_dim=32),
-    ('movielens100k', 'dssm'): dict(embedding_dim=16, batch_size=256, num_epochs=3, sparse_lr=.01,
-                                 user_hidden_units='64,32', item_hidden_units='64,32', output_dim=32),
-    ('movielens100k', 'deepfm'): dict(embedding_dim=16, batch_size=256, num_epochs=6, sparse_lr=.03),
-    ('movielens100k', 'wide_and_deep'): dict(embedding_dim=16, batch_size=256, num_epochs=6, sparse_lr=.03),
-    ('movielens100k', 'rocket_launching'): dict(embedding_dim=16, batch_size=256, num_epochs=6, sparse_lr=.03),
-    ('movielens100k', 'lightgbm'): dict(num_iterations=300, max_depth=4, num_leaves=15,
-                                    min_data_in_leaf=100, feature_fraction=1., bagging_fraction=1.,
-                                    l2_regularization=5.),
-    ('kuairec', 'wide_and_deep'): {
-        'embedding_dim': 16, 'batch_size': 256, 'sparse_lr': .01,
-        'column.duration_s.normalizer': 'method=log10,threshold=1,default=0',
-    },
-    ('kuairec', 'rocket_launching'): {
-        'embedding_dim': 16, 'batch_size': 256, 'sparse_lr': .01,
-        'column.duration_s.normalizer': 'method=log10,threshold=1,default=0',
-    },
-    ('kuairec', 'deepfm'): {
-        'embedding_dim': 16, 'batch_size': 256, 'sparse_lr': .03,
-        'column.duration_s.normalizer': 'method=log10,threshold=1,default=0',
-    },
-    ('kuairand', 'rocket_launching'): {
-        'batch_size': 256, 'share_hidden_units': '64',
-        'booster_hidden_units': '32,16', 'light_hidden_units': '16',
-        'column.duration_s.normalizer': 'method=log10,threshold=1,default=0',
-    },
-}
-
-
-# Only validation-selected models use the two smoothed history rates.
-POSITIVE_RATE_MODELS = {
-    ('movielens100k', 'deepfm'), ('movielens100k', 'rocket_launching'),
-    ('movielens100k', 'catboost'), ('movielens100k', 'xgboost'),
-    ('kuairec', 'wide_and_deep'), ('kuairec', 'deepfm'),
-    ('kuairec', 'rocket_launching'), ('kuairec', 'lightgbm'),
-}
+# Keep the official matrix in a stable order. Custom runs use --model-config.
+MODELS = ('dssm', 'wide_and_deep', 'deepfm', 'rocket_launching', 'catboost', 'lightgbm', 'xgboost', 'mmoe')
 
 
 @dataclass(frozen=True)
@@ -104,59 +49,142 @@ def dataset_definition(name):
     return read_dataset_definition(PACKAGE / 'configs/datasets' / f'{name}.yaml')[0]
 
 
-def model_view(model, definition):
-    try:
-        return definition['models'][model]
-    except KeyError:
-        raise ValueError(f"{model} is unavailable on {definition['id']}") from None
+@dataclass
+class ModelConfig:
+    name: str
+    kind: str
+    model: str
+    view: str
+    features: list[Feature]
+    tasks: list[Task]
+    output: dict
+    parameters: dict
+
+    def sql_parameters(self, dataset, env):
+        family = self.model.split('.')[0]
+        params = dict(self.parameters, model=self.model, random_seed=SEED,
+                      label_columns=','.join(t.column for t in self.tasks),
+                      version=env.versions[family])
+        if family == 'tzrec':
+            for feature in self.features:
+                if feature.type not in ('STRING', 'ARRAY<STRING>'):
+                    continue
+                values = dataset.train[feature.name]
+                if self.kind == 'retrieval' and feature.role == 'item':
+                    values = pd.concat([values, dataset.items[feature.name]], ignore_index=True)
+                if feature.type.startswith('ARRAY'):
+                    values = values.explode()
+                capacity = max(2, int(values.dropna().nunique()) * 20)
+                params.setdefault(f'column.{feature.name}.bucket_size', min(1 << (capacity - 1).bit_length(), 4_194_304))
+        if self.kind == 'retrieval':
+            for role in ('user', 'item'):
+                params[role + '_features'] = ','.join(f.name for f in self.features if f.role == role)
+        if len(self.tasks) > 1:
+            params.update({f'task.{t.column}.type': 'binary' for t in self.tasks})
+        return params
 
 
-def applicable_models(dataset, model):
-    supported = dataset_definition(dataset)['models']
-    if model == 'all':
-        return [name for name in MODELS if name in supported]
-    if model not in supported:
-        raise ValueError(f'{model} is unavailable on {dataset}')
-    return [model]
+def read_recipe(path):
+    recipe = yaml.safe_load(Path(path).read_text())
+    if not isinstance(recipe, dict):
+        raise ValueError(f'Expected a model mapping in {path}')
+    required = {'name', 'type', 'model', 'view', 'output'}
+    if required - recipe.keys():
+        raise ValueError(f'Missing model fields: {sorted(required - recipe.keys())}')
+    identifier(recipe['name'])
+    if recipe['name'] == 'all' or recipe['type'] not in ('ranking', 'retrieval'):
+        raise ValueError('Use a model name other than all and type ranking or retrieval')
+    if not isinstance(recipe['model'], str) or not isinstance(recipe.get('datasets', {}), dict):
+        raise ValueError('Expected a SQLRec model name and a mapping of dataset overrides')
+    allowed = {'parameters', 'view', 'features', 'include_features', 'numeric_normalizer'}
+    unknown = recipe.keys() - required - allowed - {'datasets'}
+    if unknown:
+        raise ValueError(f'Unknown model fields: {sorted(unknown)}')
+    for name, override in recipe.get('datasets', {}).items():
+        if not isinstance(override, dict) or override.keys() - allowed:
+            raise ValueError(f'Invalid dataset override for {name}')
+    family, _, model = recipe['model'].partition('.')
+    if family not in ('tzrec', 'gbdt') or not model:
+        raise ValueError('Expected a SQLRec model such as tzrec.deepfm or gbdt.catboost')
+    output = recipe['output']
+    if not isinstance(output, dict) or not output:
+        raise ValueError('Specify the SQLRec output columns')
+    for column in output.values():
+        identifier(column)
+    if 'row_id' in output.values() or (recipe['type'] == 'ranking' and len(set(output.values())) != len(output)):
+        raise ValueError('Output columns must be distinct from one another and row_id')
+    return recipe
 
 
-def view_fields(definition, model):
-    view = definition['views'][model_view(model, definition)]
-    use_rates = (definition['id'], model) in POSITIVE_RATE_MODELS
-    features = [Feature(name, **definition['columns'][name]) for name in view['features']
-                if use_rates or name not in ('user_positive_rate', 'item_positive_rate')]
-    tasks = [Task(name, definition['tasks'][name]['column']) for name in view['tasks']]
-    if {f.name for f in features} & ({t.column for t in tasks} | {'row_id', 'query_id', 'feature_id', 'source'}):
+def select_features(definition, view, options):
+    spec = definition['views'][view]
+    # Training tables contain the complete view. History rates are opt-in inputs.
+    optional = {s['rate'] for s in definition['preparation'].get('statistics', []) if 'rate' in s}
+    include = options.get('include_features', [])
+    names = options.get('features')
+    if not isinstance(include, list):
+        raise ValueError('include_features must be a list')
+    if names is None:
+        names = [n for n in spec['features'] if n not in optional or n in include]
+    if not isinstance(names, list) or not names or len(names) != len(set(names)):
+        raise ValueError(f'Expected a nonempty list of unique features for {view}')
+    missing = (set(names) | set(include)) - set(spec['features'])
+    if missing:
+        raise ValueError(f"Unknown features in {definition['id']}/{view}: {sorted(missing)}")
+    labels = {t['column'] for t in definition['tasks'].values()}
+    query_key = definition.get('dataset', {}).get('query_key')
+    if set(names) & (labels | {'row_id', 'query_id', query_key, 'feature_id', 'source'}):
         raise ValueError('Labels and audit identities cannot be model features')
-    return features, tasks
+    return [Feature(name, **definition['columns'][name]) for name in names]
 
 
-def model_parameters(model, features, tasks, train, items, environment, dataset):
-    family = ('gbdt.' if model in TREE_MODELS else 'tzrec.') + model
-    params = {'model': family, 'label_columns': ','.join(t.column for t in tasks), 'random_seed': SEED}
-    if model not in TREE_MODELS:
-        params.update(NEURAL_PARAMS)
-        # Cover train categories and, for DSSM, the complete served item catalog.
+def resolve_model(recipe, definition):
+    """Skip missing views and reject malformed configurations before connecting."""
+    override = recipe.get('datasets', {}).get(definition['id'], {})
+    options = {**recipe, **override}
+    view = options['view']
+    if view not in definition['views']:
+        return None
+    kind = recipe['type']
+    if (kind == 'retrieval') != (view == 'recall'):
+        raise ValueError('Only retrieval models use the positive-only recall view')
+
+    features = select_features(definition, view, options)
+    tasks = [Task(t, definition['tasks'][t]['column']) for t in definition['views'][view]['tasks']]
+    params = {**recipe.get('parameters', {}), **override.get('parameters', {})}
+    reserved = {'model', 'random_seed', 'version', 'label_columns', 'user_features', 'item_features'}
+    if params.keys() & reserved:
+        raise ValueError(f'Automatically derived SQLRec parameters: {sorted(params.keys() & reserved)}')
+    if 'numeric_normalizer' in options:
         for feature in features:
-            if feature.type not in ('STRING', 'ARRAY<STRING>'):
-                continue
-            values = train[feature.name]
-            if model == 'dssm' and feature.role == 'item':
-                import pandas as pd
-                values = pd.concat([values, items[feature.name]], ignore_index=True)
-            if feature.type.startswith('ARRAY'):
-                values = values.explode()
-            capacity = max(2, int(values.dropna().nunique()) * 20)
-            params[f'column.{feature.name}.bucket_size'] = min(1 << (capacity - 1).bit_length(), 4_194_304)
-    params.update(MODEL_PARAMS[model])
-    params.update(DATASET_MODEL_PARAMS.get((dataset, model), {}))
-    params['version'] = environment.versions['gbdt' if model in TREE_MODELS else 'tzrec']
-    if model == 'dssm':
-        params['user_features'] = ','.join(f.name for f in features if f.role == 'user')
-        params['item_features'] = ','.join(f.name for f in features if f.role == 'item')
-    if model == 'mmoe':
-        params.update({f'task.{t.column}.type': 'binary' for t in tasks})
-    return params
+            if feature.type in ('FLOAT', 'DOUBLE'):
+                params.setdefault(f'column.{feature.name}.normalizer', options['numeric_normalizer'])
+    if any(not isinstance(k, str) or not isinstance(v, (str, int, float)) for k, v in params.items()):
+        raise ValueError('SQLRec parameters require string keys and scalar values')
+    output = recipe['output']
+    if kind == 'retrieval':
+        if params.get('negative_sampling') == 'pool':
+            params.setdefault('item_id_column', definition['dataset']['item_key'])
+            if params['item_id_column'] not in {f.name for f in features if f.role == 'item'}:
+                raise ValueError('Pool sampling requires item_id_column in the item tower')
+        if set(output) != {'user_embedding', 'item_embedding'}:
+            raise ValueError('Retrieval requires user_embedding and item_embedding outputs')
+        if len(tasks) != 1 or {f.role for f in features} != {'user', 'item'}:
+            raise ValueError('Retrieval requires one task and both user and item features')
+        if type(params.get('output_dim')) is not int or params['output_dim'] <= 0:
+            raise ValueError('Retrieval requires a positive output_dim')
+    elif len(tasks) == 1 and set(output) == {'score'}:
+        output = {tasks[0].id: output['score']}
+    elif set(output) != {task.id for task in tasks}:
+        raise ValueError(f'Output must map each task in {view} to its SQLRec column')
+    return ModelConfig(recipe['name'], kind, recipe['model'], view, features, tasks, output, params)
+
+
+def load_recipes(model, path=None):
+    if path:
+        return [read_recipe(path)]
+    names = MODELS if model == 'all' else [model]
+    return [read_recipe(PACKAGE / 'configs/models' / f'{name}.yaml') for name in names]
 
 
 @dataclass

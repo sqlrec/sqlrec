@@ -9,11 +9,11 @@ from unittest.mock import patch
 
 import pandas as pd
 
-from benchmark.model_quality import config, prepare_criteo
+from benchmark.model_quality import config, datasets
+from benchmark.model_quality.config import load_recipes, resolve_model
 from benchmark.model_quality import __main__ as runner
 from benchmark.model_quality.common import load_split, write_json
-from benchmark.model_quality.data import load_dataset, check_prepared
-from benchmark.model_quality.prepare import preparation_version
+from benchmark.model_quality.data import check_prepared, load_dataset, preparation_version
 
 
 def raw_frame(rows=400):
@@ -43,8 +43,8 @@ class CriteoTest(unittest.TestCase):
     def prepare(self, frame, output):
         frame.to_csv(self.filename, index=False)
         self.definition['preparation']['parameters']['expected_rows'] = len(frame)
-        with patch.object(prepare_criteo, 'load_preparation_config', return_value=(self.definition, {})):
-            return prepare_criteo.prepare(self.raw, output)
+        with patch.object(datasets, 'load_preparation_config', return_value=(self.definition, {})):
+            return datasets.prepare_criteo(self.raw, output)
 
     def test_duplicate_features_stay_together_without_labels_in_split(self):
         frame = raw_frame()
@@ -108,16 +108,15 @@ class CriteoTest(unittest.TestCase):
                 connect.assert_not_called()
 
     def test_supported_models_and_feature_views(self):
-        self.assertEqual(config.applicable_models('criteo1m', 'all'),
+        recipes = load_recipes('all')
+        models = [m for recipe in recipes if (m := resolve_model(recipe, self.definition))]
+        self.assertEqual([m.name for m in models],
                          ['wide_and_deep', 'deepfm', 'rocket_launching', 'catboost', 'lightgbm', 'xgboost'])
-        for model in config.applicable_models('criteo1m', 'all'):
-            features, tasks = config.view_fields(self.definition, model)
-            self.assertEqual(len(features), 13 if model in ('lightgbm', 'xgboost') else 39)
-            self.assertEqual([(t.id, t.column) for t in tasks], [('click', 'label')])
-        for model in ('dssm', 'mmoe'):
-            with self.assertRaisesRegex(ValueError, 'unavailable'):
-                config.applicable_models('criteo1m', model)
-        self.assertEqual(sum(len(config.applicable_models(d, 'all')) for d in config.DATASETS[:3]), 22)
+        for model in models:
+            self.assertEqual(len(model.features), 13 if model.name in ('lightgbm', 'xgboost') else 39)
+            self.assertEqual([(t.id, t.column) for t in model.tasks], [('click', 'label')])
+        self.assertEqual(sum(resolve_model(recipe, config.dataset_definition(d)) is not None
+                             for d in config.DATASETS[:3] for recipe in recipes), 22)
 
 
 if __name__ == '__main__':

@@ -1,0 +1,38 @@
+name: dssm
+type: retrieval
+model: tzrec.dssm
+view: recall
+output:
+  user_embedding: user_tower_emb
+  item_embedding: item_tower_emb
+parameters:
+  embedding_dim: 8
+  batch_size: 64
+  num_workers: 1
+  num_epochs: 1
+  user_hidden_units: "32,16"
+  item_hidden_units: "32,16"
+  output_dim: 16
+  negative_sampling: pool
+  negative_sample_count: 256
+  negative_pool_size: 4096
+
+datasets:
+  movielens100k:
+    parameters:
+      embedding_dim: 16
+      batch_size: 256
+      num_epochs: 3
+      sparse_lr: 0.01
+      user_hidden_units: "64,32"
+      item_hidden_units: "64,32"
+      output_dim: 32
+  kuairand:
+    parameters:
+      embedding_dim: 16
+      batch_size: 256
+      num_epochs: 6
+      sparse_lr: 0.01
+      user_hidden_units: "64,32"
+      item_hidden_units: "64,32"
+      output_dim: 32

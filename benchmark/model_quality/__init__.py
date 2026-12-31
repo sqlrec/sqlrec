@@ -1,1 +1,1 @@
-"""Offline recommendation quality benchmarks, independent of load testing."""
+"""End-to-end model quality benchmarks through SQLRec SQL and REST APIs."""

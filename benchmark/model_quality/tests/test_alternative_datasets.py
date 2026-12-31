@@ -2,7 +2,7 @@
 import unittest
 from pathlib import Path
 import pandas as pd
-from benchmark.model_quality.prepare_movielens import split_ratings
+from benchmark.model_quality.datasets import split_ratings
 
 class AlternativeContracts(unittest.TestCase):
     def test_pair_split_is_order_independent_and_disjoint(self):

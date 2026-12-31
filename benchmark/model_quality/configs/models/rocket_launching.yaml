@@ -1,0 +1,40 @@
+name: rocket_launching
+type: ranking
+model: tzrec.rocket_launching
+view: ranking
+output:
+  score: probs_light
+parameters:
+  embedding_dim: 8
+  batch_size: 64
+  num_workers: 1
+  num_epochs: 1
+  booster_hidden_units: "64,32"
+  light_hidden_units: "32,16"
+
+datasets:
+  movielens100k:
+    include_features: [user_positive_rate, item_positive_rate]
+    parameters:
+      embedding_dim: 16
+      batch_size: 256
+      num_epochs: 6
+      sparse_lr: 0.03
+  kuairec:
+    include_features: [user_positive_rate, item_positive_rate]
+    parameters:
+      embedding_dim: 16
+      batch_size: 256
+      sparse_lr: 0.01
+      column.duration_s.normalizer: method=log10,threshold=1,default=0
+  criteo1m:
+    numeric_normalizer: method=log10,threshold=1,default=0
+    parameters:
+      batch_size: 256
+  kuairand:
+    parameters:
+      batch_size: 256
+      share_hidden_units: "64"
+      booster_hidden_units: "32,16"
+      light_hidden_units: "16"
+      column.duration_s.normalizer: method=log10,threshold=1,default=0

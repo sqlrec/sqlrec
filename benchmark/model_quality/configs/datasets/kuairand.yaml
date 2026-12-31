@@ -11,7 +11,6 @@ source:
     random: log_random_4_22_to_5_08_pure.csv
     items: video_features_basic_pure.csv
 preparation:
-  adapter: benchmark.model_quality.prepare_kuairand
   seed: 123
   primary_task: click
   row_key: row_id
@@ -77,15 +76,6 @@ tasks:
     column: long_view
     type: binary
     description: observed binary long_view
-models:
-  dssm: recall
-  wide_and_deep: ranking
-  deepfm: ranking
-  rocket_launching: ranking
-  catboost: trees
-  lightgbm: trees
-  xgboost: trees
-  mmoe: multitask
 views:
   recall:
     features: [user_id, video_id, tag, author_id, tab]

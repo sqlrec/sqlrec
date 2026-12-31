@@ -9,7 +9,6 @@ source:
   files:
     observations: Criteo_1M_with_nans.csv
 preparation:
-  adapter: benchmark.model_quality.prepare_criteo
   seed: 123
   primary_task: click
   row_key: row_id
@@ -148,13 +147,6 @@ tasks:
     column: label
     type: binary
     description: observed ad click
-models:
-  wide_and_deep: ranking
-  deepfm: ranking
-  rocket_launching: ranking
-  catboost: ranking
-  lightgbm: trees
-  xgboost: trees
 views:
   ranking:
     features:

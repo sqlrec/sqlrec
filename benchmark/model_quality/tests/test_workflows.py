@@ -12,19 +12,23 @@ import numpy as np
 import pandas as pd
 
 from benchmark.model_quality import config
-from benchmark.model_quality import __main__ as runner
+from benchmark.model_quality import __main__ as cli
+from benchmark.model_quality import resources as lifecycle
 from benchmark.model_quality.client import HS2Client, Indeterminate, SQLFailed, SQLResult
 from benchmark.model_quality.common import digest, read_json, write_json
 from benchmark.model_quality.data import (check_prepared, load_dataset, sample, training_identity,
                                          training_table, upload_training_tables)
-from benchmark.model_quality.metrics import ranking_metrics, retrieval_metrics
-from benchmark.model_quality.prepare import preparation_version, prepare_one
-from benchmark.model_quality.prepare_kuairand import prepare
-from benchmark.model_quality.ranking import output_columns, run_ranking
-from benchmark.model_quality.report import write_report
+from benchmark.model_quality.evaluate import ranking_metrics, retrieval_metrics, write_report
+from benchmark.model_quality.prepare import prepare_one
+from benchmark.model_quality.config import load_recipes, resolve_model
+from benchmark.model_quality.predict import predict_queries, predict_ranking, query_inputs
 from benchmark.model_quality.resources import RunResources, Workloads
-from benchmark.model_quality.retrieval import query_inputs, run_retrieval
 from benchmark.model_quality.tests.test_quality import rand_fixture
+
+
+def models_for(dataset, name='all'):
+    definition = config.dataset_definition(dataset)
+    return [model for recipe in load_recipes(name) if (model := resolve_model(recipe, definition))]
 
 
 def environment():
@@ -48,7 +52,7 @@ class PreparedTest(unittest.TestCase):
         self.dataset = load_dataset('kuairand', self.root)
 
     def test_prepared_reuse_and_corruption(self):
-        with patch('benchmark.model_quality.prepare_kuairand.prepare', side_effect=AssertionError('must reuse')):
+        with patch('benchmark.model_quality.datasets.save_dataset', side_effect=AssertionError('must reuse')):
             self.assertEqual(prepare_one('kuairand', self.root), self.prepared)
         path = self.prepared / 'train.parquet'
         path.write_bytes(path.read_bytes() + b'broken')
@@ -93,9 +97,9 @@ class PreparedTest(unittest.TestCase):
     def test_training_positive_only_and_cross_run_reuse(self):
         warehouse = self.training_warehouse()
         with patch('benchmark.model_quality.data.subprocess.run') as upload:
-            name = training_table(self.dataset, 'dssm', warehouse, environment())
+            name = training_table(self.dataset, 'recall', warehouse, environment())
             another_run = load_dataset('kuairand', self.root)
-            self.assertEqual(training_table(another_run, 'dssm', warehouse, environment()), name)
+            self.assertEqual(training_table(another_run, 'recall', warehouse, environment()), name)
             upload_training_tables(self.prepared, warehouse, environment())
             upload.assert_not_called()
         self.assertTrue(all(call.args[0].startswith(('SHOW', 'DESCRIBE', 'SELECT'))
@@ -109,67 +113,71 @@ class PreparedTest(unittest.TestCase):
         warehouse = Mock()
         warehouse.execute.return_value = SQLResult([], [])
         with self.assertRaisesRegex(ValueError, '--upload'):
-            training_table(self.dataset, 'deepfm', warehouse, environment())
+            training_table(self.dataset, 'ranking', warehouse, environment())
         with self.assertRaisesRegex(ValueError, 'schema/location'):
-            training_table(self.dataset, 'deepfm', self.training_warehouse(wrong_location=True), environment())
+            training_table(self.dataset, 'ranking', self.training_warehouse(wrong_location=True), environment())
         changed = copy.deepcopy(self.dataset.manifest)
         changed['fingerprint'] = 'different'
         self.assertNotEqual(training_identity(changed, 'ranking', environment()),
                             training_identity(self.dataset.manifest, 'ranking', environment()))
 
     def test_all_model_views_outputs_and_parameters(self):
-        combinations = sum(len(config.applicable_models(name, 'all')) for name in config.DATASETS)
+        combinations = sum(len(models_for(name)) for name in config.DATASETS)
         self.assertEqual(combinations, 28)
-        for model in config.MODELS:
-            features, tasks = config.view_fields(self.dataset.definition, model)
-            params = config.model_parameters(model, features, tasks, self.dataset.train, self.dataset.items, environment(), self.dataset.name)
+        for model in models_for(self.dataset.name):
+            features = model.features
+            params = model.sql_parameters(self.dataset, environment())
             self.assertNotIn('label', {feature.name for feature in features})
             self.assertEqual(params['random_seed'], 123)
-            if model == 'mmoe':
+            if model.name == 'mmoe':
                 self.assertEqual(params['label_columns'], 'label,long_view')
-                self.assertEqual(output_columns(model, tasks), {'click': 'probs_label', 'long_view': 'probs_long_view'})
-            if model == 'rocket_launching':
-                self.assertEqual(output_columns(model, tasks), {'click': 'probs_light'})
+                self.assertEqual(model.output, {'click': 'probs_label', 'long_view': 'probs_long_view'})
+            if model.name == 'rocket_launching':
+                self.assertEqual(model.output, {'click': 'probs_light'})
 
     def test_catboost_parameters_use_documented_options(self):
         for dataset in config.DATASETS:
             with self.subTest(dataset=dataset):
-                definition = config.dataset_definition(dataset)
-                features, tasks = config.view_fields(definition, 'catboost')
-                params = config.model_parameters('catboost', features, tasks, None, None, environment(), dataset)
+                model, = models_for(dataset, 'catboost')
+                params = model.sql_parameters(None, environment())
                 self.assertEqual(params['cb_iterations'], 100)
                 self.assertEqual(params['cb_depth'], 6)
                 self.assertTrue({'num_iterations', 'max_depth', 'l2_regularization'}.isdisjoint(params))
 
     def test_history_rates_are_opt_in_and_dssm_keeps_original_features(self):
+        enabled = {
+            'movielens100k': {'deepfm', 'rocket_launching', 'catboost', 'xgboost'},
+            'kuairec': {'wide_and_deep', 'deepfm', 'rocket_launching', 'lightgbm'},
+        }
         for dataset in config.DATASETS:
             definition = config.dataset_definition(dataset)
-            for model in config.applicable_models(dataset, 'all'):
-                features, _ = config.view_fields(definition, model)
-                rates = {f.name for f in features} & {'user_positive_rate', 'item_positive_rate'}
-                expected = {'user_positive_rate', 'item_positive_rate'} if (dataset, model) in config.POSITIVE_RATE_MODELS else set()
-                self.assertEqual(rates, expected)
-                if model == 'dssm':
-                    self.assertEqual([f.name for f in features], definition['views']['recall']['features'])
+            for model in models_for(dataset):
+                names = [f.name for f in model.features]
+                rates = {'user_positive_rate', 'item_positive_rate'}
+                self.assertEqual(set(names) & rates, rates if model.name in enabled.get(dataset, set()) else set())
+                if model.kind == 'retrieval':
+                    self.assertEqual(names, definition['views']['recall']['features'])
 
     def test_ranking_public_api_without_saved_predictions(self):
         resources = Mock()
         resources.env, resources.root, resources.name = environment(), self.root / 'ranking', 'mq_rank'
         resources.root.mkdir()
         resources.stage.return_value = nullcontext()
-        resources.train_export.return_value = ['v1_export']
         resources.deploy.return_value = {'scalar': 'mq_rank_scalar'}
         resources.execute.return_value = SQLResult([], [])
         api = Mock()
         api.call.side_effect = lambda name, payload: [dict(row_id=row['row_id'], probs=.4, unused_feature='discard')
                                                      for row in payload['data']['observations']]
-        observations, predictions, _, _ = run_ranking(self.dataset, 'deepfm', 'train', resources, api)
+        model, = models_for('kuairand', 'deepfm')
+        observations, predictions = predict_ranking(self.dataset, model, resources.deploy.return_value, resources, api)
+        metrics = ranking_metrics(observations, predictions, model.tasks, model.output)
+        self.assertTrue(all(set(row) == {'row_id', 'probs'} for row in predictions))
         payload = api.call.call_args.args[1]['data']['observations']
         self.assertTrue(all('label' not in row and 'source' not in row for row in payload))
-        self.assertEqual(len(predictions), len(observations))
+        self.assertEqual(metrics['click']['rows'], len(self.dataset.valid))
         self.assertFalse((resources.root / 'predictions.parquet').exists())
         self.assertFalse((resources.root / 'predictions').exists())
-        self.assertTrue(all(set(row)=={'row_id', 'probs'} for row in predictions))
+        self.assertIn('row_id,\n    probs', resources.publish_api.call_args.args[1][2])
 
     def test_ranking_batch_boundary_and_reordered_responses(self):
         dataset = copy.copy(self.dataset)
@@ -180,14 +188,15 @@ class PreparedTest(unittest.TestCase):
         resources.name = 'mq_batches'
         resources.root.mkdir()
         resources.stage.return_value = nullcontext()
-        resources.train_export.return_value = ['v1_export']
         resources.deploy.return_value = {'scalar': 'mq_batches_scalar'}
         resources.execute.return_value = SQLResult([], [])
         api = Mock()
         api.call.side_effect = lambda name, payload: [dict(row_id=row['row_id'], probs=.4)
                                                      for row in reversed(payload['data']['observations'])]
-        observations, predictions, tasks, outputs = run_ranking(dataset, 'deepfm', 'train', resources, api, save_predictions=True)
-        ranking_metrics(observations, predictions, tasks, outputs)
+        model, = models_for('kuairand', 'deepfm')
+        observations, predictions = predict_ranking(dataset, model, resources.deploy.return_value, resources, api,
+                                                   save_predictions=True)
+        ranking_metrics(observations, predictions, model.tasks, model.output)
         self.assertEqual([len(call.args[1]['data']['observations']) for call in api.call.call_args_list], [512, 512, 1])
         saved = pd.read_parquet(resources.root / 'predictions.parquet')
         self.assertEqual(len(saved), 1025)
@@ -208,20 +217,25 @@ class PreparedTest(unittest.TestCase):
         resources.env, resources.root, resources.name = environment(), self.root / 'retrieval', 'mq_dssm'
         resources.root.mkdir()
         resources.stage.return_value = nullcontext()
-        resources.train_export.return_value = ['v1_export/user', 'v1_export/item']
+        resources.publish_api.side_effect = lambda *args: RunResources.publish_api(resources, *args)
         resources.deploy.return_value = {'user': 'user-service', 'item': 'item-service'}
         resources.execute.return_value = SQLResult([], [])
         api = Mock()
         def call(name, payload, **kwargs):
             if name.endswith('_load_items'):
                 self.assertEqual(kwargs, {'retry': False})
-                return [{'catalog_id': row['catalog_id'], 'item_tower_emb': [0.] * config.DATASET_MODEL_PARAMS[('kuairand', 'dssm')]['output_dim']}
+                return [{'catalog_id': row['catalog_id'], 'item_tower_emb': [0.] * 32}
                         for row in payload['data']['catalog_input']]
             return []
         api.call.side_effect = call
-        with patch('benchmark.model_quality.retrieval.APIClient', return_value=api), patch('benchmark.model_quality.retrieval.IndexAdmin') as index, patch.dict('os.environ', {}, clear=True):
-            queries, responses = run_retrieval(dataset, 'train', resources, api)
-            index.return_value.wait_count.assert_called_once_with('mq_dssm_vectors', 2)
+        model, = models_for('kuairand', 'dssm')
+        queries = query_inputs(dataset)
+        with patch('benchmark.model_quality.predict.APIClient', return_value=api), \
+             patch('benchmark.model_quality.predict.IndexAdmin.provision'), \
+             patch('benchmark.model_quality.predict.IndexAdmin.wait_count') as wait_count, \
+             patch.dict('os.environ', {}, clear=True):
+            metrics = cli.run_model(dataset, model, resources, api, self.training_warehouse(), False)
+            wait_count.assert_called_once_with('mq_dssm_vectors', 2)
         statements = '\n'.join(call.args[0] for call in resources.execute.call_args_list)
         self.assertNotIn('_score', statements)
         self.assertNotIn('popularity', statements)
@@ -242,13 +256,13 @@ class PreparedTest(unittest.TestCase):
         self.assertEqual({row['tab'] for row in inputs}, {'1', '2'})
         self.assertIn('tab', resources.define.call_args.args[2]['user_features'].split(','))
         self.assertEqual(set(queries[0]['allowed']), {'a', 'b'})
-        self.assertEqual(responses, {query['query_id']: [] for query in queries})
+        self.assertEqual(metrics['empty_lists'], len(queries))
         self.assertFalse((resources.root / 'queries.json').exists())
         self.assertFalse((resources.root / 'predictions.parquet').exists())
-        with patch('benchmark.model_quality.retrieval.APIClient', return_value=api), patch('benchmark.model_quality.retrieval.IndexAdmin'):
-            run_retrieval(dataset, 'train', resources, api, save_predictions=True)
+        with patch('benchmark.model_quality.predict.APIClient', return_value=api), patch('benchmark.model_quality.predict.IndexAdmin'):
+            cli.run_model(dataset, model, resources, api, self.training_warehouse(), True)
         saved = pd.read_parquet(resources.root / 'predictions.parquet')
-        self.assertEqual(saved.query_id.tolist(), list(responses))
+        self.assertEqual(saved.query_id.tolist(), [q['query_id'] for q in queries])
         self.assertTrue(saved.item_id.isna().all())
         self.assertFalse((resources.root / 'responded_queries.json').exists())
 
@@ -367,7 +381,8 @@ class ResourceTest(unittest.TestCase):
                 return SQLResult([], [])
 
             resource.client.execute.side_effect = execute
-            self.assertEqual(resource.train_export('training_table', dssm=True),
+            resource.train('training_table')
+            self.assertEqual(resource.export('training_table', 'retrieval'),
                              ['v1_export/user', 'v1_export/item'])
             resource.cleanup()
             self.assertEqual(resource.status, 'released')
@@ -382,7 +397,8 @@ class ResourceTest(unittest.TestCase):
                 'Status:': 'failed' if name.endswith('/item') else 'succeeded',
                 'Checkpoint Type:': 'export' if 'v1_export' in name else 'origin'})
             with self.assertRaisesRegex(Indeterminate, 'export'):
-                resource.train_export('training_table', dssm=True)
+                resource.train('training_table')
+                resource.export('training_table', 'retrieval')
             with self.assertRaisesRegex(Indeterminate, 'Resource release'):
                 resource.cleanup()
             self.assertEqual(resource.operations[0]['status'], 'completed')
@@ -532,17 +548,17 @@ class RunnerTest(unittest.TestCase):
                 resources = Mock(client=client, times={})
                 resources.stage.return_value = nullcontext()
                 resources.cleanup.side_effect = cleanup_failure
-                with patch.object(runner, 'arguments', return_value=args), \
-                     patch.object(runner, 'environment', return_value=env), \
-                     patch.object(runner, 'HS2Client', return_value=client), \
-                     patch.object(runner, 'APIClient', return_value=api), \
-                     patch.object(runner, 'RunResources', return_value=resources), \
-                     patch.object(runner, 'load_dataset', return_value=dataset), \
-                     patch.object(runner, 'training_table', return_value='train'), \
-                     patch.object(runner, 'run_retrieval', side_effect=failure, return_value=([], {})) as predict, \
-                     patch.object(runner, 'retrieval_metrics', return_value={}), \
-                     patch.object(runner.logging, 'basicConfig'), patch.object(runner.logging, 'FileHandler'):
-                    self.assertEqual(runner.main(), code)
+                plan = [(config.dataset_definition('kuairand'), m) for m in models_for('kuairand')]
+                with patch.object(cli, 'arguments', return_value=(args, plan)), \
+                     patch.object(cli, 'environment', return_value=env), \
+                     patch.object(cli, 'HS2Client', return_value=client), \
+                     patch.object(lifecycle, 'HS2Client', return_value=client), \
+                     patch.object(lifecycle, 'APIClient', return_value=api), \
+                     patch.object(lifecycle, 'RunResources', return_value=resources), \
+                     patch.object(cli, 'load_dataset', return_value=dataset), \
+                     patch.object(cli, 'run_model', side_effect=failure, return_value={}) as predict, \
+                     patch.object(cli.logging, 'basicConfig'), patch.object(cli.logging, 'FileHandler'):
+                    self.assertEqual(cli.main(), code)
                 results = read_json(next(Path(directory).glob('*/results.json')))['results']
                 self.assertEqual(results[0]['status'], 'FAILED')
                 self.assertTrue(all(item['status'] == 'NOT_EXECUTED' for item in results[1:]))
@@ -559,10 +575,9 @@ class ReportTest(unittest.TestCase):
     def test_full_matrix_is_29_rows_without_historical_comparison(self):
         results = []
         for dataset in config.DATASETS:
-            for model in config.applicable_models(dataset, 'all'):
-                _, tasks = config.view_fields(config.dataset_definition(dataset), model)
-                results.append(dict(dataset=dataset, model=model, kind='retrieval' if model == 'dssm' else 'ranking',
-                                    tasks=[task.id for task in tasks], candidate_scope='full_catalog', status='NOT_EXECUTED'))
+            for model in models_for(dataset):
+                results.append(dict(dataset=dataset, model=model.name, kind=model.kind,
+                                    tasks=[t.id for t in model.tasks], candidate_scope='full_catalog', status='NOT_EXECUTED'))
         before = copy.deepcopy(results)
         with tempfile.TemporaryDirectory() as directory:
             write_report(directory, results, False)
@@ -592,7 +607,6 @@ class SpeedExecutionTest(unittest.TestCase):
 
     def test_recall_parallelism_preserves_order_empty_results_and_closes_sessions(self):
         import threading
-        from benchmark.model_quality.retrieval import predict_queries
         barrier = threading.Barrier(4)
         clients = []
         threads = set()
@@ -607,7 +621,7 @@ class SpeedExecutionTest(unittest.TestCase):
             clients.append(client)
             return client
         queries = [{'query_id': str(i), 'features': {'query_id': str(i)}, 'seen': []} for i in range(4)]
-        with patch('benchmark.model_quality.retrieval.APIClient', side_effect=make_client):
+        with patch('benchmark.model_quality.predict.APIClient', side_effect=make_client):
             result = predict_queries(queries, [config.Feature('query_id', 'STRING')], False, 'recall', {})
         self.assertEqual(list(result), ['0', '1', '2', '3'])
         self.assertEqual(result['0'], [])
@@ -616,11 +630,10 @@ class SpeedExecutionTest(unittest.TestCase):
             client.close.assert_called_once()
 
     def test_recall_failure_closes_worker_sessions(self):
-        from benchmark.model_quality.retrieval import predict_queries
         client = Mock()
         client.call.side_effect = ValueError('prediction failed')
         queries = [{'query_id': 'q', 'features': {'query_id': 'q'}, 'seen': []}]
-        with patch('benchmark.model_quality.retrieval.APIClient', return_value=client):
+        with patch('benchmark.model_quality.predict.APIClient', return_value=client):
             with self.assertRaisesRegex(ValueError, 'prediction failed'):
                 predict_queries(queries, [config.Feature('query_id', 'STRING')], False, 'recall', {})
         client.close.assert_called_once()

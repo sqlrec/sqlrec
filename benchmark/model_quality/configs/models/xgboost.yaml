@@ -1,0 +1,15 @@
+name: xgboost
+type: ranking
+model: gbdt.xgboost
+view: trees
+output:
+  score: probs
+parameters:
+  objective: binary
+  num_iterations: 100
+  max_depth: 6
+  learning_rate: 0.05
+
+datasets:
+  movielens100k:
+    include_features: [user_positive_rate, item_positive_rate]

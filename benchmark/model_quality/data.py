@@ -1,5 +1,6 @@
 """Versioned prepared data, deterministic samples and reusable training tables."""
 from dataclasses import dataclass, field
+from inspect import getsource
 from pathlib import Path
 import subprocess
 
@@ -9,21 +10,31 @@ import pyarrow as pa
 import pyarrow.parquet as pq
 
 from .common import arrow_type, binary, digest, identifier, literal, load_split, read_json, stable_id
-from .config import EVAL_QUERIES, EVAL_ROWS, SEED, dataset_definition, model_view
+from .config import EVAL_QUERIES, EVAL_ROWS, PACKAGE, SEED, dataset_definition
+
+
+def preparation_version(name):
+    """Changes to one reader should only invalidate that dataset."""
+    from .datasets import DATASET_PREPARERS, split_ratings
+
+    source = getsource(DATASET_PREPARERS[name])
+    if name == 'movielens100k':
+        source += getsource(split_ratings)
+    return stable_id(digest(PACKAGE / 'configs/datasets' / f'{name}.yaml'),
+                     digest(PACKAGE / 'prepare.py'), digest(PACKAGE / 'common.py'), source)[:16]
 
 
 def check_prepared(root, name):
-    from .prepare import preparation_version
     root = Path(root)
     if not (root / 'manifest.json').is_file():
         raise ValueError(f'Missing {name} data; run python -m benchmark.model_quality.prepare --dataset {name}')
     manifest = read_json(root / 'manifest.json')
-    if manifest.get('preparation_version') != preparation_version(name) or manifest.get('max_users') is not None:
+    if manifest.get('preparation_version') != preparation_version(name):
         raise ValueError(f'{name} preparation rules changed; run the prepare command again')
     if manifest.get('dataset_definition') != dataset_definition(name):
         raise ValueError('Prepared dataset definition differs from the current definition')
     required = ['train.parquet']
-    if 'dssm' in manifest['dataset_definition']['models']:
+    if 'recall' in manifest['dataset_definition']['views']:
         required.extend(['items.parquet', 'queries_valid.parquet'])
     required.extend(manifest['splits']['valid'])
     if set(manifest.get('training', {})) != set(manifest['dataset_definition']['views']):
@@ -71,16 +82,16 @@ class Dataset:
         return sample(self.valid, 'row_id', None if self.full_eval else EVAL_ROWS)
 
     def retrieval_sample(self):
-        queries = sample(self.queries, 'query_id', None if self.full_eval else EVAL_QUERIES)
-        observations = self.valid[self.valid.query_id.isin(queries.query_id)]
+        key = self.definition['dataset']['query_key']
+        queries = sample(self.queries, key, None if self.full_eval else EVAL_QUERIES)
+        observations = self.valid[self.valid[key].isin(queries[key])]
         return queries, observations
 
 
 def load_dataset(name, data_root, full_eval=False):
-    from .prepare import preparation_version
     root = Path(data_root) / 'prepared' / name / preparation_version(name)
     manifest = check_prepared(root, name)
-    definition = dataset_definition(name)
+    definition = manifest['dataset_definition']
     train, valid = load_split(root, 'train'), load_split(root, 'valid')
     if train.empty or valid.empty or set(train.row_id) & set(valid.row_id):
         raise ValueError('Empty or overlapping train/valid data')
@@ -88,20 +99,22 @@ def load_dataset(name, data_root, full_eval=False):
         for task in definition['tasks'].values():
             binary(frame[task['column']])
     items, queries = pd.DataFrame(), pd.DataFrame()
-    if 'dssm' in definition['models']:
+    if 'recall' in definition['views']:
+        keys = definition['dataset']
+        user, item, query = keys['user_key'], keys['item_key'], keys['query_key']
         for frame in (train, valid):
-            for key in ('user_id', 'video_id', 'query_id'):
+            for key in (user, item, query):
                 if frame[key].isna().any():
                     raise ValueError(f'Null dataset identity: {key}')
         items = pd.read_parquet(root / 'items.parquet')
-        items = items[items.eligible].sort_values('video_id').reset_index(drop=True)
+        items = items[items.eligible].sort_values(item).reset_index(drop=True)
         queries = pd.read_parquet(root / 'queries_valid.parquet')
-        if items.empty or items.video_id.isna().any() or items.video_id.duplicated().any():
+        if items.empty or items[item].isna().any() or items[item].duplicated().any():
             raise ValueError('Empty/null/duplicate catalog identities')
-        if queries.query_id.isna().any() or queries.query_id.duplicated().any():
+        if queries[query].isna().any() or queries[query].duplicated().any():
             raise ValueError('Null/duplicate query identities')
-        users = queries.set_index('query_id').user_id
-        if not valid.user_id.eq(valid.query_id.map(users)).all():
+        users = queries.set_index(query)[user]
+        if not valid[user].eq(valid[query].map(users)).all():
             raise ValueError('Query identities do not cover valid user bindings')
     return Dataset(name, root, definition, manifest, train, valid, items, queries, full_eval)
 
@@ -165,17 +178,16 @@ def upload_training_tables(root, warehouse, env):
         print(f'Ready training table: {name} ({view})', flush=True)
 
 
-def training_table(dataset, model, warehouse, env):
+def training_table(dataset, view, warehouse, env):
     """Reuse the versioned table, checking each view once per loaded dataset."""
-    view = model_view(model, dataset.definition)
     if view in dataset.training_tables:
         return dataset.training_tables[view]
     if view == 'recall' and dataset.manifest['training'][view]['rows'] < 2:
-        raise ValueError('DSSM requires at least two training positives')
+        raise ValueError('Retrieval requires at least two training positives')
     existing = {str(row[1]) for row in warehouse.execute('SHOW TABLES').rows}
     name, _ = training_identity(dataset.manifest, view, env)
     if name not in existing:
-        raise ValueError(f'Missing training table; run python -m benchmark.model_quality.prepare --dataset {dataset.name} --upload')
+        raise ValueError(f'Missing {view} training table for {dataset.name}; repeat preparation with --upload')
     check_training_table(dataset.manifest, view, warehouse, env)
     dataset.training_tables[view] = name
     return name

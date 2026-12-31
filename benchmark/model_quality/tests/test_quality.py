@@ -10,11 +10,10 @@ from sklearn.metrics import log_loss, roc_auc_score
 from benchmark.model_quality.common import load_split, stable_id
 import pyarrow as pa
 import pyarrow.parquet as pq
-from benchmark.model_quality.metrics import binary_metrics, ranking_metrics
+from benchmark.model_quality.evaluate import binary_metrics, ranking_metrics
 from benchmark.model_quality.config import Task
 from benchmark.model_quality.prepare import past_counts, positive_rates, write_frame
-from benchmark.model_quality.prepare_kuairand import prepare as prepare_rand
-from benchmark.model_quality.prepare_kuairec import prepare as prepare_rec
+from benchmark.model_quality.datasets import prepare_kuairand, prepare_kuairec
 from benchmark.model_quality.config import read_dataset_definition
 
 
@@ -111,13 +110,13 @@ class PreparationTest(unittest.TestCase):
             raw.to_csv(root / 'small_matrix.csv', index=False)
             pd.DataFrame({'video_id': range(30), 'feat': ['[1,2]'] * 30}).to_csv(root / 'item_categories.csv', index=False)
             original = root / 'original'
-            prepare_rec(root, original)
+            prepare_kuairec(root, original)
             train_pairs = set(load_split(original, 'train')[['user_id', 'video_id']].itertuples(index=False, name=None))
             heldout = [pair not in train_pairs for pair in raw[['user_id', 'video_id']].itertuples(index=False, name=None)]
             raw.loc[heldout, 'watch_ratio'] = 100.
             raw.to_csv(root / 'small_matrix.csv', index=False)
             changed = root / 'changed'
-            prepare_rec(root, changed)
+            prepare_kuairec(root, changed)
             pd.testing.assert_frame_equal(load_split(original, 'train'), load_split(changed, 'train'))
             pd.testing.assert_frame_equal(pd.read_parquet(original / 'items.parquet'),
                                           pd.read_parquet(changed / 'items.parquet'))
@@ -133,7 +132,7 @@ class PreparationTest(unittest.TestCase):
             root = Path(directory)
             rand_fixture(root)
             data = root / 'prepared'
-            manifest = prepare_rand(root, data)
+            manifest = prepare_kuairand(root, data)
             train, valid, test = [load_split(data, s) for s in ('train', 'valid', 'test')]
             self.assertLess(train.time_ms.max(), valid.time_ms.min())
             self.assertLess(valid.time_ms.max(), test.time_ms.min())
@@ -142,7 +141,7 @@ class PreparationTest(unittest.TestCase):
             self.assertFalse(pd.read_parquet(data / 'items.parquet').set_index('video_id').loc['c', 'eligible'])
             self.assertAlmostEqual(test.loc[test.user_id == 'u', 'user_positive_count'].iloc[0], np.log1p(1), places=6)
             with self.assertRaises(FileExistsError):
-                prepare_rand(root, data)
+                prepare_kuairand(root, data)
 
     def test_logged_date_boundary_overlap_is_purged(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -152,7 +151,7 @@ class PreparationTest(unittest.TestCase):
             train = pd.read_csv(path)
             extra = train.iloc[:1].assign(time_ms=11)
             pd.concat([train, extra]).to_csv(path, index=False)
-            manifest = prepare_rand(root, root / 'prepared')
+            manifest = prepare_kuairand(root, root / 'prepared')
             self.assertEqual(manifest['temporal_boundary_audit']['purged_train_rows_before_cohort'], 1)
             self.assertLess(load_split(root / 'prepared', 'train').time_ms.max(), 10)
 
@@ -167,7 +166,7 @@ class PreparationTest(unittest.TestCase):
             pd.DataFrame(rows).to_csv(root / 'small_matrix.csv', index=False)
             pd.DataFrame({'video_id': range(100), 'feat': ['[1,2]'] * 100}).to_csv(root / 'item_categories.csv', index=False)
             data = root / 'prepared'
-            manifest = prepare_rec(root, data)
+            manifest = prepare_kuairec(root, data)
             train, valid, test = [load_split(data, s) for s in ('train', 'valid', 'test')]
             self.assertEqual(len(train) + len(valid) + len(test), 299)
             self.assertEqual(manifest['missing_timestamps'], 1)

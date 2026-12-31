@@ -1,14 +1,16 @@
 """Model lifecycle and owned service release. No resume or mutation replay."""
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 from pathlib import Path
 from urllib.parse import urlsplit
 import json
 import logging
 import re
+import signal
 import subprocess
 import time
+import uuid
 
-from .client import HS2Client, Indeterminate
+from .client import APIClient, HS2Client, Indeterminate
 from .common import identifier, literal, write_json
 from .config import Feature
 from .data import fields, options
@@ -129,14 +131,25 @@ class RunResources:
             raise Indeterminate(f'{operation["kind"]} has no public succeeded '
                                 f'{operation["checkpoint_type"]} checkpoint proof')
 
-    def train_export(self, table, dssm=False):
-        exports = ['v1_export/user', 'v1_export/item'] if dssm else ['v1_export']
-        for kind, checkpoints in [('train', ['v1']), ('export', exports)]:
-            self.checkpoint_operation(
-                kind, checkpoints, 'origin' if kind == 'train' else 'export',
-                f"{kind.upper()} MODEL `{self.name}`\nCHECKPOINT = 'v1'\nON `{table}`\n"
-                f'WITH ({options(self.env.train_resources)})')
+    def train(self, table):
+        sql = (f"TRAIN MODEL `{self.name}`\nCHECKPOINT = 'v1'\nON `{table}`\n"
+               f'WITH ({options(self.env.train_resources)})')
+        self.checkpoint_operation('train', ['v1'], 'origin', sql)
+
+    def export(self, table, kind):
+        exports = ['v1_export/user', 'v1_export/item'] if kind == 'retrieval' else ['v1_export']
+        sql = (f"EXPORT MODEL `{self.name}`\nCHECKPOINT = 'v1'\nON `{table}`\n"
+               f'WITH ({options(self.env.train_resources)})')
+        self.checkpoint_operation('export', exports, 'export', sql)
         return exports
+
+    def publish_api(self, function, statements):
+        if any(row[0] == function for row in self.execute('SHOW APIS').rows):
+            raise ValueError('API name already exists')
+        self.execute(f'CREATE OR REPLACE SQL FUNCTION `{function}`')
+        for statement in statements:
+            self.execute(statement)
+        self.execute(f'CREATE OR REPLACE API `{function}`\nWITH `{function}`')
 
     def deploy(self, checkpoints):
         services = {}
@@ -249,3 +262,45 @@ class RunResources:
             self.save()
         if errors:
             raise Indeterminate('Resource release is unproven; stopping this run') from errors[0]
+
+
+def release_services(resources, result):
+    # Preserve the original error if both execution and cleanup failed.
+    try:
+        resources.cleanup()
+    except BaseException as error:
+        result['cleanup_error'] = str(error)
+        resources.status = 'cleanup_failed'
+        resources.save()
+        if 'error' not in result:
+            raise
+    finally:
+        result['stage_seconds'].update(resources.times)
+
+
+@contextmanager
+def model_session(env, directory, result):
+    """Run one model, then release its services even after an interrupt."""
+    start = time.monotonic()
+    client = HS2Client(env.endpoints['sqlrec']).connect()
+    resources = None
+    try:
+        client.execute('SET table.sql-dialect = default')
+        resources = RunResources('mq_' + uuid.uuid4().hex[:20], env, directory, client)
+        with closing(APIClient(env.endpoints['api'])) as api:
+            yield resources, api
+    except BaseException as error:
+        result['error'] = f'{type(error).__name__}: {error}'
+        raise
+    finally:
+        # The first interrupt starts cleanup. A second must not abandon it.
+        previous = {sig: signal.signal(sig, signal.SIG_IGN) for sig in (signal.SIGINT, signal.SIGTERM)}
+        try:
+            if resources:
+                release_services(resources, result)
+        finally:
+            for sig, handler in previous.items():
+                signal.signal(sig, handler)
+            # Cleanup may have reconnected after a broken transport.
+            (resources.client if resources else client).close()
+            result['seconds'] = time.monotonic() - start

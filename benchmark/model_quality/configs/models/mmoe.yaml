@@ -1,0 +1,15 @@
+name: mmoe
+type: ranking
+model: tzrec.mmoe
+view: multitask
+output:
+  click: probs_label
+  long_view: probs_long_view
+parameters:
+  embedding_dim: 8
+  batch_size: 64
+  num_workers: 1
+  num_epochs: 1
+  num_expert: 4
+  expert_hidden_units: "64,32"
+  task_hidden_units: "16"

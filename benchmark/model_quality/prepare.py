@@ -14,12 +14,13 @@ import pyarrow.parquet as pq
 
 from .common import arrow_type, binary, digest, provenance, require_columns, stable_id, write_json
 from .config import DATASETS, PACKAGE, dataset_definition, read_dataset_definition
+from .data import check_prepared, preparation_version
 
 
-def load_preparation_config(path, adapter):
-    config, metadata = read_dataset_definition(path)
-    if config.get('preparation', {}).get('adapter') != adapter:
-        raise ValueError('Dataset configuration does not declare this preparation adapter')
+def load_preparation_config(name):
+    config, metadata = read_dataset_definition(PACKAGE / 'configs/datasets' / f'{name}.yaml')
+    if config['id'] != name:
+        raise ValueError(f'Dataset ID does not match {name}.yaml')
     if 'source' not in config:
         raise ValueError('Raw preparation requires a declared dataset source')
     return config, metadata
@@ -226,21 +227,10 @@ def finish_dataset(output, manifest, config, seed):
     return manifest
 
 
-def preparation_version(name):
-    """One version for these fixed rules, not an experiment/cache framework."""
-    sources = ['prepare.py', 'common.py', dataset_definition(name)['preparation']['adapter'].rsplit('.', 1)[-1] + '.py']
-    return stable_id(digest(PACKAGE / 'configs/datasets' / f'{name}.yaml'),
-                     [digest(PACKAGE / source) for source in sources])[:16]
-
-
 def prepare_one(name, data_root):
     from .common import read_json
     from .download_data import download
-    from .data import check_prepared
-    from .prepare_movielens import prepare as prepare_ml
-    from .prepare_kuairand import prepare as prepare_rand
-    from .prepare_kuairec import prepare as prepare_rec
-    from .prepare_criteo import prepare as prepare_ctr
+    from .datasets import DATASET_PREPARERS
 
     version = preparation_version(name)
     target = Path(data_root) / 'prepared' / name / version
@@ -258,8 +248,7 @@ def prepare_one(name, data_root):
     target.parent.mkdir(parents=True, exist_ok=True)
     staging = Path(tempfile.mkdtemp(prefix='.preparing_', dir=target.parent))
     try:
-        adapters = {'movielens100k': prepare_ml, 'kuairand': prepare_rand, 'kuairec': prepare_rec, 'criteo1m': prepare_ctr}
-        manifest = adapters[name](raw, staging)
+        manifest = DATASET_PREPARERS[name](raw, staging)
         manifest['preparation_version'] = version
         write_json(staging / 'manifest.json', manifest)
         check_prepared(staging, name)
