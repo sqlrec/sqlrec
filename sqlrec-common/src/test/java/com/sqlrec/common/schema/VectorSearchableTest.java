@@ -17,7 +17,6 @@ import java.util.List;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertSame;
-import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
@@ -42,7 +41,7 @@ class VectorSearchableTest {
         List<VectorSearchResult> results = List.of(
                 new VectorSearchResult(new Object[]{"42", 7}, 0.9));
         VectorSearchRequest request = new VectorSearchRequest(
-                new Object[0], List.of(1.0f), "embedding", null, 1);
+                List.of(1.0f), "embedding", BoundFilter.ALL, 1);
         AbstractVectorTable table = new AbstractVectorTable(results);
 
         List<VectorSearchResult> actual = table.searchByEmbedding(request);
@@ -51,7 +50,7 @@ class VectorSearchableTest {
         assertArrayEquals(new Object[]{42L, "7"}, actual.get(0).getRow());
         assertEquals(0.9, actual.get(0).getScore());
         assertSame(request, table.receivedRequest);
-        assertFalse(table.supportsJoinFilter(null, 0, 0));
+        assertThrows(IllegalArgumentException.class, () -> table.validateFilter(null));
         assertMetrics("success", 1, 1);
     }
 
@@ -98,7 +97,7 @@ class VectorSearchableTest {
     }
 
     private static VectorSearchRequest request() {
-        return new VectorSearchRequest(new Object[0], List.of(1.0f), "embedding", null, 1);
+        return new VectorSearchRequest(List.of(1.0f), "embedding", BoundFilter.ALL, 1);
     }
 
     private static class AbstractVectorTable extends AbstractTable implements VectorSearchable {

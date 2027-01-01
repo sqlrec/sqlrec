@@ -50,7 +50,7 @@ public final class OpenSearchTestIndex implements AutoCloseable {
                 {"id":106,"title":"sleeping fox","body":"quiet meadow","lang":"en","category":8,"tags":["forest"],"active":true,"price":100}
                 {"id":107,"title":"red bicycle","body":"city commute","lang":"en","category":8,"tags":["city"],"published":600,"active":false,"price":500}
                 {"id":108,"title":"latest news","body":"city park","lang":"en","category":7,"tags":["city"],"published":900,"active":true,"price":150}
-                {"id":109,"title":"无线耳机","body":"蓝牙耳机","lang":"zh","category":9,"tags":["科技"],"published":800,"active":true,"price":300}
+                {"id":109,"title":"无线耳机","body":"蓝牙耳机","lang":"zh","category":9,"published":800,"active":true,"price":300}
                 """;
         for (String doc : documents.lines().toList()) {
             bulk.append(JSON.writeValueAsString(Map.of("index", Map.of("_id", JSON.readTree(doc).get("id").asText()))))

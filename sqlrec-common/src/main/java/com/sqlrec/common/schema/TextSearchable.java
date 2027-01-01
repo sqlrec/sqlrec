@@ -14,7 +14,7 @@ public interface TextSearchable extends Table {
     String getTableName();
 
     /** Reject unsupported predicates before executing any left row. */
-    void validateJoinFilter(RexNode condition, int leftFieldCount);
+    void validateFilter(RexNode condition);
 
     List<TextSearchResult> searchByTextImpl(TextSearchRequest request);
 

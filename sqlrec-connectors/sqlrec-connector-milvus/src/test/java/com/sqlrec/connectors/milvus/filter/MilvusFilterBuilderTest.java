@@ -2,6 +2,7 @@ package com.sqlrec.connectors.milvus.filter;
 
 import com.google.common.collect.Range;
 import com.google.common.collect.TreeRangeSet;
+import com.sqlrec.common.schema.BoundFilter;
 import com.sqlrec.common.schema.FieldSchema;
 import org.apache.calcite.jdbc.JavaTypeFactoryImpl;
 import org.apache.calcite.rel.type.RelDataType;
@@ -20,6 +21,7 @@ import java.math.BigDecimal;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
+import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -203,60 +205,24 @@ class MilvusFilterBuilderTest {
         assertEquals(expected, MilvusFilterBuilder.buildScanFilter(List.of(condition), fields));
         assertEquals(expected, MilvusFilterBuilder.buildScanFilter(List.of(id, eitherCategory), fields));
         assertEquals("(id == 1 and (category == \"a\" or category == \"b\"))",
-                MilvusFilterBuilder.buildJoinFilter(condition, new Object[0], Arrays.asList("id", "category")));
-    }
-
-    @Test
-    void simplifiesRequestGuardsOnEitherSideOfAndOr() {
-        var flag = rexBuilder.makeInputRef(types.createTypeWithNullability(types.createSqlType(SqlTypeName.BOOLEAN), true), 0);
-        var remote = rexBuilder.makeCall(SqlStdOperatorTable.GREATER_THAN, input(1, SqlTypeName.INTEGER), integer(10));
-        for (var operands : List.of(List.of(flag, remote), List.of(remote, flag))) {
-            var and = rexBuilder.makeCall(SqlStdOperatorTable.AND, operands);
-            var or = rexBuilder.makeCall(SqlStdOperatorTable.OR, operands);
-            for (Boolean value : new Boolean[]{true, false, null}) {
-                var row = new Object[]{value};
-                boolean matches = Boolean.TRUE.equals(value);
-                assertEquals(matches ? "id > 10" : null, MilvusFilterBuilder.buildJoinFilter(and, row, List.of("id")));
-                assertEquals(matches ? "" : "id > 10", MilvusFilterBuilder.buildJoinFilter(or, row, List.of("id")));
-            }
-        }
-    }
-
-    @Test
-    void simplifiesConstantAndNestedRequestBranches() {
-        var first = input(0, SqlTypeName.BOOLEAN);
-        var second = input(1, SqlTypeName.BOOLEAN);
-        var id = input(2, SqlTypeName.INTEGER);
-        var a = rexBuilder.makeCall(SqlStdOperatorTable.GREATER_THAN, id, integer(10));
-        var b = rexBuilder.makeCall(SqlStdOperatorTable.LESS_THAN, id, integer(20));
-        var names = List.of("id");
-        Object[] bothTrue = {true, true};
-        Object[] bothFalse = {false, false};
-        assertEquals("", MilvusFilterBuilder.buildJoinFilter(
-                rexBuilder.makeCall(SqlStdOperatorTable.AND, first, second), bothTrue, names));
-        assertNull(MilvusFilterBuilder.buildJoinFilter(
-                rexBuilder.makeCall(SqlStdOperatorTable.OR, first, second), bothFalse, names));
-
-        var and = rexBuilder.makeCall(SqlStdOperatorTable.AND, rexBuilder.makeCall(SqlStdOperatorTable.OR, first, a), b);
-        var or = rexBuilder.makeCall(SqlStdOperatorTable.OR, rexBuilder.makeCall(SqlStdOperatorTable.AND, first, a), b);
-        assertEquals("id < 20", MilvusFilterBuilder.buildJoinFilter(and, bothTrue, names));
-        assertEquals("id < 20", MilvusFilterBuilder.buildJoinFilter(or, bothFalse, names));
-        assertEquals("(id > 10 and id < 20)", MilvusFilterBuilder.buildJoinFilter(and, bothFalse, names));
-        assertEquals("(id > 10 or id < 20)", MilvusFilterBuilder.buildJoinFilter(or, bothTrue, names));
+                JoinFilterFixture.render(condition, new Object[0], Arrays.asList("id", "category")));
     }
 
     @Test
     void rejectsPartialAndOrJoinFilters() {
         RexNode supported = rexBuilder.makeCall(SqlStdOperatorTable.EQUALS,
                 input(1, SqlTypeName.INTEGER), integer(1));
-        RexNode unsupported = rexBuilder.makeCall(SqlStdOperatorTable.NOT, supported);
+        RexNode unsupported = rexBuilder.makeCall(SqlStdOperatorTable.NOT,
+                rexBuilder.makeCall(SqlStdOperatorTable.EQUALS,
+                        rexBuilder.makeCall(SqlStdOperatorTable.PLUS, input(1, SqlTypeName.INTEGER),
+                                input(1, SqlTypeName.INTEGER)), integer(1)));
 
         for (RexNode condition : Arrays.asList(
                 rexBuilder.makeCall(SqlStdOperatorTable.AND, supported, unsupported),
                 rexBuilder.makeCall(SqlStdOperatorTable.OR, supported, unsupported))) {
-            assertThrows(IllegalArgumentException.class, () -> MilvusFilterBuilder.buildJoinFilter(
+            assertThrows(IllegalArgumentException.class, () -> JoinFilterFixture.render(
                     condition, new Object[]{7}, Collections.singletonList("id")));
-            assertFalse(MilvusFilterBuilder.supportsJoinFilter(condition, 1, 1));
+            assertFalse(JoinFilterFixture.supports(condition, 1, 1));
         }
     }
 
@@ -265,8 +231,8 @@ class MilvusFilterBuilderTest {
         RexNode condition = rexBuilder.makeCall(SqlStdOperatorTable.LESS_THAN,
                 input(0, SqlTypeName.INTEGER), input(1, SqlTypeName.INTEGER));
 
-        assertTrue(MilvusFilterBuilder.supportsJoinFilter(condition, 1, 1));
-        assertEquals("id > 7", MilvusFilterBuilder.buildJoinFilter(
+        assertTrue(JoinFilterFixture.supports(condition, 1, 1));
+        assertEquals("id > 7", JoinFilterFixture.render(
                 condition, new Object[]{7}, Collections.singletonList("id")));
     }
 
@@ -275,8 +241,8 @@ class MilvusFilterBuilderTest {
         RexNode condition = rexBuilder.makeCall(SqlStdOperatorTable.EQUALS,
                 input(1, SqlTypeName.VARCHAR), rexBuilder.makeLiteral("book"));
 
-        assertTrue(MilvusFilterBuilder.supportsJoinFilter(condition, 1, 1));
-        assertEquals("category == \"book\"", MilvusFilterBuilder.buildJoinFilter(
+        assertTrue(JoinFilterFixture.supports(condition, 1, 1));
+        assertEquals("category == \"book\"", JoinFilterFixture.render(
                 condition, new Object[]{42}, Collections.singletonList("category")));
     }
 
@@ -284,15 +250,15 @@ class MilvusFilterBuilderTest {
     void literalOnTheLeftOfJoinComparisonPreservesItsDirection() {
         var rightId = rexBuilder.makeCall(SqlStdOperatorTable.LESS_THAN,
                 integer(7), input(1, SqlTypeName.INTEGER));
-        assertTrue(MilvusFilterBuilder.supportsJoinFilter(rightId, 1, 1));
-        assertEquals("7 < id", MilvusFilterBuilder.buildJoinFilter(rightId, new Object[]{42}, List.of("id")));
+        assertTrue(JoinFilterFixture.supports(rightId, 1, 1));
+        assertEquals("7 < id", JoinFilterFixture.render(rightId, new Object[]{42}, List.of("id")));
 
         for (int index : List.of(0, 2)) { // The left-only field and the first index beyond the right table.
             var invalid = rexBuilder.makeCall(SqlStdOperatorTable.LESS_THAN,
                     integer(7), input(index, SqlTypeName.INTEGER));
-            assertFalse(MilvusFilterBuilder.supportsJoinFilter(invalid, 1, 1));
+            assertFalse(JoinFilterFixture.supports(invalid, 1, 1));
             assertThrows(IllegalArgumentException.class,
-                    () -> MilvusFilterBuilder.buildJoinFilter(invalid, new Object[]{42}, List.of("id")));
+                    () -> JoinFilterFixture.render(invalid, new Object[]{42}, List.of("id")));
         }
     }
 
@@ -304,13 +270,13 @@ class MilvusFilterBuilderTest {
         RexNode sqlNull = rexBuilder.makeNullLiteral(intType);
         Object[] leftRow = {null};
 
-        assertNull(MilvusFilterBuilder.buildJoinFilter(
+        assertNull(JoinFilterFixture.render(
                 rexBuilder.makeCall(SqlStdOperatorTable.EQUALS, right, left), leftRow, List.of("id")));
-        assertNull(MilvusFilterBuilder.buildJoinFilter(
+        assertNull(JoinFilterFixture.render(
                 rexBuilder.makeCall(SqlStdOperatorTable.LESS_THAN, left, right), leftRow, List.of("id")));
-        assertNull(MilvusFilterBuilder.buildJoinFilter(
+        assertNull(JoinFilterFixture.render(
                 rexBuilder.makeCall(SqlStdOperatorTable.NOT_EQUALS, right, sqlNull), leftRow, List.of("id")));
-        assertNull(MilvusFilterBuilder.buildJoinFilter(
+        assertNull(JoinFilterFixture.render(
                 rexBuilder.makeCall(SqlStdOperatorTable.LESS_THAN, sqlNull, right), leftRow, List.of("id")));
     }
 
@@ -327,22 +293,102 @@ class MilvusFilterBuilderTest {
                 rexBuilder.makeCall(SqlStdOperatorTable.AND, idAbove10, idBelow20));
 
         assertEquals("(id > 10 and id < 20)",
-                MilvusFilterBuilder.buildJoinFilter(nested, new Object[]{null}, List.of("id")));
-        assertNull(MilvusFilterBuilder.buildJoinFilter(
+                JoinFilterFixture.render(nested, new Object[]{null}, List.of("id")));
+        assertNull(JoinFilterFixture.render(
                 rexBuilder.makeCall(SqlStdOperatorTable.OR, noMatch, unknown),
                 new Object[]{null}, List.of("id")));
     }
 
     @Test
-    void rejectsLeftOnlyAndComputedJoinPredicates() {
+    void acceptsSingleFieldArithmeticAndRejectsLeftOnlyPredicates() {
         RexNode leftOnly = rexBuilder.makeCall(SqlStdOperatorTable.EQUALS,
                 input(0, SqlTypeName.INTEGER), integer(1));
         RexNode computed = rexBuilder.makeCall(SqlStdOperatorTable.GREATER_THAN,
                 rexBuilder.makeCall(SqlStdOperatorTable.PLUS,
                         input(1, SqlTypeName.INTEGER), integer(1)), integer(2));
 
-        assertFalse(MilvusFilterBuilder.supportsJoinFilter(leftOnly, 1, 1));
-        assertFalse(MilvusFilterBuilder.supportsJoinFilter(computed, 1, 1));
+        assertFalse(JoinFilterFixture.supports(leftOnly, 1, 1));
+        assertTrue(JoinFilterFixture.supports(computed, 1, 1));
+        assertEquals("(id + 1) > 2", JoinFilterFixture.render(computed, new Object[]{7}, List.of("id")));
+    }
+
+    @Test
+    void negatesCompoundPredicatesBeforeResolvingUnknownBranches() {
+        RexNode left = input(0, SqlTypeName.INTEGER);
+        RexNode right = input(1, SqlTypeName.INTEGER);
+        RexNode price = rexBuilder.makeCall(SqlStdOperatorTable.MINUS, right, left);
+        RexNode comparison = rexBuilder.makeCall(SqlStdOperatorTable.LESS_THAN, integer(10), price);
+        RexNode other = rexBuilder.makeCall(SqlStdOperatorTable.EQUALS, right, integer(20));
+        RexNode notAnd = rexBuilder.makeCall(SqlStdOperatorTable.NOT,
+                rexBuilder.makeCall(SqlStdOperatorTable.AND, comparison, other));
+        RexNode notOr = rexBuilder.makeCall(SqlStdOperatorTable.NOT,
+                rexBuilder.makeCall(SqlStdOperatorTable.OR, comparison, other));
+        assertEquals("((price - 5) <= 10 or price != 20)",
+                JoinFilterFixture.render(notAnd, new Object[]{5}, List.of("price")));
+        assertEquals("price != 20", JoinFilterFixture.render(notAnd, new Object[]{null}, List.of("price")));
+        assertNull(JoinFilterFixture.render(notOr, new Object[]{null}, List.of("price")));
+    }
+
+    @Test
+    void negatedLikePreservesNullAndEscapesPatterns() {
+        RexNode like = rexBuilder.makeCall(SqlStdOperatorTable.LIKE,
+                input(1, SqlTypeName.VARCHAR), input(0, SqlTypeName.VARCHAR));
+        RexNode not = rexBuilder.makeCall(SqlStdOperatorTable.NOT, like);
+        assertEquals("(title IS NOT NULL and not (title like \"abc%\"))",
+                JoinFilterFixture.render(not, new Object[]{"abc%"}, List.of("title")));
+        assertNull(JoinFilterFixture.render(not, new Object[]{null}, List.of("title")));
+    }
+
+    @Test
+    void rendersAllSupportedArithmeticWithBoundValuesAndReversedComparisons() {
+        var price = input(0, SqlTypeName.INTEGER);
+        var amount = rexBuilder.makeDynamicParam(price.getType(), 1);
+        var limit = rexBuilder.makeDynamicParam(price.getType(), 0);
+        var operators = Map.of(SqlStdOperatorTable.PLUS, "+", SqlStdOperatorTable.MINUS, "-",
+                SqlStdOperatorTable.MULTIPLY, "*", SqlStdOperatorTable.DIVIDE, "/", SqlStdOperatorTable.MOD, "%");
+        operators.forEach((operator, symbol) -> {
+            var expression = rexBuilder.makeCall(operator, price, amount);
+            var predicate = rexBuilder.makeCall(SqlStdOperatorTable.GREATER_THAN_OR_EQUAL, limit, expression);
+            MilvusFilterBuilder.validateFilter(predicate, 1);
+            assertEquals("(price " + symbol + " 5) <= 100", render(predicate, 100, 5));
+            assertNull(render(predicate, null, 5));
+            assertNull(render(predicate, 100, null));
+        });
+    }
+
+    @Test
+    void rejectsInvalidArithmeticEvenInAnOtherwiseSupportedOrBranch() {
+        var price = input(0, SqlTypeName.INTEGER);
+        var discount = input(1, SqlTypeName.INTEGER);
+        var supported = rexBuilder.makeCall(SqlStdOperatorTable.LESS_THAN, price, integer(100));
+        var discounted = rexBuilder.makeCall(SqlStdOperatorTable.MINUS, price, integer(10));
+        for (var expr : List.of(rexBuilder.makeCall(SqlStdOperatorTable.MINUS, price, discount),
+                rexBuilder.makeCall(SqlStdOperatorTable.MULTIPLY, discounted, integer(2)),
+                rexBuilder.makeCall(SqlStdOperatorTable.MINUS, integer(5), price))) {
+            var invalid = rexBuilder.makeCall(SqlStdOperatorTable.LESS_THAN, expr, integer(50));
+            var predicate = rexBuilder.makeCall(SqlStdOperatorTable.OR, supported, invalid);
+            assertThrows(IllegalArgumentException.class, () -> MilvusFilterBuilder.validateFilter(predicate, 2));
+        }
+    }
+
+    @Test
+    void negatesArrayLengthNullChecksAndBooleanColumnsAsOnePredicate() {
+        var tags = rexBuilder.makeInputRef(types.createArrayType(types.createSqlType(SqlTypeName.VARCHAR), -1), 1);
+        var active = input(2, SqlTypeName.BOOLEAN);
+        var length = rexBuilder.makeCall(SqlStdOperatorTable.CARDINALITY, tags);
+        var limit = rexBuilder.makeDynamicParam(length.getType(), 0);
+        var longer = rexBuilder.makeCall(SqlStdOperatorTable.GREATER_THAN, length, limit);
+        var missing = rexBuilder.makeCall(SqlStdOperatorTable.IS_NULL, tags);
+        var predicate = rexBuilder.makeCall(SqlStdOperatorTable.NOT,
+                rexBuilder.makeCall(SqlStdOperatorTable.OR, longer, missing, active));
+        assertEquals("(ARRAY_LENGTH(tags) <= 2 and tags IS NOT NULL and active == false)", render(predicate, 2));
+        assertNull(render(predicate, (Object) null));
+        assertEquals("(ARRAY_LENGTH(tags) > 2 or tags IS NULL or active == true)",
+                render(rexBuilder.makeCall(SqlStdOperatorTable.NOT, predicate), 2));
+    }
+
+    private String render(RexNode condition, Object... params) {
+        return MilvusFilterBuilder.buildJoinFilter(new BoundFilter(condition, params), List.of("price", "tags", "active"));
     }
 
     private RexInputRef input(int index, SqlTypeName type) {

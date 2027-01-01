@@ -90,16 +90,13 @@ public class MilvusHandler {
             case INDEX_DEFAULT:
                 break;
         }
-        RexNode condition = request.getFilterCondition();
-        if (condition != null) {
+        if (request.getFilter().getCondition() != null) {
             String filterExpression = MilvusFilterBuilder.buildJoinFilter(
-                    condition, request.getLeftRow(), fieldNames);
+                    request.getFilter(), fieldNames);
             if (filterExpression == null) {
                 return Collections.emptyList();
             }
-            if (!filterExpression.isEmpty()) {
-                builder.filter(filterExpression);
-            }
+            builder.filter(filterExpression);
         }
 
         SearchResp searchResp = withClient(client -> client.search(builder.build()));

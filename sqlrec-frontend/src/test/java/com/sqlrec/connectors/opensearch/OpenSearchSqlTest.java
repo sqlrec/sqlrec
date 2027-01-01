@@ -216,6 +216,28 @@ class OpenSearchSqlTest {
             d.lang LIKE '_r'                                | 103
             d.lang LIKE q.lang                              | 101 102 104 106 107
             d.lang NOT LIKE 'e%'                            | 103
+            d.id > d.published                              | 101
+            d.price - d.published >= q.since_ms             | 101
+            (d.price - d.published) * 2 >= 500              | 101
+            (d.price + 50) * 2 >= 700                       | 101 104 107
+            CAST(d.category AS BIGINT) + d.id = 108         | 101
+            LOWER(TRIM(d.lang)) = q.lang                    | 101 102 104 106 107
+            NOT (UPPER(d.lang) = 'EN')                      | 103
+            CHAR_LENGTH(d.title) = 7                        | 101 104
+            COALESCE(d.published, 0) < 200                  | 101 106
+            CASE WHEN d.active THEN d.price ELSE 0 END >= 300 | 101 104
+            (CASE WHEN d.lang IS NOT NULL THEN d.price ELSE CAST(d.lang AS BIGINT) END) + 1 >= 301 | 101 104 107
+            CASE WHEN d.active AND d.published > 100 THEN d.price ELSE 0 END >= 300 | 104
+            CASE WHEN d.active AND d.published > 100 THEN 0 ELSE d.price END = 100 | 106
+            (d.published > 100) IS TRUE                     | 102 103 104 105 107
+            (d.published > 100) IS NOT TRUE                 | 101 106
+            (d.published > 100) IS FALSE                    | 101
+            (d.published > 100) IS NOT FALSE                | 102 103 104 105 106 107
+            CARDINALITY(d.tags) = 0                         | 105
+            CARDINALITY(d.tags) > 1                         | 101 102 103
+            NOT array_contains(d.tags, 'forest')            | 102 104 105 107
+            NOT array_contains_any(d.tags, q.topics)        | 102 104 105 107
+            NOT array_contains_all(d.tags, q.topics)        | 102 103 104 105 106 107
             (d.lang = 'fr' OR d.lang IS NULL) AND d.category = 7 | 103 105
             NOT (d.category = 9 OR d.published < 300)       | 103 105 107
             array_contains(d.tags, 'forest')                | 101 103 106
@@ -234,6 +256,31 @@ class OpenSearchSqlTest {
         assertIds(MATCH + " AND (" + predicate + ")", ids);
         // The same seven documents, selected solely by metadata.
         assertIds("d.id BETWEEN 101 AND 107 AND (" + predicate + ")", ids);
+    }
+
+    @Test
+    void distinguishesMissingAndEmptyDocumentArrays() throws Exception {
+        assertIds("d.tags IS NULL", 109);
+        assertIds("d.tags IS NOT NULL AND CARDINALITY(d.tags) = 0", 105);
+        assertIds("d.id IN (105,109) AND NOT array_contains(d.tags,'city')", 105);
+        assertIds("d.id IN (105,109) AND NOT (CARDINALITY(d.tags) > 0)", 105);
+        for (String predicate : List.of("NOT array_contains_any(d.tags,q.topics)",
+                "array_contains_all(d.tags,q.topics)")) {
+            // Request 2 supplies [], request 6 supplies NULL.
+            assertRows("SELECT q.rid, d.id FROM batch q JOIN docs d ON TRUE "
+                    + "WHERE q.rid IN (2,6) AND d.id IN (105,109) AND " + predicate
+                    + " ORDER BY d.id LIMIT 2", new Object[]{2, 105L});
+        }
+    }
+
+    @Test
+    void computedFiltersPreserveTextScoreAndApplyBeforeTopK() throws Exception {
+        var expected = nativeScores(Map.of("match", Map.of("title", "red fox")));
+        var hits = query("SELECT d.id, text_score(q.words,d.title)" + FROM
+                + "text_match(q.words,d.title) AND LOWER(d.lang) = q.lang AND d.price + 1 > 200 "
+                + "ORDER BY d.id DESC LIMIT 2");
+        assertEquals(List.of(107L, 104L), hits.stream().map(row -> row[0]).toList());
+        for (var hit : hits) assertEquals(expected.get(hit[0]), (Double) hit[1], 1e-6);
     }
 
     @ParameterizedTest(name = "{0} {1}")
@@ -384,6 +431,42 @@ class OpenSearchSqlTest {
                 new Object[]{2L, 102L}, new Object[]{2L, 105L},
                 new Object[]{3L, 107L}, new Object[]{3L, 102L},
                 new Object[]{6L, 102L}, new Object[]{6L, 105L});
+    }
+
+    @Test
+    void sharesComputedKeywordsBetweenMatchingAndScoring() throws Exception {
+        var hits = query("""
+                SELECT q.rid, d.id, text_score(LOWER(TRIM(q.words)), d.title, d.body) AS relevance
+                FROM search_inputs q JOIN docs d ON TRUE
+                WHERE text_match(LOWER(TRIM(q.words)), d.title, d.body)
+                  AND (q.category_id = 0 OR d.category = CAST(q.category_id AS INT))
+                  AND (q.min_price <= 0 OR d.price >= (q.min_price + 10) * 2)
+                  AND d.published >= q.now_ms - q.days * 86400000
+                ORDER BY d.published DESC NULLS LAST, d.id LIMIT 2
+                """);
+        assertEquals(List.of(List.of(1L, 107L), List.of(1L, 102L), List.of(2L, 103L),
+                        List.of(3L, 102L), List.of(3L, 104L), List.of(4L, 107L), List.of(4L, 104L),
+                        List.of(5L, 107L), List.of(5L, 102L)),
+                hits.stream().map(row -> List.of(row[0], row[1])).toList());
+        var fields = List.of("title", "body");
+        var redFox = nativeScores(Map.of("multi_match", Map.of("query", "red fox", "fields", fields)));
+        var blue = nativeScores(Map.of("multi_match", Map.of("query", "blue", "fields", fields)));
+        for (var hit : hits) {
+            var scores = hit[0].equals(3L) ? blue : redFox;
+            String message = "request " + hit[0] + ", document " + hit[1];
+            assertTrue(scores.containsKey(hit[1]), message);
+            assertEquals(scores.get(hit[1]), (Double) hit[2], 1e-6, message);
+        }
+    }
+
+    @Test
+    void computesStringGuardsAndPatternsFromRequests() throws Exception {
+        assertRows("""
+                SELECT q.rid, d.id FROM search_inputs q JOIN docs d ON TRUE
+                WHERE q.lang = '' OR d.lang LIKE '%' || LOWER(TRIM(q.lang)) || '%'
+                ORDER BY d.id DESC LIMIT 1
+                """, new Object[]{1L, 109L}, new Object[]{2L, 108L}, new Object[]{3L, 103L},
+                new Object[]{4L, 108L}, new Object[]{5L, 103L});
     }
 
     @Test
@@ -539,10 +622,9 @@ class OpenSearchSqlTest {
             text_match(q.words,d.title) AND text_score(q.words,d.title) > 0.2 ORDER BY d.id LIMIT 2 | Unsupported OpenSearch
             text_match(q.words,d.title) AND text_score(q.words,d.title) <= 1 ORDER BY d.id LIMIT 2 | non-negative constant
             text_match(q.words,d.title) AND text_score(q.words,d.title) >= d.category ORDER BY d.id LIMIT 2 | numeric request
-            text_match(q.words,d.title) AND d.id > d.published ORDER BY d.id LIMIT 2 | Unsupported OpenSearch
             text_match(q.words,d.title) OR d.active ORDER BY d.id LIMIT 2 | positive text_match
             q.words IS NULL OR text_match(q.words,d.title) ORDER BY d.id LIMIT 2 | positive text_match
-            q.lang IS NULL OR char_length(d.lang) > 1 ORDER BY d.id LIMIT 2 | Unsupported OpenSearch
+            q.lang IS NULL OR SUBSTRING(d.lang FROM 1 FOR 1) = 'f' ORDER BY d.id LIMIT 2 | Unsupported OpenSearch
             text_match(q.words,d.title) ORDER BY q.rid LIMIT 2 | Order text results by
             text_match(q.words,d.title) ORDER BY d.id LIMIT 2 OFFSET 1 | only supports OFFSET 0
             text_match(q.words,d.title) LIMIT 2 | requires ORDER BY
@@ -551,9 +633,7 @@ class OpenSearchSqlTest {
             text_match(q.words,d.title) AND text_match_phrase(q.words,d.title) ORDER BY text_score(q.words,d.title) LIMIT 2 | Ambiguous text match
             text_match(q.words,d.title,d.body) AND text_score(q.words,d.title) >= 1 ORDER BY text_score(q.words,d.body) LIMIT 2 | single text_score
             text_match(q.words,d.title) AND text_score(q.words,d.title) >= -1 ORDER BY d.id LIMIT 2 | non-negative constant
-            text_match(q.words,d.title) AND char_length(d.lang) > 1 ORDER BY d.id LIMIT 2 | Unsupported OpenSearch
-            text_match(q.words,d.title) AND NOT array_contains(d.tags,'city') ORDER BY d.id LIMIT 2 | Unsupported OpenSearch
-            text_match(q.words,d.title) AND d.tags IS NULL ORDER BY d.id LIMIT 2 | Unsupported OpenSearch
+            text_match(q.words,d.title) AND CHAR_LENGTH(SUBSTRING(d.title FROM 2)) > 1 ORDER BY d.id LIMIT 2 | Unsupported OpenSearch
             """)
     void rejectsUnsupportedQueriesDuringPlanning(String clause, String message) {
         var error = assertThrows(RuntimeException.class, () -> compile("SELECT d.id" + FROM + clause));

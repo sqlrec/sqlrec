@@ -60,6 +60,8 @@ public int getPrimaryKeyIndex();
 public interface VectorSearchable extends org.apache.calcite.schema.Table {
     String getTableName();
 
+    void validateFilter(RexNode condition);
+
     List<VectorSearchResult> searchByEmbeddingImpl(
         VectorSearchRequest request
     );
@@ -75,12 +77,22 @@ OpenSearch 表继承 `SqlRecKvTable` 处理主键查询，并实现 `TextSearcha
 ```java
 public interface TextSearchable extends org.apache.calcite.schema.Table {
     String getTableName();
-    void validateJoinFilter(RexNode condition, int leftFieldCount);
+    void validateFilter(RexNode condition);
     List<TextSearchResult> searchByTextImpl(TextSearchRequest request);
 }
 ```
 
-`validateJoinFilter` 在规划阶段检查条件能否完整下推。`TextSearchRequest` 对应一条左表记录，包含左行、过滤条件、评分表达式、排序、最低分和 Top K。先过滤再取 Top K，按请求指定的顺序返回文档。每个 `TextSearchResult` 包含按表结构排列的行和按 `getScores()` 顺序排列的分数。
+`TextSearchRequest` 对应一条请求，包含过滤条件、评分表达式、排序、最低分和 Top K。先过滤再取 Top K，按请求指定的顺序返回文档。每个 `TextSearchResult` 包含按表结构排列的行和按 `getScores()` 顺序排列的分数。
+
+### 绑定检索参数
+
+文本和向量检索共用 `validateFilter(RexNode condition)`。规划阶段要检查所有分支，遇到无法下推的条件应抛出 `IllegalArgumentException`。向量表的默认实现拒绝带过滤条件的检索。
+
+迁移已有连接器时，用 `request.getFilter()` 取得 `BoundFilter`。原来的 `getLeftRow()` 和 `getFilterCondition()` 已移除。SQLRec 计算仅依赖请求的表达式，并按每条请求化简布尔条件。
+
+- `filter.getCondition()` 为 `null` 时无需过滤。
+- `RexInputRef` 从 0 开始直接引用右表字段，不再减去左表列数。
+- `RexDynamicParam` 和常量通过 `filter.value(node)` 取值，文本评分和过滤使用同一组参数。数组保持为列表。
 
 ## 实现步骤
 

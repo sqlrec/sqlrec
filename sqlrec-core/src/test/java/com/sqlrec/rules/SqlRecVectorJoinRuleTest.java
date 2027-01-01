@@ -1,6 +1,7 @@
 package com.sqlrec.rules;
 
 import com.sqlrec.common.config.Consts;
+import com.sqlrec.common.schema.BoundFilter;
 import com.sqlrec.common.schema.SqlRecKvTable;
 import com.sqlrec.common.schema.SqlRecTable;
 import com.sqlrec.common.schema.VectorSearchRequest;
@@ -17,10 +18,14 @@ import org.apache.calcite.linq4j.Enumerable;
 import org.apache.calcite.linq4j.Linq4j;
 import org.apache.calcite.rel.type.RelDataType;
 import org.apache.calcite.rel.type.RelDataTypeFactory;
+import org.apache.calcite.rex.RexCall;
+import org.apache.calcite.rex.RexDynamicParam;
+import org.apache.calcite.rex.RexInputRef;
 import org.apache.calcite.rex.RexNode;
 import org.apache.calcite.schema.ScannableTable;
 import org.apache.calcite.schema.Table;
 import org.apache.calcite.schema.impl.AbstractSchema;
+import org.apache.calcite.sql.SqlKind;
 import org.apache.calcite.sql.SqlNode;
 import org.apache.calcite.sql.type.SqlTypeName;
 import org.apache.commons.lang3.exception.ExceptionUtils;
@@ -40,7 +45,9 @@ import java.util.Set;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -86,14 +93,60 @@ public class SqlRecVectorJoinRuleTest {
         assertEquals(0, vectorTable.scanCount);
         assertEquals(2, vectorTable.requests.size());
         assertEquals(2, vectorTable.requests.get(0).getTopK());
-        assertEquals(4, rows.size());
-        assertArrayEquals(new Object[]{1, 101, "book", 0.9d}, rows.get(0));
-        assertArrayEquals(new Object[]{2, 202, "movie", 0.8d}, rows.get(3));
+        assertCategoryRows(rows);
+        assertEquals("book", boundCategory(vectorTable.requests.get(0)));
+        assertEquals("movie", boundCategory(vectorTable.requests.get(1)));
+    }
 
-        assertEquals("book", vectorTable.requests.get(0).getLeftRow()[1]);
-        assertEquals("movie", vectorTable.requests.get(1).getLeftRow()[1]);
-        assertTrue(vectorTable.requests.stream()
-                .allMatch(request -> request.getFilterCondition() != null));
+    private static void assertCategoryRows(List<Object[]> rows) {
+        assertEquals(4, rows.size());
+        assertArrayEquals(new Object[]{1, 101, "book", .9d}, rows.get(0));
+        assertArrayEquals(new Object[]{1, 102, "book", .8d}, rows.get(1));
+        assertArrayEquals(new Object[]{2, 201, "movie", .9d}, rows.get(2));
+        assertArrayEquals(new Object[]{2, 202, "movie", .8d}, rows.get(3));
+    }
+
+    @Test
+    void computesRequestExpressionsWithoutLeakingProjectionColumns() throws Exception {
+        var plan = compile("""
+                SELECT q.id, d.id AS item_id, q.category, ip(q.embedding, d.embedding) AS similarity
+                FROM left_table q JOIN vector_table d ON TRUE
+                WHERE (q.id = 1 OR d.category = LOWER(TRIM(q.category)))
+                  AND d.id >= (q.id + 1) * 10
+                ORDER BY similarity DESC LIMIT 2
+                """);
+        var rows = plan.bind(new ExecuteContextImpl(schema)).toList();
+        assertEquals(2, vectorTable.requests.size());
+        assertCategoryRows(rows);
+        var first = vectorTable.requests.getFirst().getFilter();
+        assertEquals(20, boundValue(first, first.getCondition(), SqlKind.GREATER_THAN_OR_EQUAL, 0));
+        var second = vectorTable.requests.getLast().getFilter();
+        var and = assertInstanceOf(RexCall.class, second.getCondition());
+        assertEquals(SqlKind.AND, and.getKind());
+        assertEquals(2, and.getOperands().size());
+        var category = and.getOperands().stream().filter(term -> term.isA(SqlKind.EQUALS))
+                .findFirst().orElseThrow();
+        var minimum = and.getOperands().stream().filter(term -> term.isA(SqlKind.GREATER_THAN_OR_EQUAL))
+                .findFirst().orElseThrow();
+        assertEquals("movie", boundValue(second, category, SqlKind.EQUALS, 1));
+        assertEquals(30, boundValue(second, minimum, SqlKind.GREATER_THAN_OR_EQUAL, 0));
+    }
+
+    @Test
+    void optionalCategoryGuardCanRemoveTheEntireVectorFilterForOneRequest() throws Exception {
+        var plan = compile("""
+                SELECT q.id, d.id AS item_id, ip(q.embedding, d.embedding) AS similarity
+                FROM left_table q JOIN vector_table d ON TRUE
+                WHERE q.category = 'book' OR d.category = q.category
+                ORDER BY similarity DESC LIMIT 2
+                """);
+        var rows = plan.bind(new ExecuteContextImpl(schema)).toList();
+        assertEquals(4, rows.size());
+        assertEquals(2, vectorTable.requests.size());
+        assertNull(vectorTable.requests.getFirst().getFilter().getCondition());
+        var second = vectorTable.requests.getLast();
+        assertEquals("movie", boundCategory(second));
+        assertEquals(0, vectorTable.scanCount);
     }
 
     @Test
@@ -142,7 +195,7 @@ public class SqlRecVectorJoinRuleTest {
         assertEquals(0, vectorTable.scanCount);
         assertEquals(2, vectorTable.requests.size());
         assertTrue(vectorTable.requests.stream()
-                .allMatch(request -> request.getFilterCondition() == null));
+                .allMatch(request -> request.getFilter().getCondition() == null));
         assertEquals(4, rows.size());
         assertArrayEquals(new Object[]{1, 101, 0.9d}, rows.get(0));
         assertArrayEquals(new Object[]{2, 202, 0.8d}, rows.get(3));
@@ -165,8 +218,7 @@ public class SqlRecVectorJoinRuleTest {
         assertTrue(bindable.getPhysicalPlan().contains("EnumerableCalc"));
         assertEquals(0, vectorTable.scanCount);
         assertEquals(1, vectorTable.requests.size());
-        assertEquals(2, vectorTable.requests.get(0).getLeftRow()[0]);
-        assertNotNull(vectorTable.requests.get(0).getFilterCondition());
+        assertEquals("movie", boundCategory(vectorTable.requests.get(0)));
         assertEquals(2, rows.size());
         assertArrayEquals(new Object[]{2, 201, "movie", 0.9d}, rows.get(0));
         assertArrayEquals(new Object[]{2, 202, "movie", 0.8d}, rows.get(1));
@@ -184,6 +236,21 @@ public class SqlRecVectorJoinRuleTest {
 
         assertFalse(bindable.getPhysicalPlan().contains("SqlrecEnumerableVectorLookupJoin"));
         assertTrue(bindable.getPhysicalPlan().contains("SqlrecEnumerableKvJoin"));
+    }
+
+    private static Object boundCategory(VectorSearchRequest request) {
+        var filter = request.getFilter();
+        return boundValue(filter, filter.getCondition(), SqlKind.EQUALS, 1);
+    }
+
+    private static Object boundValue(BoundFilter filter, RexNode term, SqlKind kind, int fieldIndex) {
+        var comparison = assertInstanceOf(RexCall.class, term);
+        assertEquals(kind, comparison.getKind());
+        var operands = comparison.getOperands();
+        assertEquals(2, operands.size());
+        int field = kind == SqlKind.EQUALS && operands.getFirst() instanceof RexDynamicParam ? 1 : 0;
+        assertEquals(fieldIndex, assertInstanceOf(RexInputRef.class, operands.get(field)).getIndex());
+        return filter.value(assertInstanceOf(RexDynamicParam.class, operands.get(1 - field)));
     }
 
     private BindableInterface compile(String sql) throws Exception {
@@ -235,8 +302,8 @@ public class SqlRecVectorJoinRuleTest {
         @Override
         public List<VectorSearchResult> searchByEmbeddingImpl(VectorSearchRequest request) {
             requests.add(request);
-            int leftId = ((Number) request.getLeftRow()[0]).intValue();
-            String category = String.valueOf(request.getLeftRow()[1]);
+            int leftId = request.getEmbedding().getFirst() < 0.2f ? 1 : 2;
+            String category = leftId == 1 ? "book" : "movie";
             return Arrays.asList(
                     new VectorSearchResult(
                             new Object[]{
@@ -255,9 +322,8 @@ public class SqlRecVectorJoinRuleTest {
         }
 
         @Override
-        public boolean supportsJoinFilter(
-                RexNode condition, int leftFieldCount, int rightFieldCount) {
-            return true;
+        public void validateFilter(RexNode condition) {
+            assertNotNull(condition);
         }
 
         @Override

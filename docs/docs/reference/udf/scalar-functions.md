@@ -281,9 +281,21 @@ Milvus 向量召回每条左表记录独立取 Top K。只允许一个排序表�
 
 ---
 
+### 文本和向量检索的请求参数
+
+SQLRec 按请求行计算只依赖左表的确定性表达式，再将筛选条件下推到连接器。例如，分类编号为 0 时跳过分类过滤，预算为空时跳过价格过滤。
+
+```sql
+WHERE (q.category_id = 0 OR d.category_id = q.category_id)
+  AND (q.budget IS NULL OR d.price <= q.budget + q.coupon)
+  AND d.published >= q.now_ms - q.days * 86400000
+```
+
+特殊值由 SQL 显式指定。若 NULL 也表示全部分类，可写成 `COALESCE(q.category_id, 0) = 0`。涉及右表字段的运算仍须由连接器支持。分数阈值沿用各检索函数的限制。
+
 ### 文本检索函数 {#text-search}
 
-这四个函数用于 [OpenSearch 表](../connectors/builtin-connectors.md#opensearch)的文本检索 Join。第一个参数是左表字符串列或字符串常量，后面至少指定一个右表字符串列。
+这四个函数用于 [OpenSearch 表](../connectors/builtin-connectors.md#opensearch)的文本检索 Join。第一个参数可以是字符串常量、左表字符串列或请求侧字符串表达式，如 `LOWER(TRIM(q.words))`。后面至少指定一个右表字符串列。
 
 | 调用 | 返回类型 | 含义 |
 | --- | --- | --- |

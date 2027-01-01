@@ -48,14 +48,14 @@ public final class OpenSearchCalciteTable extends SqlRecKvTable implements TextS
     }
 
     @Override
-    public void validateJoinFilter(RexNode condition, int leftFieldCount) {
+    public void validateFilter(RexNode condition) {
         // Run the same translator with unbound parameters, without contacting the index.
-        new OpenSearchQueryBuilder(fields, new Object[leftFieldCount]).validateFilter(condition);
+        new OpenSearchQueryBuilder(fields, null).validateFilter(condition);
     }
 
     @Override
     public List<TextSearchResult> searchByTextImpl(TextSearchRequest request) {
-        var body = new OpenSearchQueryBuilder(fields, request.getLeftRow()).build(request);
+        var body = new OpenSearchQueryBuilder(fields, request.getFilter()).build(request);
         return body.isEmpty() ? List.of() : client.search(body, request.getScores().size());
     }
 

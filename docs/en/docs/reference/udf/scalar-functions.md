@@ -281,9 +281,21 @@ Milvus filters candidates before Top K. Filters include comparisons, `IN`, `NOT 
 
 ---
 
+### Request parameters in text and vector lookups
+
+SQLRec evaluates deterministic expressions that depend only on the request before pushing filters to the connector. This example skips the category filter for category ID 0 and the price filter for a NULL budget.
+
+```sql
+WHERE (q.category_id = 0 OR d.category_id = q.category_id)
+  AND (q.budget IS NULL OR d.price <= q.budget + q.coupon)
+  AND d.published >= q.now_ms - q.days * 86400000
+```
+
+The SQL defines the special values. Use `COALESCE(q.category_id, 0) = 0` if NULL also means all categories. Operations on right-table fields still require connector support. Score thresholds retain their existing restrictions.
+
 ### Text search functions {#text-search}
 
-Use these functions in a text search join with an [OpenSearch table](../connectors/builtin-connectors.md#opensearch). Pass a string column from the left input or a string literal, followed by one or more string columns from the right table.
+Use these functions in a text search join with an [OpenSearch table](../connectors/builtin-connectors.md#opensearch). Pass a string literal, a left column or a request expression such as `LOWER(TRIM(q.words))`, followed by one or more string columns from the right table.
 
 | Call | Returns | Meaning |
 | --- | --- | --- |

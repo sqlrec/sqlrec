@@ -11,7 +11,6 @@ import org.apache.calcite.jdbc.CalciteSchema;
 import org.apache.calcite.linq4j.Enumerable;
 import org.apache.calcite.linq4j.Linq4j;
 import org.apache.calcite.rel.RelFieldCollation;
-import org.apache.calcite.rex.RexNode;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 
@@ -64,7 +63,7 @@ class RecallRatioTest {
         when(text.getTableName()).thenReturn("items");
         when(vector.getTableName()).thenReturn("items");
         assertThrows(IllegalArgumentException.class, () -> TextJoinExecutor.execute(
-                Linq4j.emptyEnumerable(), text, 1, mock(RexNode.class), List.of(),
+                Linq4j.emptyEnumerable(), text, 1, LookupFilterPlan.EMPTY,
                 List.of(new RelFieldCollation(0)), List.of(), 0, context));
         assertThrows(IllegalArgumentException.class, () -> VectorJoinExecutor.execute(
                 Linq4j.emptyEnumerable(), vector, null, 0, "embedding", -1, context));
@@ -144,7 +143,7 @@ class RecallRatioTest {
 
     private Enumerable<Object[]> textLookup(TextSearchable table) {
         return TextJoinExecutor.execute(Linq4j.asEnumerable(List.of("book", "music")), table, 1,
-                mock(RexNode.class), List.of(), List.of(new RelFieldCollation(0)), List.of(), 10, context);
+                LookupFilterPlan.EMPTY, List.of(new RelFieldCollation(0)), List.of(), 10, context);
     }
 
     private Enumerable<Object[]> vectorLookup(VectorSearchable table) {

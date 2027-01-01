@@ -1,11 +1,13 @@
 package com.sqlrec.connectors.milvus.filter;
 
 import com.google.common.collect.Range;
+import com.sqlrec.common.schema.BoundFilter;
 import com.sqlrec.common.schema.FieldSchema;
 import com.sqlrec.common.utils.FilterUtils;
 import org.apache.calcite.jdbc.JavaTypeFactoryImpl;
 import org.apache.calcite.rex.RexBuilder;
 import org.apache.calcite.rex.RexCall;
+import org.apache.calcite.rex.RexDynamicParam;
 import org.apache.calcite.rex.RexInputRef;
 import org.apache.calcite.rex.RexLiteral;
 import org.apache.calcite.rex.RexNode;
@@ -21,6 +23,7 @@ import java.util.Arrays;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.function.Function;
@@ -197,80 +200,63 @@ public final class MilvusFilterBuilder {
         return scanConstant(node);
     }
 
-    /**
-     * Resolves a supplied vector filter against the current left row.
-     * Null means no candidate can match. An empty string means no filter is needed.
-     * Unsupported predicates throw instead of producing a partial filter.
-     */
-    public static String buildJoinFilter(
-            RexNode condition, Object[] leftRow, List<String> rightFieldNames) {
-        int leftSize = leftRow == null ? 0 : leftRow.length;
-        if (!supportsJoinFilter(condition, leftSize, rightFieldNames.size())) {
-            throw new IllegalArgumentException("Unsupported Milvus vector filter: " + condition);
-        }
-        rightFieldNames.forEach(MilvusFilterBuilder::identifier);
-        return renderJoinFilter(condition, leftRow, leftSize, rightFieldNames);
+    /** A null result means no candidate can match the bound filter. */
+    public static String buildJoinFilter(BoundFilter filter, List<String> rightFields) {
+        validateFilter(filter.getCondition(), rightFields.size());
+        rightFields.forEach(MilvusFilterBuilder::identifier);
+        return renderJoinFilter(filter.getCondition(), filter, rightFields, false);
     }
 
-    private static String renderJoinFilter(
-            RexNode node, Object[] leftRow, int leftSize, List<String> rightFields) {
-        var request = FilterUtils.requestPredicate(node, leftSize);
-        if (request != null) return Boolean.TRUE.equals(request.apply(leftRow)) ? "" : null;
+    // Push NOT down before dropping UNKNOWN branches. NOT (NULL AND x) can still match when x is false.
+    private static String renderJoinFilter(RexNode node, BoundFilter filter, List<String> fields, boolean negated) {
         if (node instanceof RexInputRef) {
-            return joinOperand(node, leftRow, leftSize, rightFields) + " == true";
+            return joinOperand(node, filter, fields) + (negated ? " == false" : " == true");
         }
         RexCall call = (RexCall) node;
+        List<RexNode> args = call.getOperands();
+        RexNode first = args.get(0);
+        if (call.isA(SqlKind.NOT)) return renderJoinFilter(first, filter, fields, !negated);
         if (call.isA(SqlKind.AND) || call.isA(SqlKind.OR)) {
-            boolean and = call.isA(SqlKind.AND);
+            boolean and = call.isA(SqlKind.AND) != negated;
             List<String> expressions = new ArrayList<>();
-            for (RexNode operand : call.getOperands()) {
-                String expression = renderJoinFilter(operand, leftRow, leftSize, rightFields);
-                // WHERE accepts only TRUE. An UNKNOWN branch cannot help an OR,
-                // and an AND containing it can never match.
+            for (RexNode operand : args) {
+                String expression = renderJoinFilter(operand, filter, fields, negated);
                 if (expression == null) {
                     if (and) return null;
-                } else if (expression.isEmpty()) {
-                    if (!and) return "";
                 } else {
                     expressions.add(expression);
                 }
             }
-            if (expressions.isEmpty()) {
-                return and ? "" : null;
-            }
-            if (expressions.size() == 1) {
-                return expressions.get(0);
-            }
+            if (expressions.isEmpty()) return null;
+            if (expressions.size() == 1) return expressions.get(0);
             return parenthesize(String.join(and ? " and " : " or ", expressions));
         }
-        RexNode first = call.getOperands().get(0);
         if (call.isA(SqlKind.IS_NULL) || call.isA(SqlKind.IS_NOT_NULL)) {
-            return joinOperand(first, leftRow, leftSize, rightFields)
-                    + (call.isA(SqlKind.IS_NULL) ? " IS NULL" : " IS NOT NULL");
-        }
-        if (call.isA(SqlKind.NOT)) {
-            if (first instanceof RexInputRef) {
-                return joinOperand(first, leftRow, leftSize, rightFields) + " == false";
-            }
-            return renderMembership((RexCall) first, leftRow, leftSize, rightFields, true);
+            return joinOperand(first, filter, fields)
+                    + (call.isA(SqlKind.IS_NULL) != negated ? " IS NULL" : " IS NOT NULL");
         }
         if (isArrayOperator(call.getOperator().getName())) {
-            if (isRightField(first, leftSize, rightFields.size())) {
-                return renderJoinArray(call, leftRow, leftSize, rightFields);
-            }
-            return renderMembership(call, leftRow, leftSize, rightFields, false);
+            if (!(first instanceof RexInputRef)) return renderMembership(call, filter, fields, negated);
+            return renderJoinArray(call, filter, fields, negated);
         }
-        RexNode second = call.getOperands().get(1);
-        String op = call.isA(SqlKind.LIKE) ? "like" : operator(call.getOperator().getName());
-        String firstSql = joinOperand(first, leftRow, leftSize, rightFields);
-        String secondSql = joinOperand(second, leftRow, leftSize, rightFields);
-        if (firstSql == null || secondSql == null) {
-            return null;
+        RexNode second = args.get(1);
+        String left = joinOperand(first, filter, fields);
+        String right = joinOperand(second, filter, fields);
+        if (left == null || right == null) return null;
+        if (call.isA(SqlKind.LIKE)) {
+            boolean notLike = "NOT LIKE".equalsIgnoreCase(call.getOperator().getName());
+            return negateIfNeeded(left, left + " like " + right, negated != notLike);
         }
-        if (first instanceof RexInputRef && ((RexInputRef) first).getIndex() < leftSize) {
-            return secondSql + " " + reverse(op) + " " + firstSql;
+        SqlKind op = negated ? call.getKind().negateNullSafe() : call.getKind();
+        if (first instanceof RexDynamicParam || second instanceof RexCall) {
+            return right + " " + operator(op.reverse().sql) + " " + left;
         }
-        return firstSql + " " + op + " " + secondSql;
+        return left + " " + operator(op.sql) + " " + right;
+    }
+
+    private static String negateIfNeeded(String field, String predicate, boolean negated) {
+        if (!negated) return predicate;
+        return parenthesize(field + " IS NOT NULL and not " + parenthesize(predicate));
     }
 
     private static String parenthesize(String expression) {
@@ -282,26 +268,32 @@ public final class MilvusFilterBuilder {
     }
 
     private static String renderJoinArray(
-            RexCall call, Object[] leftRow, int leftSize, List<String> rightFields) {
-        int arrayIndex = ((RexInputRef) call.getOperands().get(0)).getIndex();
+            RexCall call, BoundFilter filter, List<String> rightFields, boolean negated) {
+        String field = joinOperand(call.getOperands().get(0), filter, rightFields);
         RexNode valueNode = call.getOperands().get(1);
         String operatorName = call.getOperator().getName();
-        Object value = resolveJoinValue(valueNode, leftRow);
+        Object value = filter.value(valueNode);
         if (value == null) return null;
-        if (requiresArrayArgument(operatorName) && !(value instanceof List)) {
-            throw new IllegalArgumentException(operatorName + " expects an array in the Milvus vector filter");
+        if (requiresArrayArgument(operatorName)) {
+            if (!(value instanceof List)) {
+                throw new IllegalArgumentException(operatorName + " expects an array in the Milvus vector filter");
+            }
+            if (((List<?>) value).isEmpty()) {
+                boolean all = "array_contains_all".equalsIgnoreCase(operatorName);
+                return all != negated ? field + " IS NOT NULL" : null;
+            }
         }
-        return operatorName.toUpperCase(Locale.ROOT) + "("
-                + rightField(rightFields, arrayIndex - leftSize) + ", " + formatValue(value) + ")";
+        String predicate = operatorName.toUpperCase(Locale.ROOT) + "(" + field + ", " + formatValue(value) + ")";
+        return negateIfNeeded(field, predicate, negated);
     }
 
     private static String renderMembership(
-            RexCall contains, Object[] leftRow, int leftSize, List<String> rightFields, boolean negated) {
+            RexCall contains, BoundFilter filter, List<String> rightFields, boolean negated) {
         RexNode array = contains.getOperands().get(0);
-        Object input = resolveJoinValue(array, leftRow);
+        Object input = filter.value(array);
         if (input == null) return null;
         if (!(input instanceof List)) throw new IllegalArgumentException("array_contains expects an array");
-        String field = joinOperand(contains.getOperands().get(1), leftRow, leftSize, rightFields);
+        String field = joinOperand(contains.getOperands().get(1), filter, rightFields);
         // SQLRec ignores NULL array elements. A NULL field value still yields UNKNOWN,
         // even for an empty array, so both forms must filter out NULL field values.
         String values = ((List<?>) input).stream().filter(Objects::nonNull).distinct()
@@ -310,108 +302,108 @@ public final class MilvusFilterBuilder {
         return field + (negated ? " NOT IN [" : " IN [") + values + "]";
     }
 
-    private static String joinOperand(RexNode node, Object[] leftRow, int leftSize, List<String> rightFields) {
-        if (node instanceof RexInputRef) {
-            int field = ((RexInputRef) node).getIndex();
-            if (field >= leftSize) {
-                return rightField(rightFields, field - leftSize);
-            }
+    private static String joinOperand(RexNode node, BoundFilter filter, List<String> rightFields) {
+        if (node instanceof RexInputRef) return rightField(rightFields, ((RexInputRef) node).getIndex());
+        if (node instanceof RexCall) {
+            RexCall call = (RexCall) node;
+            List<RexNode> args = call.getOperands();
+            String left = joinOperand(args.get(0), filter, rightFields);
+            if (isCardinality(call)) return "ARRAY_LENGTH(" + left + ")";
+            String right = joinOperand(args.get(1), filter, rightFields);
+            if (left == null || right == null) return null;
+            return parenthesize(left + " " + ARITHMETIC.get(call.getKind()) + " " + right);
         }
-        Object value = resolveJoinValue(node, leftRow);
+        Object value = filter.value(node);
         return value == null ? null : formatValue(value);
     }
 
-    private static Object resolveJoinValue(RexNode node, Object[] leftRow) {
-        if (node.isA(SqlKind.ARRAY_VALUE_CONSTRUCTOR)) {
-            return ((RexCall) node).getOperands().stream()
-                    .map(v -> resolveJoinValue(v, leftRow)).collect(Collectors.toList());
+    public static void validateFilter(RexNode condition, int fieldCount) {
+        if (!supportsFilter(condition, fieldCount)) {
+            throw new IllegalArgumentException("Unsupported vector lookup filter: " + condition);
         }
-        return node instanceof RexLiteral
-                ? ((RexLiteral) node).getValue()
-                : leftRow[((RexInputRef) node).getIndex()];
     }
 
-    /** Returns true only when the complete join predicate can be evaluated by Milvus. */
-    public static boolean supportsJoinFilter(
-            RexNode condition, int leftFieldCount, int rightFieldCount) {
-        if (leftFieldCount < 0 || rightFieldCount < 0) return false;
-        if (FilterUtils.requestPredicate(condition, leftFieldCount) != null) return true;
-        if (isRightField(condition, leftFieldCount, rightFieldCount)) {
-            return condition.getType().getSqlTypeName() == SqlTypeName.BOOLEAN;
+    static boolean supportsFilter(RexNode node, int fieldCount) {
+        if (isField(node, fieldCount) || node instanceof RexDynamicParam) {
+            return node.getType().getSqlTypeName() == SqlTypeName.BOOLEAN;
         }
-        if (!(condition instanceof RexCall)) return false;
-        RexCall call = (RexCall) condition;
+        if (!(node instanceof RexCall)) return false;
+        RexCall call = (RexCall) node;
+        List<RexNode> args = call.getOperands();
+        if (args.isEmpty()) return false;
         if (call.isA(SqlKind.AND) || call.isA(SqlKind.OR)) {
-            return !call.getOperands().isEmpty() && call.getOperands().stream().allMatch(
-                    operand -> supportsJoinFilter(operand, leftFieldCount, rightFieldCount));
+            return args.stream().allMatch(child -> supportsFilter(child, fieldCount));
         }
-        if (call.getOperands().isEmpty()) return false;
-        RexNode operand = call.getOperands().get(0);
+        RexNode first = args.get(0);
         if (call.isA(SqlKind.NOT)) {
-            return operand instanceof RexInputRef
-                    ? supportsJoinFilter(operand, leftFieldCount, rightFieldCount)
-                    : operand instanceof RexCall && supportsMembership((RexCall) operand, leftFieldCount, rightFieldCount);
+            return args.size() == 1 && supportsFilter(first, fieldCount);
         }
-        if (call.isA(SqlKind.IS_NULL) || call.isA(SqlKind.IS_NOT_NULL)) {
-            return isRightField(operand, leftFieldCount, rightFieldCount);
-        }
+        if (call.isA(SqlKind.IS_NULL) || call.isA(SqlKind.IS_NOT_NULL)) return isField(first, fieldCount);
+        if (args.size() != 2) return false;
+        RexNode second = args.get(1);
+        boolean field = isField(first, fieldCount);
         if (call.isA(SqlKind.LIKE)) {
-            return "LIKE".equalsIgnoreCase(call.getOperator().getName()) && call.getOperands().size() == 2
-                    && isRightField(operand, leftFieldCount, rightFieldCount)
-                    && isParameter(call.getOperands().get(1), leftFieldCount);
+            String name = call.getOperator().getName();
+            return field && isParameter(second) && ("LIKE".equalsIgnoreCase(name) || "NOT LIKE".equalsIgnoreCase(name));
         }
         if (isArrayOperator(call.getOperator().getName())) {
-            return isRightField(operand, leftFieldCount, rightFieldCount)
-                    ? supportsJoinArray(call, leftFieldCount)
-                    : supportsMembership(call, leftFieldCount, rightFieldCount);
+            if (!field) return supportsMembership(call, fieldCount);
+            return requiresArrayArgument(call.getOperator().getName()) ? isArrayParameter(second) : isParameter(second);
         }
-        if (!isComparison(call.getKind()) || call.getOperands().size() != 2) {
-            return false;
-        }
-        RexNode other = call.getOperands().get(1);
-        boolean rightFirst = isRightField(operand, leftFieldCount, rightFieldCount);
-        boolean rightSecond = isRightField(other, leftFieldCount, rightFieldCount);
-        return rightFirst && (rightSecond || isParameter(other, leftFieldCount))
-                || rightSecond && isParameter(operand, leftFieldCount);
+        if (!isComparison(call.getKind())) return false;
+        return field && isField(second, fieldCount)
+                || isParameter(second) && supportsOperand(first, fieldCount)
+                || isParameter(first) && supportsOperand(second, fieldCount);
     }
 
-    private static boolean isRightField(RexNode node, int leftCount, int rightCount) {
+    private static final Map<SqlKind, String> ARITHMETIC = Map.of(
+            SqlKind.PLUS, "+", SqlKind.MINUS, "-", SqlKind.TIMES, "*", SqlKind.DIVIDE, "/", SqlKind.MOD, "%");
+
+    private static boolean isCardinality(RexCall call) {
+        return "CARDINALITY".equalsIgnoreCase(call.getOperator().getName());
+    }
+
+    // Milvus 2.6 accepts one arithmetic operation on a field and a constant, compared with a constant.
+    private static boolean supportsOperand(RexNode node, int fieldCount) {
+        if (!(node instanceof RexCall)) return isField(node, fieldCount);
+        RexCall call = (RexCall) node;
+        List<RexNode> args = call.getOperands();
+        if (isCardinality(call)) {
+            return args.size() == 1 && isField(args.get(0), fieldCount)
+                    && args.get(0).getType().getSqlTypeName() == SqlTypeName.ARRAY;
+        }
+        if (!ARITHMETIC.containsKey(call.getKind()) || args.size() != 2
+                || !SqlTypeName.NUMERIC_TYPES.contains(node.getType().getSqlTypeName())) return false;
+        return isField(args.get(0), fieldCount) && isParameter(args.get(1))
+                || (call.isA(SqlKind.PLUS) || call.isA(SqlKind.TIMES))
+                && isParameter(args.get(0)) && isField(args.get(1), fieldCount);
+    }
+
+    private static boolean isField(RexNode node, int count) {
         if (!(node instanceof RexInputRef)) return false;
         int index = ((RexInputRef) node).getIndex();
-        return index >= leftCount && index < leftCount + rightCount;
+        return index >= 0 && index < count;
     }
 
-    private static boolean isParameter(RexNode node, int leftCount) {
-        if (node instanceof RexLiteral) return true;
-        if (!(node instanceof RexInputRef)) return false;
-        int index = ((RexInputRef) node).getIndex();
-        return index >= 0 && index < leftCount;
+    private static boolean isParameter(RexNode node) {
+        return node instanceof RexLiteral || node instanceof RexDynamicParam;
     }
 
-    private static boolean isArrayParameter(RexNode node, int leftCount) {
-        return node.isA(SqlKind.ARRAY_VALUE_CONSTRUCTOR)
-                ? ((RexCall) node).getOperands().stream().allMatch(v -> isParameter(v, leftCount))
-                : node.getType().getSqlTypeName() == SqlTypeName.ARRAY && isParameter(node, leftCount);
+    private static boolean isArrayParameter(RexNode node) {
+        return node.getType().getSqlTypeName() == SqlTypeName.ARRAY && BoundFilter.isValue(node);
     }
 
     // array_contains(request.ids, item.id) translates to membership, unlike a document array field.
-    private static boolean supportsMembership(RexCall contains, int leftCount, int rightCount) {
+    private static boolean supportsMembership(RexCall contains, int fieldCount) {
         if (!"array_contains".equalsIgnoreCase(contains.getOperator().getName())
                 || contains.getOperands().size() != 2) return false;
         RexNode array = contains.getOperands().get(0);
         RexNode field = contains.getOperands().get(1);
-        if (!isArrayParameter(array, leftCount) || !isRightField(field, leftCount, rightCount)) return false;
+        if (!isArrayParameter(array) || !isField(field, fieldCount)) return false;
         SqlTypeName elementType = array.getType().getComponentType().getSqlTypeName();
         SqlTypeName fieldType = field.getType().getSqlTypeName();
         return (SqlTypeName.INT_TYPES.contains(elementType) && SqlTypeName.INT_TYPES.contains(fieldType))
                 || (SqlTypeName.CHAR_TYPES.contains(elementType) && SqlTypeName.CHAR_TYPES.contains(fieldType));
-    }
-
-    private static boolean supportsJoinArray(RexCall call, int leftCount) {
-        if (call.getOperands().size() != 2) return false;
-        RexNode value = call.getOperands().get(1);
-        return requiresArrayArgument(call.getOperator().getName())
-                ? isArrayParameter(value, leftCount) : isParameter(value, leftCount);
     }
 
     private static boolean isArrayOperator(String operator) {
@@ -486,15 +478,5 @@ public final class MilvusFilterBuilder {
             return "==";
         }
         return "<>".equals(operator) ? "!=" : operator;
-    }
-
-    private static String reverse(String operator) {
-        switch (operator) {
-            case ">": return "<";
-            case "<": return ">";
-            case ">=": return "<=";
-            case "<=": return ">=";
-            default: return operator;
-        }
     }
 }

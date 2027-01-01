@@ -18,10 +18,9 @@ public interface VectorSearchable extends Table {
     /** Performs the backend lookup. SQLRec converts the returned rows and records metrics. */
     List<VectorSearchResult> searchByEmbeddingImpl(VectorSearchRequest request);
 
-    /** Whether this backend can completely evaluate the join predicate during vector search. */
-    default boolean supportsJoinFilter(
-            RexNode condition, int leftFieldCount, int rightFieldCount) {
-        return false;
+    /** Reject unsupported predicates before executing any left row. */
+    default void validateFilter(RexNode condition) {
+        throw new IllegalArgumentException("Unsupported vector lookup filter: " + condition);
     }
 
     default List<VectorSearchResult> searchByEmbedding(VectorSearchRequest request) {

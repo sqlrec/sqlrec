@@ -1,6 +1,7 @@
 package com.sqlrec.connectors.milvus.handler;
 
 import com.sqlrec.common.internal.utils.SilenceLoggers;
+import com.sqlrec.common.schema.BoundFilter;
 import com.sqlrec.common.schema.FieldSchema;
 import com.sqlrec.common.schema.VectorSearchRequest;
 import com.sqlrec.common.schema.VectorSearchResult;
@@ -337,17 +338,16 @@ public class MilvusHandlerUnitTest {
                 .add("name", SqlTypeName.VARCHAR)
                 .add("embedding", SqlTypeName.ANY)
                 .build();
-        RexNode leftCategory = rexBuilder.makeInputRef(
+        RexNode leftCategory = rexBuilder.makeDynamicParam(
                 joinedType.getFieldList().get(0).getType(), 0);
         RexNode rightName = rexBuilder.makeInputRef(
-                joinedType.getFieldList().get(2).getType(), 2);
+                joinedType.getFieldList().get(2).getType(), 1);
         RexNode filter = rexBuilder.makeCall(
                 SqlStdOperatorTable.EQUALS, rightName, leftCategory);
         VectorSearchRequest request = new VectorSearchRequest(
-                new Object[]{"book"},
                 Arrays.asList(0.1f, 0.2f),
                 "embedding",
-                filter,
+                new BoundFilter(filter, new Object[]{"book"}),
                 5);
 
         List<VectorSearchResult> results = handler.searchByEmbedding(request);
@@ -397,9 +397,10 @@ public class MilvusHandlerUnitTest {
     @Test
     void vectorSearchRejectsUnsupportedFilterBeforeCallingMilvus() {
         RexBuilder rexBuilder = new RexBuilder(new JavaTypeFactoryImpl());
-        RexNode idFilter = idOver100(rexBuilder);
-        RexNode filter = rexBuilder.makeCall(SqlStdOperatorTable.OR, idFilter,
-                rexBuilder.makeCall(SqlStdOperatorTable.NOT, idFilter));
+        RexNode id = rexBuilder.makeInputRef(rexBuilder.getTypeFactory().createSqlType(SqlTypeName.BIGINT), 0);
+        RexNode sum = rexBuilder.makeCall(SqlStdOperatorTable.PLUS, id, id);
+        RexNode filter = rexBuilder.makeCall(SqlStdOperatorTable.OR, idOver100(rexBuilder),
+                rexBuilder.makeCall(SqlStdOperatorTable.GREATER_THAN, sum, rexBuilder.makeBigintLiteral(BigDecimal.ONE)));
 
         assertThrows(IllegalArgumentException.class, () -> handler.searchByEmbedding(vectorRequest(0, filter)));
         verifyNoInteractions(mockClient);
@@ -411,18 +412,18 @@ public class MilvusHandlerUnitTest {
                 typeFactory.createArrayType(typeFactory.createSqlType(SqlTypeName.VARCHAR), -1), true);
         var operator = new SqlFunction("ARRAY_CONTAINS_ANY", SqlKind.OTHER_FUNCTION, ReturnTypes.BOOLEAN_NULLABLE,
                 null, OperandTypes.ANY_ANY, SqlFunctionCategory.USER_DEFINED_FUNCTION);
-        return rexBuilder.makeCall(operator, rexBuilder.makeInputRef(arrayType, 2),
-                rexBuilder.makeInputRef(arrayType, 0));
+        return rexBuilder.makeCall(operator, rexBuilder.makeInputRef(arrayType, 1),
+                rexBuilder.makeDynamicParam(arrayType, 0));
     }
 
     private static RexNode idOver100(RexBuilder rexBuilder) {
         return rexBuilder.makeCall(SqlStdOperatorTable.GREATER_THAN,
-                rexBuilder.makeInputRef(rexBuilder.getTypeFactory().createSqlType(SqlTypeName.BIGINT), 1),
+                rexBuilder.makeInputRef(rexBuilder.getTypeFactory().createSqlType(SqlTypeName.BIGINT), 0),
                 rexBuilder.makeBigintLiteral(BigDecimal.valueOf(100)));
     }
 
     private static VectorSearchRequest vectorRequest(Object leftValue, RexNode filter) {
-        return new VectorSearchRequest(new Object[]{leftValue}, List.of(0.1f, 0.2f), "embedding", filter, 5);
+        return new VectorSearchRequest(List.of(0.1f, 0.2f), "embedding", new BoundFilter(filter, new Object[]{leftValue}), 5);
     }
 
     @Test
@@ -451,10 +452,9 @@ public class MilvusHandlerUnitTest {
 
         List<VectorSearchResult> results = handler.searchByEmbedding(
                 new VectorSearchRequest(
-                        new Object[]{1L},
                         Arrays.asList(0.5f, 0.6f),
                         "embedding",
-                        null,
+                        BoundFilter.ALL,
                         2));
 
         assertEquals(2, results.size());
@@ -479,10 +479,9 @@ public class MilvusHandlerUnitTest {
     public void testVectorSearchHandlesNullResponseAndNullResults() {
         when(mockClient.search(any(SearchReq.class))).thenReturn(null);
         VectorSearchRequest request = new VectorSearchRequest(
-                new Object[]{1L},
                 Arrays.asList(0.1f, 0.2f),
                 "embedding",
-                null,
+                BoundFilter.ALL,
                 1);
 
         assertTrue(handler.searchByEmbedding(request).isEmpty());
@@ -505,10 +504,9 @@ public class MilvusHandlerUnitTest {
 
         List<VectorSearchResult> results = handler.searchByEmbedding(
                 new VectorSearchRequest(
-                        new Object[]{1L},
                         Collections.singletonList(0.1f),
                         "embedding",
-                        null,
+                        BoundFilter.ALL,
                         1));
 
         assertTrue(results.isEmpty());

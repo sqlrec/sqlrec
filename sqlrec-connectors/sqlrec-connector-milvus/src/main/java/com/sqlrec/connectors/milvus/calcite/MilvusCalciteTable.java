@@ -48,10 +48,8 @@ public class MilvusCalciteTable extends SqlRecKvTable implements VectorSearchabl
     }
 
     @Override
-    public boolean supportsJoinFilter(
-            RexNode condition, int leftFieldCount, int rightFieldCount) {
-        return MilvusFilterBuilder.supportsJoinFilter(
-                condition, leftFieldCount, rightFieldCount);
+    public void validateFilter(RexNode condition) {
+        MilvusFilterBuilder.validateFilter(condition, milvusConfig.fieldSchemas.size());
     }
 
     @Override

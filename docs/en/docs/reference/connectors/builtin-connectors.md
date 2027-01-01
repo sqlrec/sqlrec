@@ -143,7 +143,8 @@ CREATE TABLE item_embedding (
 ```
 
 **Notes**:
-- Milvus connector supports complex filter conditions
+- Vector lookup filters support nested `AND`, `OR`, `NOT`, `NOT LIKE`, negated array membership, and `CARDINALITY(d.tags)`.
+- Milvus 2.6 supports a single arithmetic operation on a field and a bound value, such as `d.price - q.coupon <= q.budget`. The connector rejects nested arithmetic and arithmetic between two document fields during planning.
 - Vector search requires specifying the vector field and query vector
 - Supports projection column optimization, returning only needed columns
 
@@ -184,6 +185,10 @@ Declare a single primary-key column. Its value in `_source` must equal `_id` whe
 | `cache-ttl` | `30` | Seconds after a cache entry is written. Zero disables caching |
 
 Text search bypasses the key cache. Use `text` for full-text matching, `keyword` for exact string filters, and sortable fields for ordering. See the [text search functions and examples](../udf/scalar-functions.md#text-search) and [optional deployment steps](../../operations/deployment.md#opensearch).
+
+In text lookups, ordinary comparisons and positive array membership use indexed queries. For comparisons between fields, nested arithmetic, `LOWER`, `UPPER`, `TRIM`, `CHAR_LENGTH`, `COALESCE`, `CASE`, common numeric and string casts, and array length, the connector uses a parameterized Painless script inside `bool.filter`. The filter runs before Top K and preserves the text score. Negated document array membership also checks the original array so that `[]` and a missing field have different results.
+
+These expressions require `_source`, inline Painless score scripts and permission to run [expensive queries](https://docs.opensearch.org/latest/query-dsl/specialized/script-score/). Reading source documents adds work. For frequent filters, consider indexing the computed value.
 
 ### 3. Kafka Connector
 

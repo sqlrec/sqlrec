@@ -41,7 +41,7 @@ public class MilvusFilterCompatibilityTest {
         List<String> rightFieldNames = Arrays.asList("field1", "field2");
 
         assertThrows(IllegalArgumentException.class,
-                () -> MilvusFilterBuilder.buildJoinFilter(null, leftValue, rightFieldNames));
+                () -> JoinFilterFixture.render(null, leftValue, rightFieldNames));
     }
 
     @Test
@@ -51,7 +51,7 @@ public class MilvusFilterCompatibilityTest {
         RexNode filterCondition = rexBuilder.makeCall(SqlStdOperatorTable.EQUALS, leftRef, rightRef);
         List<String> rightFieldNames = Arrays.asList("field1", "field2");
 
-        String result = MilvusFilterBuilder.buildJoinFilter(filterCondition, null, rightFieldNames);
+        String result = JoinFilterFixture.render(filterCondition, null, rightFieldNames);
         assertEquals("field1 == field2", result);
     }
 
@@ -62,7 +62,7 @@ public class MilvusFilterCompatibilityTest {
 
         RexNode filterCondition = createEqualsCondition(0, 2);
 
-        String result = MilvusFilterBuilder.buildJoinFilter(filterCondition, leftValue, rightFieldNames);
+        String result = JoinFilterFixture.render(filterCondition, leftValue, rightFieldNames);
 
         assertNotNull(result);
         assertEquals("category == \"category1\"", result);
@@ -75,7 +75,7 @@ public class MilvusFilterCompatibilityTest {
 
         RexNode filterCondition = createComparisonCondition(SqlStdOperatorTable.GREATER_THAN, 1, 3);
 
-        String result = MilvusFilterBuilder.buildJoinFilter(filterCondition, leftValue, rightFieldNames);
+        String result = JoinFilterFixture.render(filterCondition, leftValue, rightFieldNames);
 
         assertNotNull(result);
         assertEquals("price < 100", result);
@@ -88,7 +88,7 @@ public class MilvusFilterCompatibilityTest {
 
         RexNode filterCondition = createComparisonCondition(SqlStdOperatorTable.LESS_THAN, 1, 3);
 
-        String result = MilvusFilterBuilder.buildJoinFilter(filterCondition, leftValue, rightFieldNames);
+        String result = JoinFilterFixture.render(filterCondition, leftValue, rightFieldNames);
 
         assertNotNull(result);
         assertEquals("price > 100", result);
@@ -101,7 +101,7 @@ public class MilvusFilterCompatibilityTest {
 
         RexNode filterCondition = createComparisonCondition(SqlStdOperatorTable.GREATER_THAN_OR_EQUAL, 1, 3);
 
-        String result = MilvusFilterBuilder.buildJoinFilter(filterCondition, leftValue, rightFieldNames);
+        String result = JoinFilterFixture.render(filterCondition, leftValue, rightFieldNames);
 
         assertNotNull(result);
         assertEquals("price <= 100", result);
@@ -114,7 +114,7 @@ public class MilvusFilterCompatibilityTest {
 
         RexNode filterCondition = createComparisonCondition(SqlStdOperatorTable.LESS_THAN_OR_EQUAL, 1, 3);
 
-        String result = MilvusFilterBuilder.buildJoinFilter(filterCondition, leftValue, rightFieldNames);
+        String result = JoinFilterFixture.render(filterCondition, leftValue, rightFieldNames);
 
         assertNotNull(result);
         assertEquals("price >= 100", result);
@@ -127,7 +127,7 @@ public class MilvusFilterCompatibilityTest {
 
         RexNode filterCondition = createComparisonCondition(SqlStdOperatorTable.NOT_EQUALS, 0, 2);
 
-        String result = MilvusFilterBuilder.buildJoinFilter(filterCondition, leftValue, rightFieldNames);
+        String result = JoinFilterFixture.render(filterCondition, leftValue, rightFieldNames);
 
         assertNotNull(result);
         assertEquals("category != \"category1\"", result);
@@ -142,7 +142,7 @@ public class MilvusFilterCompatibilityTest {
         RexNode rightCond = createComparisonCondition(SqlStdOperatorTable.GREATER_THAN, 1, 3);
         RexNode andCondition = rexBuilder.makeCall(SqlStdOperatorTable.AND, leftCond, rightCond);
 
-        String result = MilvusFilterBuilder.buildJoinFilter(andCondition, leftValue, rightFieldNames);
+        String result = JoinFilterFixture.render(andCondition, leftValue, rightFieldNames);
 
         assertNotNull(result);
         assertEquals("(category == \"category1\" and price < 100)", result);
@@ -157,7 +157,7 @@ public class MilvusFilterCompatibilityTest {
         RexNode rightCond = createEqualsCondition(0, 3);
         RexNode orCondition = rexBuilder.makeCall(SqlStdOperatorTable.OR, leftCond, rightCond);
 
-        String result = MilvusFilterBuilder.buildJoinFilter(orCondition, leftValue, rightFieldNames);
+        String result = JoinFilterFixture.render(orCondition, leftValue, rightFieldNames);
 
         assertNotNull(result);
         assertEquals("(category == \"category1\" or price == \"category1\")", result);
@@ -172,11 +172,9 @@ public class MilvusFilterCompatibilityTest {
         RexNode literal = rexBuilder.makeLiteral("test_value", typeFactory.createSqlType(SqlTypeName.VARCHAR), false);
         RexNode filterCondition = rexBuilder.makeCall(SqlStdOperatorTable.EQUALS, fieldRef, literal);
 
-        String result = MilvusFilterBuilder.buildJoinFilter(filterCondition, leftValue, rightFieldNames);
+        String result = JoinFilterFixture.render(filterCondition, leftValue, rightFieldNames);
 
-        assertNotNull(result);
-        assertTrue(result.startsWith("category == "));
-        assertTrue(result.contains("test_value"));
+        assertEquals("category == \"test_value\"", result);
     }
 
     @Test
@@ -188,11 +186,9 @@ public class MilvusFilterCompatibilityTest {
         RexInputRef fieldRef = rexBuilder.makeInputRef(typeFactory.createSqlType(SqlTypeName.VARCHAR), 3);
         RexNode filterCondition = rexBuilder.makeCall(SqlStdOperatorTable.EQUALS, literal, fieldRef);
 
-        String result = MilvusFilterBuilder.buildJoinFilter(filterCondition, leftValue, rightFieldNames);
+        String result = JoinFilterFixture.render(filterCondition, leftValue, rightFieldNames);
 
-        assertNotNull(result);
-        assertTrue(result.endsWith(" == price"));
-        assertTrue(result.contains("test_value"));
+        assertEquals("\"test_value\" == price", result);
     }
 
     @Test
@@ -204,7 +200,7 @@ public class MilvusFilterCompatibilityTest {
         RexInputRef rightFieldRef = rexBuilder.makeInputRef(typeFactory.createSqlType(SqlTypeName.INTEGER), 3);
         RexNode filterCondition = rexBuilder.makeCall(SqlStdOperatorTable.EQUALS, leftFieldRef, rightFieldRef);
 
-        String result = MilvusFilterBuilder.buildJoinFilter(filterCondition, leftValue, rightFieldNames);
+        String result = JoinFilterFixture.render(filterCondition, leftValue, rightFieldNames);
 
         assertNotNull(result);
         assertEquals("category == price", result);
@@ -217,7 +213,7 @@ public class MilvusFilterCompatibilityTest {
 
         RexNode filterCondition = createComparisonConditionReversed(SqlStdOperatorTable.GREATER_THAN, 0, 2);
 
-        String result = MilvusFilterBuilder.buildJoinFilter(filterCondition, leftValue, rightFieldNames);
+        String result = JoinFilterFixture.render(filterCondition, leftValue, rightFieldNames);
 
         assertNotNull(result);
         assertEquals("category > \"category1\"", result);
@@ -230,7 +226,7 @@ public class MilvusFilterCompatibilityTest {
 
         RexNode filterCondition = createEqualsCondition(0, 2);
 
-        String result = MilvusFilterBuilder.buildJoinFilter(filterCondition, leftValue, rightFieldNames);
+        String result = JoinFilterFixture.render(filterCondition, leftValue, rightFieldNames);
 
         assertNotNull(result);
         assertEquals("user_id == 12345", result);
@@ -245,14 +241,12 @@ public class MilvusFilterCompatibilityTest {
         RexNode cond2 = createComparisonCondition(SqlStdOperatorTable.GREATER_THAN, 1, 3);
         RexNode andCond = rexBuilder.makeCall(SqlStdOperatorTable.AND, cond1, cond2);
 
-        RexNode cond3 = createEqualsCondition(0, 3);
+        RexNode cond3 = createEqualsCondition(1, 3);
         RexNode orCond = rexBuilder.makeCall(SqlStdOperatorTable.OR, andCond, cond3);
 
-        String result = MilvusFilterBuilder.buildJoinFilter(orCond, leftValue, rightFieldNames);
+        String result = JoinFilterFixture.render(orCond, leftValue, rightFieldNames);
 
-        assertNotNull(result);
-        assertTrue(result.contains("or"));
-        assertTrue(result.contains("and"));
+        assertEquals("((category == \"category1\" and price < 100) or price == 100)", result);
     }
 
     @Test
@@ -265,7 +259,7 @@ public class MilvusFilterCompatibilityTest {
         RexNode filterCondition = rexBuilder.makeCall(SqlStdOperatorTable.EQUALS, leftFieldRef1, leftFieldRef2);
 
         assertThrows(IllegalArgumentException.class,
-                () -> MilvusFilterBuilder.buildJoinFilter(filterCondition, leftValue, rightFieldNames));
+                () -> JoinFilterFixture.render(filterCondition, leftValue, rightFieldNames));
     }
 
     private RexNode createEqualsCondition(int leftIndex, int rightIndex) {
@@ -491,7 +485,7 @@ public class MilvusFilterCompatibilityTest {
 
         RexNode filterCondition = createEqualsCondition(0, 2);
 
-        String result = MilvusFilterBuilder.buildJoinFilter(filterCondition, leftValue, rightFieldNames);
+        String result = JoinFilterFixture.render(filterCondition, leftValue, rightFieldNames);
 
         assertNotNull(result);
         assertEquals("category == \"Tom\\\"in\"", result);
@@ -504,7 +498,7 @@ public class MilvusFilterCompatibilityTest {
 
         RexNode filterCondition = createEqualsCondition(0, 2);
 
-        String result = MilvusFilterBuilder.buildJoinFilter(filterCondition, leftValue, rightFieldNames);
+        String result = JoinFilterFixture.render(filterCondition, leftValue, rightFieldNames);
 
         assertNotNull(result);
         assertEquals("category == \"C:\\\\path\"", result);
@@ -517,7 +511,7 @@ public class MilvusFilterCompatibilityTest {
 
         RexNode filterCondition = createEqualsCondition(0, 2);
 
-        String result = MilvusFilterBuilder.buildJoinFilter(filterCondition, leftValue, rightFieldNames);
+        String result = JoinFilterFixture.render(filterCondition, leftValue, rightFieldNames);
 
         assertNotNull(result);
         assertEquals("category == \"a\\\"b\\\\c\"", result);
@@ -573,7 +567,7 @@ public class MilvusFilterCompatibilityTest {
         RexNode filterCondition = createEqualsCondition(0, 2);
 
         assertThrows(IllegalArgumentException.class,
-                () -> MilvusFilterBuilder.buildJoinFilter(filterCondition, leftValue, evilFieldNames));
+                () -> JoinFilterFixture.render(filterCondition, leftValue, evilFieldNames));
     }
 
     @Test
@@ -641,7 +635,7 @@ public class MilvusFilterCompatibilityTest {
                 rexBuilder.makeExactLiteral(new java.math.BigDecimal(1)));
         RexNode filterCondition = rexBuilder.makeCall(SqlStdOperatorTable.AND, supported, unsupported);
 
-        assertThrows(IllegalArgumentException.class, () -> MilvusFilterBuilder.buildJoinFilter(
+        assertThrows(IllegalArgumentException.class, () -> JoinFilterFixture.render(
                 filterCondition, new Object[]{1}, Collections.singletonList("value")));
     }
 
@@ -662,10 +656,10 @@ public class MilvusFilterCompatibilityTest {
         RexNode condition = rexBuilder.makeCall(
                 SqlStdOperatorTable.AND, correlated, rightOnly);
 
-        assertTrue(MilvusFilterBuilder.supportsJoinFilter(condition, 1, 2));
+        assertTrue(JoinFilterFixture.supports(condition, 1, 2));
         assertEquals(
                 "(category == \"book\" and id > 10)",
-                MilvusFilterBuilder.buildJoinFilter(
+                JoinFilterFixture.render(
                         condition,
                         new Object[]{"book"},
                         Arrays.asList("id", "category")));
@@ -684,10 +678,10 @@ public class MilvusFilterCompatibilityTest {
         RexNode condition = rexBuilder.makeCall(
                 ARRAY_CONTAINS_ALL, rightTags, leftTags);
 
-        assertTrue(MilvusFilterBuilder.supportsJoinFilter(condition, 1, 1));
+        assertTrue(JoinFilterFixture.supports(condition, 1, 1));
         assertEquals(
                 "ARRAY_CONTAINS_ALL(tags, [\"Action\", \"Drama\"])",
-                MilvusFilterBuilder.buildJoinFilter(
+                JoinFilterFixture.render(
                         condition,
                         new Object[]{Arrays.asList("Action", "Drama")},
                         Collections.singletonList("tags")));
@@ -704,12 +698,17 @@ public class MilvusFilterCompatibilityTest {
                 rexBuilder.makeNullLiteral(arrayType));
         List<String> rightFields = List.of("tags");
 
-        assertNull(MilvusFilterBuilder.buildJoinFilter(correlated, new Object[]{null}, rightFields));
-        assertNull(MilvusFilterBuilder.buildJoinFilter(nullLiteral, new Object[]{null}, rightFields));
-        assertEquals("ARRAY_CONTAINS_ALL(tags, [])",
-                MilvusFilterBuilder.buildJoinFilter(correlated, new Object[]{List.of()}, rightFields));
+        assertNull(JoinFilterFixture.render(correlated, new Object[]{null}, rightFields));
+        assertNull(JoinFilterFixture.render(nullLiteral, new Object[]{null}, rightFields));
+        assertEquals("tags IS NOT NULL",
+                JoinFilterFixture.render(correlated, new Object[]{List.of()}, rightFields));
+        var negated = rexBuilder.makeCall(SqlStdOperatorTable.NOT, correlated);
+        assertNull(JoinFilterFixture.render(negated, new Object[]{List.of()}, rightFields));
+        assertNull(JoinFilterFixture.render(negated, new Object[]{null}, rightFields));
+        assertEquals("(tags IS NOT NULL and not (ARRAY_CONTAINS_ALL(tags, [\"book\"])))",
+                JoinFilterFixture.render(negated, new Object[]{List.of("book")}, rightFields));
         assertThrows(IllegalArgumentException.class,
-                () -> MilvusFilterBuilder.buildJoinFilter(correlated, new Object[]{"unexpected"}, rightFields));
+                () -> JoinFilterFixture.render(correlated, new Object[]{"unexpected"}, rightFields));
     }
 
     @Test
@@ -719,7 +718,7 @@ public class MilvusFilterCompatibilityTest {
         RexNode rightTags = rexBuilder.makeInputRef(typeFactory.createArrayType(stringType, -1), 1);
         RexNode condition = rexBuilder.makeCall(ARRAY_CONTAINS, rightTags, leftTag);
 
-        assertNull(MilvusFilterBuilder.buildJoinFilter(condition, new Object[]{null}, List.of("tags")));
+        assertNull(JoinFilterFixture.render(condition, new Object[]{null}, List.of("tags")));
     }
 
     @Test
@@ -735,8 +734,8 @@ public class MilvusFilterCompatibilityTest {
         RexNode condition = rexBuilder.makeCall(
                 ARRAY_CONTAINS_ALL, rightTags, anotherRightTags);
 
-        assertFalse(MilvusFilterBuilder.supportsJoinFilter(condition, 1, 2));
-        assertThrows(IllegalArgumentException.class, () -> MilvusFilterBuilder.buildJoinFilter(
+        assertFalse(JoinFilterFixture.supports(condition, 1, 2));
+        assertThrows(IllegalArgumentException.class, () -> JoinFilterFixture.render(
                 condition,
                 new Object[]{Collections.singletonList("Action")},
                 Arrays.asList("tags", "other_tags")));
@@ -751,9 +750,9 @@ public class MilvusFilterCompatibilityTest {
                 leftTag, rexBuilder.makeLiteral("fixed", stringType, false));
         RexNode condition = rexBuilder.makeCall(ARRAY_CONTAINS_ALL, tags, array);
 
-        assertTrue(MilvusFilterBuilder.supportsJoinFilter(condition, 1, 1));
+        assertTrue(JoinFilterFixture.supports(condition, 1, 1));
         assertEquals("ARRAY_CONTAINS_ALL(tags, [\"left\", \"fixed\"])",
-                MilvusFilterBuilder.buildJoinFilter(condition, new Object[]{"left"}, List.of("tags")));
+                JoinFilterFixture.render(condition, new Object[]{"left"}, List.of("tags")));
         assertThrows(UnsupportedOperationException.class,
                 () -> MilvusFilterBuilder.buildScanFilter(List.of(condition),
                         List.of(new FieldSchema("tag", "STRING"), new FieldSchema("tags", "ARRAY<STRING>"))));
@@ -774,7 +773,7 @@ public class MilvusFilterCompatibilityTest {
                 rightId,
                 rexBuilder.makeExactLiteral(java.math.BigDecimal.ZERO));
 
-        assertFalse(MilvusFilterBuilder.supportsJoinFilter(
+        assertFalse(JoinFilterFixture.supports(
                 rexBuilder.makeCall(SqlStdOperatorTable.OR, leftOnly, rightOnly),
                 1,
                 1));
@@ -790,13 +789,29 @@ public class MilvusFilterCompatibilityTest {
                 rexBuilder.makeCall(ARRAY_CONTAINS, leftValues, rightCategory));
         var rightFields = List.of("id", "category");
 
-        assertTrue(MilvusFilterBuilder.supportsJoinFilter(condition, 1, 2));
-        assertFalse(MilvusFilterBuilder.supportsJoinFilter(condition, 1, 1));
-        assertEquals("category NOT IN [\"a\\\"b\", \"c\\\\d\"]", MilvusFilterBuilder.buildJoinFilter(condition,
+        assertTrue(JoinFilterFixture.supports(condition, 1, 2));
+        assertFalse(JoinFilterFixture.supports(condition, 1, 1));
+        assertEquals("category NOT IN [\"a\\\"b\", \"c\\\\d\"]", JoinFilterFixture.render(condition,
                 new Object[]{Arrays.asList("a\"b", null, "c\\d", "a\"b")}, rightFields));
-        assertEquals("category IS NOT NULL", MilvusFilterBuilder.buildJoinFilter(
+        assertEquals("category IS NOT NULL", JoinFilterFixture.render(
                 condition, new Object[]{List.of()}, rightFields));
-        assertNull(MilvusFilterBuilder.buildJoinFilter(condition, new Object[]{null}, rightFields));
+        assertNull(JoinFilterFixture.render(condition, new Object[]{null}, rightFields));
+    }
+
+    @Test
+    void excludesAnyBlockedTagButDistinguishesEmptyAndNullLists() {
+        var arrayType = typeFactory.createArrayType(typeFactory.createSqlType(SqlTypeName.VARCHAR), -1);
+        var any = new SqlFunction("ARRAY_CONTAINS_ANY", SqlKind.OTHER_FUNCTION, ReturnTypes.BOOLEAN,
+                null, OperandTypes.ANY_ANY, SqlFunctionCategory.USER_DEFINED_FUNCTION);
+        var contains = rexBuilder.makeCall(any, rexBuilder.makeInputRef(arrayType, 1),
+                rexBuilder.makeInputRef(arrayType, 0));
+        var excluded = rexBuilder.makeCall(SqlStdOperatorTable.NOT, contains);
+        var fields = List.of("tags");
+        assertEquals("(tags IS NOT NULL and not (ARRAY_CONTAINS_ANY(tags, [\"a\", \"b\"])))",
+                JoinFilterFixture.render(excluded, new Object[]{List.of("a", "b")}, fields));
+        assertEquals("tags IS NOT NULL", JoinFilterFixture.render(excluded, new Object[]{List.of()}, fields));
+        assertNull(JoinFilterFixture.render(contains, new Object[]{List.of()}, fields));
+        assertNull(JoinFilterFixture.render(excluded, new Object[]{null}, fields));
     }
 
     /** Stand-in for the sqlrec-udf array_contains function operator. */

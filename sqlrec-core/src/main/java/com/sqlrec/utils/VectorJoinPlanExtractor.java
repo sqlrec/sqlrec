@@ -65,12 +65,10 @@ public final class VectorJoinPlanExtractor {
         }
         int topK = LookupJoinUtils.topK(sort, "Vector");
         int leftSize = join.getLeft().getRowType().getFieldCount();
-        int rightSize = join.getRight().getRowType().getFieldCount();
         var filters = LookupJoinUtils.split(join.getCluster().getRexBuilder(),
                 filter == null ? null : filter.getCondition(), leftSize, vectorSort.score()::equals);
-        if (filters.remote() != null && !vectorTable.supportsJoinFilter(filters.remote(), leftSize, rightSize)) {
-            throw new IllegalArgumentException("Unsupported vector lookup filter: " + filters.remote());
-        }
+        var lookup = new LookupFilterPlan(filters.remote(), leftSize, List.of());
+        if (lookup.condition() != null) vectorTable.validateFilter(lookup.condition());
         for (RexCall cmp : filters.scoreFilters()) {
             if (metric == VectorSearchMetric.INDEX_DEFAULT) {
                 throw new IllegalArgumentException("Use inner_product, cosine or l2 for a vector score threshold");
@@ -80,7 +78,7 @@ public final class VectorJoinPlanExtractor {
             }
         }
         return Optional.of(new VectorLookupPlan(vectorSort.leftIndex(), vectorSort.rightName(),
-                topK, metric, filters, vectorSort.score(), projects));
+                topK, metric, filters, lookup, vectorSort.score(), projects));
     }
 
     private record VectorSort(RexCall score, VectorSearchMetric metric, int leftIndex, String rightName) {}
@@ -128,7 +126,7 @@ public final class VectorJoinPlanExtractor {
     }
 
     public record VectorLookupPlan(int leftEmbeddingIndex, String rightEmbeddingField, int topK,
-                                   VectorSearchMetric metric, LookupJoinUtils.Filters filters,
+                                   VectorSearchMetric metric, LookupJoinUtils.Filters filters, LookupFilterPlan lookup,
                                    RexCall scoreCall, List<RexNode> projects) {
         public List<RexNode> rewriteProjects(int scoreFieldIndex) {
             var scoreRef = new RexInputRef(scoreFieldIndex, scoreCall.getType());

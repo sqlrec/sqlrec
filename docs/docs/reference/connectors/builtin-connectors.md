@@ -143,7 +143,8 @@ CREATE TABLE item_embedding (
 ```
 
 **注意事项**：
-- Milvus 连接器支持复杂的过滤条件
+- 向量检索的过滤条件支持嵌套的 `AND`、`OR`、`NOT`、`NOT LIKE`、数组反向过滤和 `CARDINALITY(d.tags)`。
+- Milvus 2.6 支持单个字段和绑定值之间的一次算术运算，例如 `d.price - q.coupon <= q.budget`。嵌套算术和两个商品字段间的算术运算会在规划时被拒绝。
 - 向量搜索需要指定向量字段和查询向量
 - 支持投影列优化，只返回需要的列
 
@@ -184,6 +185,10 @@ SELECT id, title FROM articles WHERE id = 101;
 | `cache-ttl` | `30` | 主键缓存写入后的有效秒数，设为 0 则关闭缓存 |
 
 全文检索不使用主键缓存。匹配字段通常映射为 `text`，精确过滤字段可使用 `keyword`，排序字段需支持 OpenSearch 排序。参见[文本检索函数与示例](../udf/scalar-functions.md#text-search)和[可选部署步骤](../../operations/deployment.md#opensearch)。
+
+文本检索中的普通比较和正向数组包含使用索引查询。字段间比较、嵌套算术、`LOWER`、`UPPER`、`TRIM`、`CHAR_LENGTH`、`COALESCE`、`CASE`、常用数值和字符串类型转换、数组长度等表达式使用参数化 Painless 脚本。脚本在 `bool.filter` 内执行，取 Top K 前完成过滤，保留原文本评分。商品数组反向过滤也会检查原始数组，以区分空数组和缺失字段。
+
+这些表达式要求索引保留 `_source`，集群允许执行内联 Painless 评分脚本及[高开销查询](https://docs.opensearch.org/latest/query-dsl/specialized/script-score/)。读取原始文档有额外开销，高频过滤可考虑将计算结果提前写入索引。
 
 ### 3. Kafka Connector
 

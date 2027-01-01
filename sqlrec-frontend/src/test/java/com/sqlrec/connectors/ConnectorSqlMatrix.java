@@ -194,6 +194,18 @@ public final class ConnectorSqlMatrix {
                 new Object[]{10L, List.of(), null, 200L, null, vector},
                 new Object[]{11L, List.of(), 200L, 300L, null, vector},
                 new Object[]{12L, List.of(7L, 9L), 300L, 300L, null, vector}));
+
+        addTable(schema, "search_inputs", List.of(
+                new FieldSchema("rid", "BIGINT"), new FieldSchema("category_id", "BIGINT"),
+                new FieldSchema("min_price", "BIGINT"), new FieldSchema("now_ms", "BIGINT"),
+                new FieldSchema("days", "BIGINT"), new FieldSchema("lang", "VARCHAR"),
+                new FieldSchema("words", "VARCHAR"), new FieldSchema("embedding", "ARRAY<FLOAT>")), List.of(
+                new Object[]{1L, 0L, 0L, 86400100L, 1L, "", " RED FOX ", vector},
+                new Object[]{2L, 7L, 90L, 86400200L, 1L, " EN ", "Red Fox", vector},
+                new Object[]{3L, 9L, -1L, 100L, 0L, " FR ", " Blue ", vector},
+                // With category disabled, isolate the inclusive price (300) and publication (102) bounds.
+                new Object[]{4L, 0L, 140L, 86400100L, 1L, " EN ", "Red Fox", vector},
+                new Object[]{5L, 0L, 0L, 172800102L, 2L, " FR ", "Red Fox", vector}));
     }
 
     private static void addTable(CalciteSchema schema, String name, List<FieldSchema> fields, List<Object[]> rows) {

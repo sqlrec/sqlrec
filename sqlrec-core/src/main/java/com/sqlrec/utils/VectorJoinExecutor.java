@@ -10,7 +10,6 @@ import org.apache.calcite.DataContext;
 import org.apache.calcite.linq4j.Enumerable;
 import org.apache.calcite.linq4j.Linq4j;
 import org.apache.calcite.rex.RexCall;
-import org.apache.calcite.rex.RexNode;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -24,14 +23,14 @@ public final class VectorJoinExecutor {
     }
 
     public static <T> Enumerable<Object[]> execute(
-            Enumerable<T> left, VectorSearchable table, RexNode filter, int leftEmbeddingIndex,
+            Enumerable<T> left, VectorSearchable table, LookupFilterPlan plan, int leftEmbeddingIndex,
             String vectorField, int topK, DataContext context) {
-        return execute(left, table, -1, filter, leftEmbeddingIndex, vectorField,
+        return execute(left, table, -1, plan == null ? LookupFilterPlan.EMPTY : plan, leftEmbeddingIndex, vectorField,
                 VectorSearchMetric.INDEX_DEFAULT, List.of(), topK, context);
     }
 
     public static <T> Enumerable<Object[]> execute(
-            Enumerable<T> left, VectorSearchable table, int leftSize, RexNode filter,
+            Enumerable<T> left, VectorSearchable table, int leftSize, LookupFilterPlan plan,
             int leftEmbeddingIndex, String vectorField, VectorSearchMetric metric,
             List<RexCall> scoreFilters, int topK, DataContext context) {
         if (left == null) throw new IllegalArgumentException("left input is null");
@@ -50,9 +49,12 @@ public final class VectorJoinExecutor {
             Double threshold = LookupJoinUtils.threshold(scoreFilters, input);
             if (threshold == null && !scoreFilters.isEmpty()) return Linq4j.emptyEnumerable();
 
+            var bound = plan.bind(input);
+            if (bound.matchesNothing()) return Linq4j.emptyEnumerable();
+            int width = input.length - plan.extraCount();
             try {
-                var request = new VectorSearchRequest(input, VectorMathUtils.convertToFloatVec(embedding),
-                        vectorField, filter, effectiveTopK, metric);
+                var request = new VectorSearchRequest(VectorMathUtils.convertToFloatVec(embedding),
+                        vectorField, bound, effectiveTopK, metric);
                 var matches = table.searchByEmbedding(request);
                 if (matches == null || matches.isEmpty()) return Linq4j.emptyEnumerable();
                 // Only bounds that discard the tail of the ranking are allowed.
@@ -62,7 +64,7 @@ public final class VectorJoinExecutor {
                     hits = hits.where(hit -> metric == VectorSearchMetric.L2
                             ? hit.getScore() <= threshold : hit.getScore() >= threshold);
                 }
-                return hits.select(hit -> join(input, hit));
+                return hits.select(hit -> join(input, width, hit));
             } catch (RuntimeException e) {
                 if (e instanceof IllegalArgumentException || e instanceof UnsupportedOperationException
                         || !KvJoinUtils.canIgnoreJoinFailure(context, e)) throw e;
@@ -73,11 +75,11 @@ public final class VectorJoinExecutor {
         });
     }
 
-    private static Object[] join(Object[] leftRow, VectorSearchResult match) {
+    private static Object[] join(Object[] leftRow, int width, VectorSearchResult match) {
         Object[] rightRow = match.getRow();
-        Object[] joined = new Object[leftRow.length + rightRow.length + 1];
-        System.arraycopy(leftRow, 0, joined, 0, leftRow.length);
-        System.arraycopy(rightRow, 0, joined, leftRow.length, rightRow.length);
+        Object[] joined = new Object[width + rightRow.length + 1];
+        System.arraycopy(leftRow, 0, joined, 0, width);
+        System.arraycopy(rightRow, 0, joined, width, rightRow.length);
         joined[joined.length - 1] = match.getScore();
         return joined;
     }

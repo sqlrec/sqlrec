@@ -10,7 +10,10 @@ import com.sqlrec.common.schema.VectorSearchResult;
 import com.sqlrec.common.schema.VectorSearchable;
 import org.apache.calcite.linq4j.Enumerable;
 import org.apache.calcite.linq4j.Linq4j;
-import org.apache.calcite.rex.RexNode;
+import org.apache.calcite.jdbc.JavaTypeFactoryImpl;
+import org.apache.calcite.rex.RexBuilder;
+import org.apache.calcite.sql.fun.SqlStdOperatorTable;
+import org.apache.calcite.sql.type.SqlTypeName;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -70,7 +73,11 @@ public class VectorJoinExecutorTest {
 
     @Test
     public void passesFilterAndTopKToEveryLookup() {
-        RexNode filterMarker = mock(RexNode.class);
+        var builder = new RexBuilder(new JavaTypeFactoryImpl());
+        var type = builder.getTypeFactory().createSqlType(SqlTypeName.INTEGER);
+        var comparison = builder.makeCall(SqlStdOperatorTable.EQUALS,
+                builder.makeInputRef(type, 2), builder.makeInputRef(type, 0));
+        var filterMarker = new LookupFilterPlan(comparison, 2, List.of());
         VectorSearchable rightTable = mock(VectorSearchable.class);
         when(rightTable.searchByEmbedding(any())).thenReturn(Collections.emptyList());
         Enumerable<Object[]> left = Linq4j.asEnumerable(Arrays.asList(
@@ -83,13 +90,38 @@ public class VectorJoinExecutorTest {
         ArgumentCaptor<VectorSearchRequest> captor =
                 ArgumentCaptor.forClass(VectorSearchRequest.class);
         verify(rightTable, org.mockito.Mockito.times(2)).searchByEmbedding(captor.capture());
+        var parameter = builder.makeDynamicParam(type, 0);
+        var expected = builder.makeCall(SqlStdOperatorTable.EQUALS, builder.makeInputRef(type, 0), parameter);
         for (VectorSearchRequest request : captor.getAllValues()) {
             assertEquals("item_embedding", request.getVectorField());
             assertEquals(7, request.getTopK());
-            assertEquals(filterMarker, request.getFilterCondition());
+            assertEquals(expected, request.getFilter().getCondition());
         }
-        assertEquals(1, captor.getAllValues().get(0).getLeftRow()[0]);
-        assertEquals(2, captor.getAllValues().get(1).getLeftRow()[0]);
+        var first = captor.getAllValues().get(0);
+        var second = captor.getAllValues().get(1);
+        assertEquals(List.of(.1f, .2f), first.getEmbedding());
+        assertEquals(1, first.getFilter().value(parameter));
+        assertEquals(List.of(.3f, .4f), second.getEmbedding());
+        assertEquals(2, second.getFilter().value(parameter));
+    }
+
+    @Test
+    void skipsFalseAndUnknownGuardsBeforeVectorSearch() {
+        var rex = new RexBuilder(new JavaTypeFactoryImpl());
+        var types = rex.getTypeFactory();
+        var flag = rex.makeInputRef(types.createTypeWithNullability(types.createSqlType(SqlTypeName.BOOLEAN), true), 0);
+        var active = rex.makeInputRef(flag.getType(), 2);
+        var plan = new LookupFilterPlan(rex.makeCall(SqlStdOperatorTable.AND, flag, active), 2, List.of());
+        var table = mock(VectorSearchable.class);
+        var left = Linq4j.asEnumerable(List.of(new Object[]{false, List.of(.1f)},
+                new Object[]{null, List.of(.2f)}, new Object[]{true, List.of(.3f)}));
+        when(table.searchByEmbedding(any())).thenReturn(List.of(new VectorSearchResult(new Object[]{42}, .8d)));
+
+        var result = VectorJoinExecutor.execute(left, table, plan, 1, "embedding", 1, null).single();
+        assertArrayEquals(new Object[]{true, List.of(.3f), 42, .8d}, result);
+        var request = ArgumentCaptor.forClass(VectorSearchRequest.class);
+        verify(table).searchByEmbedding(request.capture());
+        assertEquals(flag, request.getValue().getFilter().getCondition());
     }
 
     @Test
@@ -97,7 +129,7 @@ public class VectorJoinExecutorTest {
         VectorSearchable rightTable = mock(VectorSearchable.class);
         when(rightTable.searchByEmbedding(any())).thenAnswer(invocation -> {
             VectorSearchRequest request = invocation.getArgument(0);
-            Object leftId = request.getLeftRow()[0];
+            int leftId = request.getEmbedding().getFirst() < 0.2f ? 1 : 2;
             return Arrays.asList(
                     new VectorSearchResult(new Object[]{leftId + "-first"}, 0.9d),
                     new VectorSearchResult(new Object[]{leftId + "-second"}, 0.8d));

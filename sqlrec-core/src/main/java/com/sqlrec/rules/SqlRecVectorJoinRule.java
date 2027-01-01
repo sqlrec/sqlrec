@@ -30,8 +30,8 @@ public final class SqlRecVectorJoinRule extends RelOptRule {
         var plan = extracted.get();
         var filters = plan.filters();
         var lookup = new SqlrecEnumerableVectorLookupJoin(
-                convert(filters.filterLeft(join.getLeft()), EnumerableConvention.INSTANCE),
-                convert(join.getRight(), EnumerableConvention.INSTANCE), filters.remote(),
+                convert(plan.lookup().project(filters.filterLeft(join.getLeft())), EnumerableConvention.INSTANCE),
+                convert(join.getRight(), EnumerableConvention.INSTANCE), plan.lookup(),
                 plan.leftEmbeddingIndex(), plan.rightEmbeddingField(), plan.topK(),
                 plan.metric(), plan.scoreCall().getType(), filters.scoreFilters());
         var projects = plan.rewriteProjects(lookup.getRowType().getFieldCount() - 1);

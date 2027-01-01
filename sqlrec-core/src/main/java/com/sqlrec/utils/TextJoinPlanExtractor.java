@@ -31,7 +31,7 @@ import java.util.Optional;
 public final class TextJoinPlanExtractor {
     private TextJoinPlanExtractor() {}
 
-    public record TextLookupPlan(int topK, LookupJoinUtils.Filters filters, List<RexCall> scores,
+    public record TextLookupPlan(int topK, LookupJoinUtils.Filters filters, LookupFilterPlan lookup,
                                  List<RelFieldCollation> order, List<RexNode> projects) {}
 
     public static Optional<TextLookupPlan> extract(
@@ -62,7 +62,7 @@ public final class TextJoinPlanExtractor {
         if (containsMatch(pushed) && !requiresMatch(pushed)) {
             throw new IllegalArgumentException("Every text lookup branch requires a positive text_match predicate");
         }
-        source.validateJoinFilter(pushed, leftSize);
+        validateMatchFields(pushed, leftSize);
 
         Scores scores = new Scores();
         for (RexCall cmp : filters.scoreFilters()) {
@@ -101,8 +101,9 @@ public final class TextJoinPlanExtractor {
         };
         List<RexNode> projects = project.getProjects().stream().map(p -> p.accept(rewrite)).toList();
         if (order.isEmpty()) throw new IllegalArgumentException("Text lookup requires ORDER BY");
-        return Optional.of(new TextLookupPlan(topK, filters, scores.bind(pushed, builder),
-                List.copyOf(order), projects));
+        var lookup = new LookupFilterPlan(pushed, leftSize, scores.bind(pushed, builder));
+        source.validateFilter(lookup.condition());
+        return Optional.of(new TextLookupPlan(topK, filters, lookup, List.copyOf(order), projects));
     }
 
     // A catalog UDF can override a built-in name. Only rewrite the actual placeholders.
@@ -124,6 +125,16 @@ public final class TextJoinPlanExtractor {
     private static boolean containsMatch(RexNode node) {
         return node instanceof RexCall call
                 && (isMatch(call) || call.getOperands().stream().anyMatch(TextJoinPlanExtractor::containsMatch));
+    }
+
+    // A request-only text_match must never be projected as an ordinary scalar function.
+    private static void validateMatchFields(RexNode node, int leftSize) {
+        if (!(node instanceof RexCall call)) return;
+        if (isMatch(call) && call.getOperands().stream().skip(1)
+                .anyMatch(field -> !(field instanceof RexInputRef ref) || ref.getIndex() < leftSize)) {
+            throw new IllegalArgumentException("text_match requires document columns after the search term");
+        }
+        call.getOperands().forEach(child -> validateMatchFields(child, leftSize));
     }
 
     private static boolean requiresMatch(RexNode node) {

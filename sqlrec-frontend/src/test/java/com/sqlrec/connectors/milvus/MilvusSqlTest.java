@@ -172,7 +172,7 @@ class MilvusSqlTest {
     }
 
     @Test
-    void plansVectorQueriesAndSupportsArrayPredicates() throws Exception {
+    void plansVectorQueries() throws Exception {
         CalciteSchema schema = movieSchema();
         String query = "select * from t2 join t1 on 1=1 order by ip(t2.embedding, t1.embedding)";
         ConnectorSqlMatrix.assertCannotPlan(schema, query);
@@ -220,7 +220,7 @@ class MilvusSqlTest {
                               EnumerableTableScan(table=[[default, t2]])
                               EnumerableTableScan(table=[[default, t1]])""",
                 null).test(schema);
-        new SqlTestCase("select * from t2 join t1 on 1=1 where t2.title = t1.title order by ip(t2.embedding, t1.embedding) limit 10", null,
+        new SqlTestCase("select * from t2 join t1 on 1=1 where t2.title = t1.title order by ip(t2.embedding, t1.embedding) limit 10", rows(),
                 """
                         LogicalSort(sort0=[$8], dir0=[ASC], fetch=[10])
                           LogicalProject(ID=[$0], title=[$1], genres=[$2], embedding=[$3], id0=[$4], title0=[$5], genres0=[$6], embedding0=[$7], EXPR$8=[ip($3, $7)])
@@ -252,12 +252,31 @@ class MilvusSqlTest {
                 null).test(schema);
         // The vector lookup must apply all right-side filters before selecting top-K for each input.
         new SqlTestCase("select * from t2 join t1 on 1=1 " +
-                "where t2.title = t1.title and t1.id + 1 > 1 " +
+                "where t2.title = t1.title and t1.id + t1.id > 1 " +
                 "order by ip(t2.embedding, t1.embedding) limit 10")
                 .setExpectedRootCause(new IllegalArgumentException("Unsupported vector lookup filter")).test(schema);
-        new SqlTestCase("select * from t2 join t1 on 1=1 where array_contains(t1.genres, t2.title) order by ip(t2.embedding, t1.embedding) limit 1", null).test(schema);
-        new SqlTestCase("select * from t2 join t1 on 1=1 where array_contains_all(t1.genres, t2.genres) order by ip(t2.embedding, t1.embedding) limit 1", null).test(schema);
-        new SqlTestCase("select * from t2 join t1 on 1=1 where array_contains_any(t1.genres, t2.genres) order by ip(t2.embedding, t1.embedding) limit 1", null).test(schema);
+    }
+
+    @Test
+    void matchesMovieGenresPerRequest() throws Exception {
+        long base = TEST_ID_BASE;
+        assertMovieMatches("array_contains(t1.genres, t2.title)", Map.of(
+                base, List.of(base, base + 2), base + 1, List.of(base + 1), base + 2, List.of(base + 3)));
+        assertMovieMatches("array_contains_all(t1.genres, t2.genres)", Map.of(
+                base, List.of(base), base + 1, List.of(base + 1)));
+        assertMovieMatches("array_contains_any(t1.genres, t2.genres)", Map.of(
+                base, List.of(base, base + 2, base + 4), base + 1, List.of(base + 1),
+                base + 2, List.of(base + 2, base + 3)));
+    }
+
+    private static void assertMovieMatches(String predicate, Map<Long, List<Long>> expected) throws Exception {
+        // All five movies have identical embeddings. Fetch all matches and ignore tie order.
+        var hits = search(movieSchema(), "select t2.ID, t1.id as movie_id from t2 join t1 on 1=1 where "
+                + predicate + " order by ip(t2.embedding, t1.embedding) limit 5");
+        var actual = hits.stream().sorted(Comparator.comparingLong(row -> (Long) row[1]))
+                .collect(Collectors.groupingBy(row -> (Long) row[0],
+                        Collectors.mapping(row -> (Long) row[1], Collectors.toList())));
+        assertEquals(expected, actual, predicate);
     }
 
     @Test
@@ -597,6 +616,17 @@ class MilvusSqlTest {
             c.id > 101 AND c.id < 202                            | 102 201 | 201 102
             c.id > 101 AND c.published < 300                     | 102 202 | 202 102
             c.id > c.published                                   | 101     | 101
+            c.id + 1 > 201                                       | 202 201 | 201 202
+            c.price - q.low_id >= 150                            | 202 201 | 201 202
+            c.price * 2 >= 600                                   | 202 201 | 201 202
+            MOD(c.id, 2) = 0                                     | 102 202 | 202 102
+            c.lang NOT LIKE 'e%'                                 | 102     | 102
+            NOT (c.active OR c.title LIKE 'B%')                  | 201     | 201
+            CARDINALITY(c.genres) = 2                            | 101 102 | 201 202
+            NOT array_contains(c.genres,'featured')               | 101 201 | 201 101
+            NOT array_contains_any(c.genres,q.topics)            | 101 102 | 201 202
+            NOT array_contains_any(c.genres,ARRAY['featured','book']) | 201 | 201
+            NOT array_contains_all(c.genres,ARRAY['book','archive']) | 102 202 | 201 202
             c.id BETWEEN q.low_id AND q.high_id                  | 102 201 | 102 101
             c.id >= q.low_id AND c.id < q.high_id                | 102     | 101
             q.low_id <= c.id AND q.high_id >= c.id               | 102 201 | 102 101
@@ -615,7 +645,7 @@ class MilvusSqlTest {
             (c.lang IS NULL OR c.active) AND c.id <> 101         | 202 201 | 201 202
             array_contains_any(c.genres,q.topics) AND c.id > 101 | 202 201 | 102
             array_contains(c.genres,'featured')                   | 102 202 | 202 102
-            array_contains_any(c.genres,ARRAY['book','movie'])   | 101 102 | 201 202
+            array_contains_any(c.genres,ARRAY['book','featured']) | 101 102 | 202 102
             array_contains_all(c.genres,ARRAY['book','archive']) | 101     | 101
             array_contains(ARRAY[102,202],c.id)                  | 102 202 | 202 102
             NOT array_contains(ARRAY[101,201],c.id)              | 102 202 | 202 102
@@ -635,6 +665,16 @@ class MilvusSqlTest {
             var query = (Long) hit[0] == 1L ? X : Y;
             assertEquals(innerProduct(query, candidate.embedding()), (Double) hit[3], 1e-5);
         }
+    }
+
+    @Test
+    void rejectsEveryCandidateWhenMoreThanTwoGenresAreRequired() throws Exception {
+        var hits = search(vectorSchema(), """
+                SELECT q.id, c.id AS item_id FROM bounded_queries q JOIN candidates c ON TRUE
+                WHERE q.enabled AND CARDINALITY(c.genres) > 2
+                ORDER BY cosine(q.embedding,c.embedding) DESC LIMIT 2
+                """);
+        assertTrue(hits.isEmpty());
     }
 
     private static List<Long> ids(String values) {
@@ -709,6 +749,34 @@ class MilvusSqlTest {
         assertMatches(hits, Map.of(
                 1L, List.of(202L, 201L), 2L, List.of(102L, 202L),
                 3L, List.of(101L, 102L), 6L, List.of(102L, 202L)));
+    }
+
+    @Test
+    void bindsRequestCalculationsBeforeVectorTopKAndPreservesScores() throws Exception {
+        var hits = search(vectorSchema(), """
+                SELECT q.rid, c.id, c.title, cosine(q.embedding,c.embedding) AS similarity
+                FROM search_inputs q JOIN candidates c ON TRUE
+                WHERE (q.category_id = 0 OR c.category = q.category_id)
+                  AND (q.min_price <= 0 OR c.price >= (q.min_price + 10) * 2)
+                  AND c.published >= q.now_ms - q.days * 86400000
+                ORDER BY similarity DESC LIMIT 2
+                """);
+        assertMatches(hits, Map.of(1L, List.of(101L, 102L), 2L, List.of(202L, 201L), 3L, List.of(102L),
+                4L, List.of(202L, 201L), 5L, List.of(102L, 202L)));
+        assertScores(hits, Map.of(1L, List.of(1d, .8d), 2L, List.of(.6d, 0d), 3L, List.of(.8d),
+                4L, List.of(.6d, 0d), 5L, List.of(.8d, .6d)));
+    }
+
+    @Test
+    void computesStringGuardsAndPatternsFromRequests() throws Exception {
+        var hits = search(vectorSchema(), """
+                SELECT q.rid, c.id, c.title, cosine(q.embedding,c.embedding) AS similarity
+                FROM search_inputs q JOIN candidates c ON TRUE
+                WHERE q.lang = '' OR c.lang LIKE LOWER(TRIM(q.lang)) || '%'
+                ORDER BY similarity DESC LIMIT 2
+                """);
+        assertMatches(hits, Map.of(1L, List.of(101L, 102L), 2L, List.of(101L, 202L), 3L, List.of(102L),
+                4L, List.of(101L, 202L), 5L, List.of(102L)));
     }
 
     @Test
@@ -927,8 +995,8 @@ class MilvusSqlTest {
             WHERE inner_product(q.embedding,c.embedding) >= 0.5 ORDER BY cosine(q.embedding,c.embedding) DESC LIMIT 1 | Unsupported vector
             WHERE cosine(q.embedding,c.embedding) >= c.id ORDER BY cosine(q.embedding,c.embedding) DESC LIMIT 1 | numeric request
             WHERE cosine(q.embedding,c.embedding) >= 0.5 OR c.active ORDER BY cosine(q.embedding,c.embedding) DESC LIMIT 1 | Unsupported vector
-            WHERE NOT array_contains(c.genres,'book') ORDER BY ip(q.embedding,c.embedding) LIMIT 1 | Unsupported vector
-            WHERE q.category = 'book' OR c.active ORDER BY ip(q.embedding,c.embedding) LIMIT 1 | Unsupported vector
+            WHERE c.price - c.published < 10 ORDER BY ip(q.embedding,c.embedding) LIMIT 1 | Unsupported vector
+            WHERE q.category = 'book' OR CHAR_LENGTH(c.title) = 5 ORDER BY ip(q.embedding,c.embedding) LIMIT 1 | Unsupported vector
             WHERE q.category IS NULL OR CHAR_LENGTH(c.title) = 5 ORDER BY ip(q.embedding,c.embedding) LIMIT 1 | Unsupported vector
             """)
     void rejectsInvalidVectorLookupsBeforeSearch(String clause, String message) throws Exception {

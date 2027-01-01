@@ -2,6 +2,7 @@ package com.sqlrec.node;
 
 import com.sqlrec.common.schema.VectorSearchRequest.VectorSearchMetric;
 import com.sqlrec.common.schema.VectorSearchable;
+import com.sqlrec.utils.LookupFilterPlan;
 import com.sqlrec.utils.NodeUtils;
 import com.sqlrec.utils.VectorJoinExecutor;
 import org.apache.calcite.adapter.enumerable.EnumerableConvention;
@@ -20,7 +21,6 @@ import org.apache.calcite.rel.RelWriter;
 import org.apache.calcite.rel.metadata.RelMetadataQuery;
 import org.apache.calcite.rel.type.RelDataType;
 import org.apache.calcite.rex.RexCall;
-import org.apache.calcite.rex.RexNode;
 
 import java.util.List;
 
@@ -29,7 +29,7 @@ import java.util.List;
  * queried through {@link VectorSearchable} for every eligible left row.
  */
 public final class SqlrecEnumerableVectorLookupJoin extends BiRel implements EnumerableRel {
-    private final RexNode pushedFilter;
+    private final LookupFilterPlan filterPlan;
     private final int leftEmbeddingIndex;
     private final String rightEmbeddingField;
     private final int topKPerLeftRow;
@@ -38,20 +38,20 @@ public final class SqlrecEnumerableVectorLookupJoin extends BiRel implements Enu
     private final List<RexCall> scoreFilters;
 
     public SqlrecEnumerableVectorLookupJoin(
-            RelNode left, RelNode right, RexNode pushedFilter, int leftEmbeddingIndex,
+            RelNode left, RelNode right, LookupFilterPlan filterPlan, int leftEmbeddingIndex,
             String rightEmbeddingField, int topKPerLeftRow, VectorSearchMetric metric,
             RelDataType scoreType, List<RexCall> scoreFilters) {
         this(left.getTraitSet().replace(EnumerableConvention.INSTANCE).replace(RelCollations.EMPTY),
-                left, right, pushedFilter, leftEmbeddingIndex, rightEmbeddingField,
+                left, right, filterPlan, leftEmbeddingIndex, rightEmbeddingField,
                 topKPerLeftRow, metric, scoreType, scoreFilters);
     }
 
     private SqlrecEnumerableVectorLookupJoin(
-            RelTraitSet traits, RelNode left, RelNode right, RexNode pushedFilter, int leftEmbeddingIndex,
+            RelTraitSet traits, RelNode left, RelNode right, LookupFilterPlan filterPlan, int leftEmbeddingIndex,
             String rightEmbeddingField, int topKPerLeftRow, VectorSearchMetric metric,
             RelDataType scoreType, List<RexCall> scoreFilters) {
         super(left.getCluster(), traits, left, right);
-        this.pushedFilter = pushedFilter;
+        this.filterPlan = filterPlan == null ? LookupFilterPlan.EMPTY : filterPlan;
         this.leftEmbeddingIndex = leftEmbeddingIndex;
         this.rightEmbeddingField = rightEmbeddingField;
         this.topKPerLeftRow = topKPerLeftRow;
@@ -66,13 +66,14 @@ public final class SqlrecEnumerableVectorLookupJoin extends BiRel implements Enu
             throw new IllegalArgumentException("Vector lookup join requires exactly two inputs");
         }
         return new SqlrecEnumerableVectorLookupJoin(traits, inputs.get(0), inputs.get(1),
-                pushedFilter, leftEmbeddingIndex, rightEmbeddingField, topKPerLeftRow, metric, scoreType, scoreFilters);
+                filterPlan, leftEmbeddingIndex, rightEmbeddingField, topKPerLeftRow, metric, scoreType, scoreFilters);
     }
 
     @Override
     protected RelDataType deriveRowType() {
+        var fields = left.getRowType().getFieldList();
         return getCluster().getTypeFactory().builder()
-                .addAll(left.getRowType().getFieldList())
+                .addAll(fields.subList(0, fields.size() - filterPlan.extraCount()))
                 .addAll(right.getRowType().getFieldList())
                 .add("$vector_score", scoreType)
                 .build();
@@ -81,7 +82,7 @@ public final class SqlrecEnumerableVectorLookupJoin extends BiRel implements Enu
     @Override
     public RelWriter explainTerms(RelWriter writer) {
         return super.explainTerms(writer)
-                .itemIf("pushedFilter", pushedFilter, pushedFilter != null)
+                .itemIf("pushedFilter", filterPlan.original(), filterPlan.original() != null)
                 .item("leftEmbeddingIndex", leftEmbeddingIndex)
                 .item("rightEmbeddingField", rightEmbeddingField)
                 .item("topKPerLeftRow", topKPerLeftRow)
@@ -104,7 +105,7 @@ public final class SqlrecEnumerableVectorLookupJoin extends BiRel implements Enu
         var lookup = Expressions.call(VectorJoinExecutor.class, "execute",
                 block.append("left", input.block), implementor.stash(table, VectorSearchable.class),
                 Expressions.constant(left.getRowType().getFieldCount()),
-                implementor.stash(pushedFilter, RexNode.class),
+                implementor.stash(filterPlan, LookupFilterPlan.class),
                 Expressions.constant(leftEmbeddingIndex),
                 Expressions.constant(rightEmbeddingField),
                 Expressions.constant(metric),

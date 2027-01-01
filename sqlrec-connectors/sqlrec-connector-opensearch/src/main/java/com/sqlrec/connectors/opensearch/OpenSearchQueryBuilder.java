@@ -1,10 +1,11 @@
 package com.sqlrec.connectors.opensearch;
 
+import com.sqlrec.common.schema.BoundFilter;
 import com.sqlrec.common.schema.FieldSchema;
 import com.sqlrec.common.schema.TextSearchRequest;
-import com.sqlrec.common.utils.FilterUtils;
 import org.apache.calcite.rel.RelFieldCollation;
 import org.apache.calcite.rex.RexCall;
+import org.apache.calcite.rex.RexDynamicParam;
 import org.apache.calcite.rex.RexInputRef;
 import org.apache.calcite.rex.RexLiteral;
 import org.apache.calcite.rex.RexNode;
@@ -23,11 +24,11 @@ final class OpenSearchQueryBuilder {
     private static final Map<String, Object> NONE = Map.of("match_none", Map.of());
     private static final Map<String, Object> ALL = Map.of("match_all", Map.of());
     private final List<FieldSchema> fields;
-    private final Object[] left;
+    private final BoundFilter bindings;
 
-    OpenSearchQueryBuilder(List<FieldSchema> fields, Object[] left) {
+    OpenSearchQueryBuilder(List<FieldSchema> fields, BoundFilter bindings) {
         this.fields = fields;
-        this.left = left;
+        this.bindings = bindings;
     }
 
     void validateFilter(RexNode condition) {
@@ -35,7 +36,8 @@ final class OpenSearchQueryBuilder {
     }
 
     Map<String, Object> build(TextSearchRequest request) {
-        Map<String, Object> filter = predicate(request.getFilterCondition(), false);
+        RexNode condition = bindings.getCondition();
+        Map<String, Object> filter = condition == null ? ALL : predicate(condition, false);
         if (filter == NONE) return Map.of();
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("size", request.getTopK());
@@ -109,14 +111,10 @@ final class OpenSearchQueryBuilder {
     // Push NOT down to leaves. In particular, NOT (x = y) must exclude missing x,
     // and a comparison to a NULL parameter is UNKNOWN in either polarity.
     private Map<String, Object> predicate(RexNode node, boolean negated) {
-        var request = FilterUtils.requestPredicate(node, left.length);
-        if (request != null) {
-            return Boolean.valueOf(!negated).equals(request.apply(left)) ? ALL : NONE;
-        }
         if (node instanceof RexInputRef && node.getType().getSqlTypeName() == SqlTypeName.BOOLEAN) {
             return Map.of("term", Map.of(field(node), !negated));
         }
-        if (node instanceof RexLiteral) {
+        if (node instanceof RexLiteral || node instanceof RexDynamicParam) {
             Object literal = value(node);
             return Boolean.valueOf(!negated).equals(literal) ? ALL : NONE;
         }
@@ -132,9 +130,21 @@ final class OpenSearchQueryBuilder {
                 return combine(parts, call.isA(SqlKind.AND) != negated);
             case NOT:
                 return predicate(first, !negated);
+            case IS_TRUE:
+            case IS_FALSE:
+            case IS_NOT_TRUE:
+            case IS_NOT_FALSE:
+                // CASE uses IS NOT TRUE for ELSE. Complement the matching documents
+                // so that UNKNOWN is included, unlike SQL NOT applied to the operand.
+                boolean testFalse = call.isA(SqlKind.IS_FALSE) || call.isA(SqlKind.IS_NOT_FALSE);
+                boolean complement = call.isA(SqlKind.IS_NOT_TRUE) || call.isA(SqlKind.IS_NOT_FALSE);
+                Map<String, Object> matches = predicate(first, testFalse);
+                return complement != negated ? not(matches) : matches;
             case IS_NULL:
             case IS_NOT_NULL:
-                if (first.getType().getSqlTypeName() == SqlTypeName.ARRAY) throw unsupported(call);
+                if (!isField(first) || first.getType().getSqlTypeName() == SqlTypeName.ARRAY) {
+                    return new OpenSearchFilterScript(this).predicate(call, negated);
+                }
                 Map<String, Object> exists = exists(field(first));
                 return call.isA(SqlKind.IS_NULL) != negated ? not(exists) : exists;
             case LIKE:
@@ -163,7 +173,8 @@ final class OpenSearchQueryBuilder {
             case "array_contains_all":
                 return array(call, op, negated);
             default:
-                throw unsupported(call);
+                if (node.getType().getSqlTypeName() != SqlTypeName.BOOLEAN) throw unsupported(call);
+                return new OpenSearchFilterScript(this).predicate(call, negated);
         }
     }
 
@@ -178,6 +189,9 @@ final class OpenSearchQueryBuilder {
     private Map<String, Object> compare(RexCall call, boolean negated) {
         RexNode a = call.getOperands().get(0);
         RexNode b = call.getOperands().get(1);
+        if (!(isField(a) && BoundFilter.isValue(b) || isField(b) && BoundFilter.isValue(a))) {
+            return new OpenSearchFilterScript(this).predicate(call, negated);
+        }
         boolean reversed = !isField(a);
         String field = field(reversed ? b : a);
         Object value = value(reversed ? a : b);
@@ -211,21 +225,28 @@ final class OpenSearchQueryBuilder {
             Map<String, Object> terms = Map.of("terms", Map.of(field, ids));
             return negated ? exclude(field, terms) : terms;
         }
-        // An empty document array and a missing array have identical postings.
-        if (negated || a.getType().getSqlTypeName() != SqlTypeName.ARRAY) throw unsupported(call);
+        if (a.getType().getSqlTypeName() != SqlTypeName.ARRAY) throw unsupported(call);
         String field = field(a);
         Object input = value(b);
         if (input == null) return NONE;
-        if (contains) return Map.of("term", Map.of(field, input));
-        if (!(input instanceof List)) throw unsupported(call);
-        List<?> elements = (List<?>) input;
-        if (elements.stream().anyMatch(v -> v == null)) throw unsupported(call);
-        if (op.equals("array_contains_any")) {
-            return elements.isEmpty() ? NONE : Map.of("terms", Map.of(field, elements));
+        Map<String, Object> positive;
+        if (contains) {
+            positive = Map.of("term", Map.of(field, input));
+        } else {
+            if (!(input instanceof List)) throw unsupported(call);
+            List<?> elements = (List<?>) input;
+            if (elements.stream().anyMatch(v -> v == null)) throw unsupported(call);
+            boolean any = op.equals("array_contains_any");
+            if (elements.isEmpty()) {
+                return any == negated ? new OpenSearchFilterScript(this).present(a) : NONE;
+            }
+            positive = any ? Map.of("terms", Map.of(field, elements))
+                    : Map.of("bool", Map.of("filter", elements.stream()
+                            .map(v -> Map.of("term", Map.of(field, v))).collect(Collectors.toList())));
         }
-        if (elements.isEmpty()) throw unsupported(call);
-        return Map.of("bool", Map.of("filter", elements.stream()
-                .map(v -> Map.of("term", Map.of(field, v))).collect(Collectors.toList())));
+        if (!negated) return positive;
+        // Indexed terms cannot distinguish [] (passes NOT contains) from a missing array (UNKNOWN).
+        return Map.of("bool", Map.of("filter", new OpenSearchFilterScript(this).present(a), "must_not", positive));
     }
 
     private static Map<String, Object> like(String field, Object pattern, boolean negated) {
@@ -253,30 +274,21 @@ final class OpenSearchQueryBuilder {
     }
 
     private boolean isField(RexNode node) {
-        return node instanceof RexInputRef && ((RexInputRef) node).getIndex() >= left.length;
+        return node instanceof RexInputRef;
     }
 
-    private String field(RexNode node) {
+    String field(RexNode node) {
         if (!isField(node)) throw unsupported(node);
-        return fields.get(((RexInputRef) node).getIndex() - left.length).getName();
+        return fields.get(((RexInputRef) node).getIndex()).getName();
     }
 
-    private Object value(RexNode node) {
-        if (node instanceof RexLiteral) {
-            RexLiteral literal = (RexLiteral) node;
-            if (SqlTypeName.CHAR_TYPES.contains(literal.getType().getSqlTypeName())) {
-                return literal.getValueAs(String.class);
-            }
-            return literal.getValue3();
-        }
-        if (node instanceof RexInputRef && !isField(node)) return left[((RexInputRef) node).getIndex()];
-        if (node.isA(SqlKind.ARRAY_VALUE_CONSTRUCTOR)) {
-            return ((RexCall) node).getOperands().stream().map(this::value).collect(Collectors.toList());
-        }
-        throw unsupported(node);
+    Object value(RexNode node) {
+        if (!BoundFilter.isValue(node)) throw unsupported(node);
+        // During planning validate the entire template, including branches a request can skip.
+        return bindings == null ? null : bindings.value(node);
     }
 
-    private static IllegalArgumentException unsupported(RexNode node) {
+    static IllegalArgumentException unsupported(RexNode node) {
         return new IllegalArgumentException("Unsupported OpenSearch predicate or operand: " + node);
     }
 }
