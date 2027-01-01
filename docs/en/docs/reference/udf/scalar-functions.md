@@ -64,6 +64,7 @@ For Flink SQL and Spark SQL, prefix the class name with `com.sqlrec.udf.scalar.`
 | Text search | [`text_match`](#text-search), [`text_match_all`](#text-search), [`text_match_phrase`](#text-search), [`text_score`](#text-search) | — |
 | Request identifiers | [`uuid`](#uuid) | `UuidFunction` |
 | Execution variables | [`get`](#get) | — |
+| HTTP requests | [`http_post`](#http-post) | `HttpPostFunction` |
 | Text embedding | [`llm_embed_text`](#remote-model-functions) | `LlmEmbedTextFunction` |
 | Text generation | [`llm_complete`](#remote-model-functions) | `LlmCompleteFunction` |
 | Image embedding | [`ark_embed_image`](#remote-model-functions) | `ArkEmbedImageFunction` |
@@ -397,6 +398,26 @@ SELECT `get`(var_name) AS var_value FROM var_names;
 - Cross-statement variable sharing
 
 To select a function dynamically, use `GET('callee', 'fallback')` as shown in [Writing a Recommendation Flow](../../guides/recommendation-flow.md#select-a-function-dynamically).
+
+### http_post {#http-post}
+
+`http_post(url, body [, headers])` sends a synchronous HTTP POST request. All arguments and the result are strings. The function sends the body as UTF-8 and returns the response text.
+
+```sql
+SELECT http_post(
+    'http://sqlrec:30001/api/v1/demo_rec',
+    '{"data":{"user_info":[{"user_id":1000001}]}}'
+);
+
+SELECT http_post(url, payload, '{"Content-Type":"text/plain","X-Source":"batch"}')
+FROM requests;
+```
+
+- The default `Content-Type` is `application/json`. To add or override headers, pass a JSON object with string keys and values. Omit `headers` or pass SQL `NULL` to use the defaults.
+- A `NULL` URL or body returns `NULL` without sending a request. Network errors, timeouts and non-2xx responses raise an exception. The function does not follow redirects. The overall call timeout is 30 seconds.
+- Each evaluation sends a request. Task retries can repeat calls. Use trusted URLs and keep secrets out of SQL text.
+
+For Spark SQL and Flink SQL, follow the [registration examples](./index.md#registration) with `com.sqlrec.udf.scalar.HttpPostFunction`.
 
 ### Remote model functions
 

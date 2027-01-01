@@ -64,6 +64,7 @@ Calcite 官方参考页可能对应比 SQLRec 依赖更新的版本，并且包�
 | 文本检索 | [`text_match`](#text-search)、[`text_match_all`](#text-search)、[`text_match_phrase`](#text-search)、[`text_score`](#text-search) | — |
 | 请求标识 | [`uuid`](#uuid) | `UuidFunction` |
 | 执行变量 | [`get`](#get) | — |
+| HTTP 请求 | [`http_post`](#http-post) | `HttpPostFunction` |
 | 文本向量 | [`llm_embed_text`](#远程模型函数) | `LlmEmbedTextFunction` |
 | 文本生成 | [`llm_complete`](#远程模型函数) | `LlmCompleteFunction` |
 | 图片向量 | [`ark_embed_image`](#远程模型函数) | `ArkEmbedImageFunction` |
@@ -397,6 +398,26 @@ SELECT `get`(var_name) AS var_value FROM var_names;
 - 跨语句共享变量
 
 动态选择被调函数时使用 `GET('callee', 'fallback')`，写法见[推荐流程指南](../../guides/recommendation-flow.md#动态选择函数)。
+
+### http_post {#http-post}
+
+`http_post(url, body [, headers])` 同步发送 HTTP POST 请求。参数和返回值均为字符串。函数按 UTF-8 发送请求体，返回响应正文。
+
+```sql
+SELECT http_post(
+    'http://sqlrec:30001/api/v1/demo_rec',
+    '{"data":{"user_info":[{"user_id":1000001}]}}'
+);
+
+SELECT http_post(url, payload, '{"Content-Type":"text/plain","X-Source":"batch"}')
+FROM requests;
+```
+
+- 默认 `Content-Type` 为 `application/json`。可用键和值均为字符串的 JSON 对象设置或覆盖请求头。省略 `headers` 或传入 SQL `NULL` 时使用默认值。
+- `url` 或 `body` 为 `NULL` 时返回 `NULL`，不发送请求。网络错误、超时或非 2xx 响应会抛出异常。函数不跟随重定向，单次调用总超时为 30 秒。
+- 每次求值都会发起请求，任务重试可能导致重复调用。请使用可信地址，避免将密钥直接写入 SQL。
+
+在 Spark SQL 和 Flink SQL 中，按[注册示例](./index.md#registration)注册 `com.sqlrec.udf.scalar.HttpPostFunction`。
 
 ### 远程模型函数
 

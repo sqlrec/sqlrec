@@ -6,6 +6,7 @@ import com.sqlrec.udf.scalar.ArrayContainsFunction;
 import com.sqlrec.udf.scalar.ArkEmbedImageFunction;
 import com.sqlrec.udf.scalar.CosineFunction;
 import com.sqlrec.udf.scalar.GetFunction;
+import com.sqlrec.udf.scalar.HttpPostFunction;
 import com.sqlrec.udf.scalar.IpFunction;
 import com.sqlrec.udf.scalar.L2Function;
 import com.sqlrec.udf.scalar.L2NormFunction;
@@ -44,6 +45,7 @@ public final class FunctionConfigs {
         configs.put("random_vec", RandomVecFunction.class.getName());
         configs.put("uuid", UuidFunction.class.getName());
         configs.put("get", GetFunction.class.getName());
+        configs.put("http_post", HttpPostFunction.class.getName());
         configs.put("array_contains", ArrayContainsFunction.class.getName());
         configs.put("array_contains_all", ArrayContainsAllFunction.class.getName());
         configs.put("array_contains_any", ArrayContainsAnyFunction.class.getName());
