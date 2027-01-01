@@ -22,6 +22,39 @@ CALL dedup(recall_item, exposed_item, 'item_id', 'item_id');
 
 Regular SQL expressions can also use Calcite built-in functions such as `ABS`, `UPPER`, `COUNT`, and `ROW_NUMBER`. They require no registration. See [Scalar Functions](./scalar-functions.md#calcite-built-in-functions) for the supported list and compatibility notes.
 
+## Engine support {#engine-support}
+
+SQLRec registers its built-in UDFs automatically. In Flink SQL and Spark SQL, register the scalar functions listed below through the Hive UDF interface. The table covers SQLRec implementations only. An engine may have a built-in function with the same name, such as `array_contains` or `uuid`.
+
+| Functions | SQLRec | Flink SQL | Spark SQL |
+| --- | --- | --- | --- |
+| `ip`, `inner_product`, `cosine`, `l2`, `l2_norm`, `random_vec`, `uuid` | Built in | Hive UDF | Hive UDF |
+| [`llm_embed_text`, `llm_complete`, `ark_embed_image`](./scalar-functions.md#remote-model-functions) | Built in | Hive UDF | Hive UDF |
+| `array_contains`, `array_contains_all`, `array_contains_any`, `get` | Built in | — | — |
+| [`text_match`, `text_match_all`, `text_match_phrase`, `text_score`](./scalar-functions.md#text-search) | Text search only | — | — |
+| [Table functions called with `CALL`](./table-functions.md#function-list) | Built in | — | — |
+| [`batch_call_service`](./table-functions.md#batch-call-service) | — | `LATERAL TABLE` | — |
+
+A dash means the project provides no direct registration for that engine. In Flink and Spark, `ip`, `inner_product`, `cosine` and `l2` compute scores per row. SQLRec's [Milvus Top K search](./scalar-functions.md#vector-search) requires the SQLRec query planner.
+
+### Registering a scalar function {#registration}
+
+The examples register `IpFunction` as `sqlrec_ip` to avoid name conflicts. Both queries return `32.0`. See the [scalar function list](./scalar-functions.md#sqlrec-built-in-scalar-functions) for other class names.
+
+In **Flink SQL**, deploy the bundled `sqlrec-flink-<version>.jar` to the job, select a `HiveCatalog` and load `HiveModule`.
+
+```sql
+CREATE FUNCTION sqlrec_ip AS 'com.sqlrec.udf.scalar.IpFunction';
+SELECT sqlrec_ip(ARRAY[1, 2, 3], ARRAY[4, 5, 6]);
+```
+
+In **Spark SQL**, enable Hive support and use `--jars` to make the same `sqlrec-flink-<version>.jar` available to the driver and executors. The bundle includes the remote model dependencies. The [temporary Hive UDF](https://spark.apache.org/docs/3.5.6/sql-ref-functions-udf-hive.html) is scoped to the current session.
+
+```sql
+CREATE TEMPORARY FUNCTION sqlrec_ip AS 'com.sqlrec.udf.scalar.IpFunction';
+SELECT sqlrec_ip(array(1, 2, 3), array(4, 5, 6));
+```
+
 ## Arguments and Results
 
 - Pass a cached table name directly as a table-function argument. Wrap string arguments in single quotes, for example `'item_id'`.

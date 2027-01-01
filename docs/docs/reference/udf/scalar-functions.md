@@ -2,6 +2,8 @@
 
 标量函数在 `SELECT`、`WHERE`、`ORDER BY` 等表达式中使用，对每行输入返回一个值。SQLRec 同时提供 Calcite 标准函数和面向推荐场景的内置标量函数。
 
+在 Flink SQL 或 Spark SQL 中使用 SQLRec 函数时，可直接查看[注册类名](#sqlrec-内置标量函数)和[注册示例](./index.md#registration)。
+
 ## Calcite 内置函数
 
 除 SQLRec 自身提供的 UDF 外，普通 `SELECT` 查询还可以直接使用 SQLRec 所依赖的 Apache Calcite 1.32.0 标准内置函数，无需通过 `CREATE FUNCTION` 注册。
@@ -49,15 +51,22 @@ Calcite 官方参考页可能对应比 SQLRec 依赖更新的版本，并且包�
 
 ## SQLRec 内置标量函数
 
-| 用途 | 函数 |
-|------|------|
-| 数组判断 | [`array_contains`](#array-contains)、[`array_contains_all`](#array-contains-all)、[`array_contains_any`](#array-contains-any) |
-| 向量计算 | [`random_vec`](#random-vec)、[`l2_norm`](#l2-norm)、[`ip`](#ip) |
-| [向量检索](#vector-search) | `inner_product`、`cosine`、`l2`、`ip` |
-| [文本检索](#text-search) | `text_match`、`text_match_all`、`text_match_phrase`、`text_score` |
-| 请求标识 | [`uuid`](#uuid) |
-| 执行变量 | [`get`](#get) |
-| 远程模型 | [`llm_embed_text`、`llm_complete`、`ark_embed_image`](#远程模型函数) |
+在 Flink SQL 和 Spark SQL 中注册时，给下表的类名加上包名前缀 `com.sqlrec.udf.scalar.`，具体步骤见[注册示例](./index.md#registration)。“—”表示该实现仅供 SQLRec 使用。`ip` 与 `inner_product` 共用 `IpFunction`，如需同时使用这两个名称，请分别注册。
+
+| 用途 | 函数 | Flink / Spark 注册类名 |
+| --- | --- | --- |
+| 数组判断 | [`array_contains`](#array-contains)、[`array_contains_all`](#array-contains-all)、[`array_contains_any`](#array-contains-any) | — |
+| 随机向量 | [`random_vec`](#random-vec) | `RandomVecFunction` |
+| 向量归一化 | [`l2_norm`](#l2-norm) | `L2NormFunction` |
+| 内积 | [`ip`](#ip)、[`inner_product`](#vector-search) | `IpFunction` |
+| 余弦相似度 | [`cosine`](#vector-search) | `CosineFunction` |
+| 平方 L2 距离 | [`l2`](#vector-search) | `L2Function` |
+| 文本检索 | [`text_match`](#text-search)、[`text_match_all`](#text-search)、[`text_match_phrase`](#text-search)、[`text_score`](#text-search) | — |
+| 请求标识 | [`uuid`](#uuid) | `UuidFunction` |
+| 执行变量 | [`get`](#get) | — |
+| 文本向量 | [`llm_embed_text`](#远程模型函数) | `LlmEmbedTextFunction` |
+| 文本生成 | [`llm_complete`](#远程模型函数) | `LlmCompleteFunction` |
+| 图片向量 | [`ark_embed_image`](#远程模型函数) | `ArkEmbedImageFunction` |
 
 数组包含函数按数值比较不同数字类型，例如 `INT` 的 1 与 `BIGINT` 的 1 相等，比较时保留大整数精度；字符串不会自动转换为数字。
 
@@ -433,18 +442,18 @@ SELECT ark_embed_image(
 FROM items;
 ```
 
-`options_json` 使用严格 JSON 对象；无额外参数可省略该参数，也可传 `'{}'` 或 SQL `NULL` 使用默认配置。只接受下面列出的字段，其他字段直接报错：
+省略 `options_json`、传入 `'{}'` 或 SQL `NULL` 都会使用默认配置。如需配置，可在 JSON 对象中设置以下两项。
 
-| 位置 | 字段 | 说明 |
-|------|------|------|
-| `request`，文本 embedding | `dimensions`、`user` | 维度为正整数；是否支持降维由远端模型决定 |
-| `request`，文本生成 | `temperature`、`top_p`、`max_completion_tokens`、`reasoning_effort`、`user` | 只发送显式设置的参数；需与远端模型能力一致 |
-| `request`，方舟图片 embedding | `dimensions`、`instructions` | 维度为 1024 或 2048；提示词原样发送 |
-| `runtime` | `timeout_ms` | 默认 30000，正整数且不超过 300000；覆盖等待并发名额和完整 HTTP 响应 |
+| 配置项 | 说明 |
+| --- | --- |
+| `request` | 模型参数直接写入 HTTP 请求体，例如 `dimensions`、`temperature`、`max_completion_tokens`。请按远端服务的要求填写参数和取值。 |
+| `runtime` | 仅在本地读取 `timeout_ms`，取值为 1 到 300000 的整数，默认 30000。超时包含等待并发名额和接收完整响应的时间。 |
 
-本地参数错误、远端 HTTP 失败、超时、响应格式错误和执行中断均抛出异常，不提供失败时返回 `NULL` 的配置。输入内容为 SQL `NULL` 时直接返回 `NULL`，不校验其他参数，也不发送请求。空文本 embedding 报错。
+其他顶层字段和 `runtime` 字段会被忽略。`model` 由 SQL 参数指定。向量函数设置 `input` 和 `encoding_format`，文本生成函数设置 `messages`、`stream`、`n` 和 `store`。这些值会覆盖 `request` 中的同名字段。`request` 的内容会发给远端服务，请勿在其中填写密钥。
 
-向量以 `float` 编码请求，转换为 Java `List<Double>`，校验非空、有限数值及显式指定的维度，不额外归一化。OpenAI 读取 `data[0].embedding`，方舟读取 `data.embedding`。方舟图片函数仅暴露单图稠密向量，不支持视频、混合内容、稀疏或多向量输出；不能用 OpenAI 文本 embedding 与另一个模型的图片向量直接做跨模态检索。
+配置结构错误、超时参数无效、远端 HTTP 失败、超时、响应格式错误和执行中断均抛出异常。输入内容为 SQL `NULL` 时直接返回 `NULL`，不校验其他参数，也不发送请求。空文本 embedding 报错。
+
+向量以 `float` 编码请求，转换为 Java `List<Double>`，校验向量非空且每个元素都是有限数值。返回维度以服务实际输出为准，不额外归一化。OpenAI 读取 `data[0].embedding`，方舟读取 `data.embedding`。图片地址或 Base64 内容由服务端校验。方舟图片函数仅暴露单图稠密向量，不支持视频、混合内容、稀疏或多向量输出；不能用 OpenAI 文本 embedding 与另一个模型的图片向量直接做跨模态检索。
 
 文本生成固定 `stream=false`、`n=1`、`store=false`，读取 `choices[0].message.content`。拒绝、内容过滤和缺少文本按远端错误处理；因长度上限截断时返回已有文本。首版不支持 Responses API、工具调用或会话历史。
 
@@ -452,7 +461,7 @@ FROM items;
 
 远程调用按行同步执行，不自动重试或缓存结果。每个客户端最多有 32 个在途请求，连接超时为 2 秒；运行时超时也包含等待并发名额的时间。查询重跑或任务恢复可能重复调用远端。
 
-SQLRec 内置注册上述函数。Flink 使用 HiveCatalog/HiveModule，并部署包含 UDF 的 JAR 后注册：
+部署前请查看[JAR 加载和 Spark SQL 注册示例](./index.md#registration)。在 Flink SQL 中可以执行以下语句注册这三个函数。
 
 ```sql
 CREATE FUNCTION llm_embed_text AS 'com.sqlrec.udf.scalar.LlmEmbedTextFunction';

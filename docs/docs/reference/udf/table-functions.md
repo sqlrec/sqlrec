@@ -4,12 +4,15 @@ SQLRec 表函数通过 `CALL` 调用，以一张或多张缓存表为输入，�
 
 ## 函数列表
 
+本页只有 [`batch_call_service`](#batch-call-service) 使用 Flink SQL 的 `LATERAL TABLE`，其余函数都使用 SQLRec 的 `CALL` 和缓存表。Spark SQL 无法直接注册这些表函数。详见[引擎兼容性](./index.md#engine-support)。
+
 | 场景 | 函数 |
 |------|------|
 | 结果处理 | [`dedup`](#dedup)、[`shuffle`](#shuffle)、[`add_col`](#add-col)、[`truncate_table`](#truncate-table) |
 | 多样性 | [`window_diversify`](#window-diversify)、[`dpp_diversity`](#dpp-diversity)、[`rule_diversity`](#rule-diversity) |
 | 数据转换与合并 | [`json_to_table`](#json-to-table)、[`tag_to_vec`](#tag-to-vec)、[`weighted_merge`](#weighted-merge) |
-| 外部服务 | [`call_service`](#call-service)、[`batch_call_service`](#batch-call-service)、[`call_sqlrec_api`](#call-sqlrec-api)、[`get_growthbook_features`](#get-growthbook-features) |
+| 外部服务 | [`call_service`](#call-service)、[`call_sqlrec_api`](#call-sqlrec-api)、[`get_growthbook_features`](#get-growthbook-features) |
+| 批量推理（仅 Flink SQL） | [`batch_call_service`](#batch-call-service) |
 | 变量与可观测性 | [`get_variables`](#get-variables)、[`set_variables`](#set-variables)、[`feature_coverage_metrics`](#feature-coverage-metrics) |
 | 测试辅助 | [`sleep`](#sleep) |
 

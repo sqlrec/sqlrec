@@ -1,10 +1,9 @@
 package com.sqlrec.udf.llm;
 
+import com.google.gson.Gson;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
-import com.google.gson.JsonParseException;
-import com.google.gson.JsonParser;
 import com.sqlrec.common.internal.utils.MetricsUtils;
 
 import java.net.URI;
@@ -24,6 +23,8 @@ import java.util.concurrent.TimeoutException;
 
 /** OpenAI text and Ark multimodal protocols over a shared, dependency-free JDK client. */
 public final class LlmClient {
+    private static final Gson GSON = new Gson();
+
     private LlmClient() {
     }
 
@@ -42,21 +43,21 @@ public final class LlmClient {
             return null;
         }
         requireNonEmpty(text, "text");
-        LlmOptions options = LlmOptions.parse(optionsJson, "dimensions", "user");
-        JsonObject body = body(model, options);
+        LlmOptions options = parseOptions(model, optionsJson);
+        JsonObject body = options.request;
         body.addProperty("input", text);
         body.addProperty("encoding_format", "float");
         URI uri = endpoint(endpoint, apiKey);
         return MetricsUtils.measureService("embedding",
-                () -> textVector(post(uri, apiKey, body, options, "embedding"), options));
+                () -> textVector(post(uri, apiKey, options, "embedding")));
     }
 
-    private static List<Double> textVector(JsonObject result, LlmOptions options) {
+    private static List<Double> textVector(JsonObject result) {
         JsonArray data = array(result.get("data"));
         if (data.size() != 1) {
             throw invalidResponse();
         }
-        return vector(object(data.get(0)).get("embedding"), options);
+        return vector(object(data.get(0)).get("embedding"));
     }
 
     public static String complete(String endpoint, String apiKey, String model,
@@ -64,9 +65,8 @@ public final class LlmClient {
         if (prompt == null) {
             return null;
         }
-        LlmOptions options = LlmOptions.parse(optionsJson, "temperature", "top_p",
-                "max_completion_tokens", "reasoning_effort", "user");
-        JsonObject body = body(model, options);
+        LlmOptions options = parseOptions(model, optionsJson);
+        JsonObject body = options.request;
         JsonObject message = new JsonObject();
         message.addProperty("role", "user");
         message.addProperty("content", prompt);
@@ -78,7 +78,7 @@ public final class LlmClient {
         body.addProperty("store", false);
         URI uri = endpoint(endpoint, apiKey);
         return MetricsUtils.measureService("llm",
-                () -> completion(post(uri, apiKey, body, options, "llm")));
+                () -> completion(post(uri, apiKey, options, "llm")));
     }
 
     private static String completion(JsonObject result) {
@@ -105,19 +105,8 @@ public final class LlmClient {
             return null;
         }
         requireNonEmpty(image, "image");
-        if (!image.startsWith("data:image/")) {
-            endpoint(image, "");
-        } else if (!image.matches("(?s)data:image/[A-Za-z0-9.+-]+;base64,[A-Za-z0-9+/]+={0,2}")) {
-            throw new IllegalArgumentException("image must be an HTTP(S) URL or an image Base64 data URI");
-        }
-        LlmOptions options = LlmOptions.parse(optionsJson, "dimensions", "instructions");
-        if (options.request.has("dimensions")) {
-            int dimensions = LlmOptions.positiveInt(options.request, "dimensions");
-            if (dimensions != 1024 && dimensions != 2048) {
-                throw new IllegalArgumentException("Ark dimensions must be 1024 or 2048");
-            }
-        }
-        JsonObject body = body(model, options);
+        LlmOptions options = parseOptions(model, optionsJson);
+        JsonObject body = options.request;
         JsonObject imageUrl = new JsonObject();
         imageUrl.addProperty("url", image);
         JsonObject input = new JsonObject();
@@ -129,16 +118,25 @@ public final class LlmClient {
         body.addProperty("encoding_format", "float");
         URI uri = endpoint(endpoint, apiKey);
         return MetricsUtils.measureService("embedding", () -> {
-            JsonObject result = post(uri, apiKey, body, options, "embedding");
-            return vector(object(result.get("data")).get("embedding"), options);
+            JsonObject result = post(uri, apiKey, options, "embedding");
+            return vector(object(result.get("data")).get("embedding"));
         });
     }
 
-    private static JsonObject body(String model, LlmOptions options) {
+    private static LlmOptions parseOptions(String model, String json) {
         requireNonEmpty(model, "model");
-        JsonObject body = options.request.deepCopy();
-        body.addProperty("model", model);
-        return body;
+        JsonObject request;
+        JsonObject runtime;
+        try {
+            JsonObject root = json == null ? new JsonObject() : GSON.fromJson(json, JsonObject.class);
+            request = root.has("request") ? root.getAsJsonObject("request") : new JsonObject();
+            runtime = root.getAsJsonObject("runtime");
+        } catch (RuntimeException e) {
+            // Gson errors may contain user-supplied values.
+            throw new IllegalArgumentException("Invalid options_json");
+        }
+        request.addProperty("model", model);
+        return new LlmOptions(request, runtime);
     }
 
     private static URI endpoint(String endpoint, String apiKey) {
@@ -165,9 +163,9 @@ public final class LlmClient {
         }
     }
 
-    private static JsonObject post(URI uri, String apiKey, JsonObject body, LlmOptions options, String type) {
+    private static JsonObject post(URI uri, String apiKey, LlmOptions options, String type) {
         long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(options.timeoutMs);
-        String json = body.toString();
+        String json = options.request.toString();
         HttpRequest.Builder builder = HttpRequest.newBuilder(uri)
                 .timeout(Duration.ofMillis(options.timeoutMs))
                 .header("Content-Type", "application/json; charset=utf-8")
@@ -218,8 +216,8 @@ public final class LlmClient {
         }
         JsonElement parsed;
         try {
-            parsed = JsonParser.parseString(response.body());
-        } catch (JsonParseException e) {
+            parsed = GSON.fromJson(response.body(), JsonElement.class);
+        } catch (RuntimeException e) {
             throw invalidResponse();
         }
         JsonObject result = object(parsed);
@@ -237,7 +235,7 @@ public final class LlmClient {
         return remaining;
     }
 
-    private static List<Double> vector(JsonElement element, LlmOptions options) {
+    private static List<Double> vector(JsonElement element) {
         if (element == null || !element.isJsonArray() || element.getAsJsonArray().size() == 0) {
             throw invalidResponse();
         }
@@ -251,10 +249,6 @@ public final class LlmClient {
                 throw invalidResponse();
             }
             vector.add(value);
-        }
-        if (options.request.has("dimensions")
-                && vector.size() != LlmOptions.positiveInt(options.request, "dimensions")) {
-            throw new RuntimeException("LLM embedding dimension does not match requested dimensions");
         }
         return vector;
     }

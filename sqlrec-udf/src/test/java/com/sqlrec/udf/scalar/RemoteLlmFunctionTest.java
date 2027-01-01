@@ -1,7 +1,7 @@
 package com.sqlrec.udf.scalar;
 
+import com.google.gson.Gson;
 import com.google.gson.JsonObject;
-import com.google.gson.JsonParser;
 import com.sqlrec.udf.config.FunctionConfigs;
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
@@ -28,6 +28,7 @@ import java.util.concurrent.atomic.AtomicReference;
 import static org.junit.jupiter.api.Assertions.*;
 
 class RemoteLlmFunctionTest {
+    private static final Gson GSON = new Gson();
     private HttpServer server;
     private String endpoint;
     private final AtomicInteger requests = new AtomicInteger();
@@ -47,8 +48,8 @@ class RemoteLlmFunctionTest {
             requests.incrementAndGet();
             authorization.set(exchange.getRequestHeaders().getFirst("Authorization"));
             upgrade.set(exchange.getRequestHeaders().getFirst("Upgrade"));
-            request.set(JsonParser.parseString(new String(exchange.getRequestBody().readAllBytes(),
-                    StandardCharsets.UTF_8)).getAsJsonObject());
+            request.set(GSON.fromJson(new String(exchange.getRequestBody().readAllBytes(),
+                    StandardCharsets.UTF_8), JsonObject.class));
             respond(exchange, response, status);
         });
         server.start();
@@ -138,26 +139,50 @@ class RemoteLlmFunctionTest {
     }
 
     @Test
-    void invalidOptionsAndReservedFieldsFailLocally() {
-        for (String options : Arrays.asList("", "null", "[]", "broken", "{request:{}}", "{} trailing",
+    void forwardsModelOptionsButKeepsProtocolFieldsAndRuntimeLocal() {
+        embed.evaluate(endpoint, "key", "model", "text",
+                "{\"request\":{\"model\":\"other\",\"input\":\"other\",\"encoding_format\":\"base64\","
+                        + "\"extra\":{\"enabled\":true}},\"runtime\":{\"retries\":1},\"ignored\":true}");
+        JsonObject body = request.get();
+        assertEquals("model", body.get("model").getAsString());
+        assertEquals("text", body.get("input").getAsString());
+        assertEquals("float", body.get("encoding_format").getAsString());
+        assertTrue(body.getAsJsonObject("extra").get("enabled").getAsBoolean());
+        assertFalse(body.has("runtime"));
+        assertFalse(body.has("retries"));
+        assertFalse(body.has("ignored"));
+
+        response = "{\"choices\":[{\"message\":{\"content\":\"ok\"}}]}";
+        complete.evaluate(endpoint, "key", "model", "prompt",
+                "{\"request\":{\"temperature\":3,\"seed\":42,\"messages\":[],\"stream\":true,\"n\":5,\"store\":true}}");
+        body = request.get();
+        assertEquals(3, body.get("temperature").getAsInt());
+        assertEquals(42, body.get("seed").getAsInt());
+        assertEquals("prompt", body.getAsJsonArray("messages").get(0).getAsJsonObject().get("content").getAsString());
+        assertFalse(body.get("stream").getAsBoolean());
+        assertFalse(body.get("store").getAsBoolean());
+        assertEquals(1, body.get("n").getAsInt());
+    }
+
+    @Test
+    void imageFormatAndDimensionsAreHandledByTheService() {
+        response = "{\"data\":{\"embedding\":[1,2]}}";
+        assertEquals(Arrays.asList(1.0, 2.0), image.evaluate(endpoint, "key", "vision", "asset:123",
+                "{\"request\":{\"dimensions\":3}}"));
+        assertEquals(3, request.get().get("dimensions").getAsInt());
+        assertEquals("asset:123", request.get().getAsJsonArray("input").get(0).getAsJsonObject()
+                .getAsJsonObject("image_url").get("url").getAsString());
+    }
+
+    @Test
+    void invalidOptionsStructureTimeoutAndTransportArgumentsFailLocally() {
+        for (String options : Arrays.asList("", "null", "[]", "broken", "{} trailing",
                 "{\"request\":null}", "{\"runtime\":{\"timeout_ms\":0}}",
                 "{\"runtime\":{\"timeout_ms\":1.1}}", "{\"runtime\":{\"timeout_ms\":300001}}",
-                "{\"runtime\":{\"on_error\":\"null\"}}", "{\"runtime\":{\"on_error\":\"error\"}}",
-                "{\"runtime\":{\"retries\":1}}",
-                "{\"request\":{\"model\":\"override\"}}", "{\"request\":{\"encoding_format\":\"base64\"}}",
-                "{\"request\":{\"dimensions\":\"2\"}}", "{\"request\":{\"dimensions\":-1}}",
-                "{\"request\":{\"input\":\"override\"}}")) {
+                "{\"runtime\":{\"timeout_ms\":4294967297}}", "{\"runtime\":{\"timeout_ms\":\"100\"}}")) {
             assertThrows(IllegalArgumentException.class,
                     () -> embed.evaluate(endpoint, "key", "model", "text", options), options);
         }
-        assertThrows(IllegalArgumentException.class, () -> complete.evaluate(endpoint, "key", "model", "prompt",
-                "{\"request\":{\"temperature\":3}}"));
-        assertThrows(IllegalArgumentException.class, () -> complete.evaluate(endpoint, "key", "model", "prompt",
-                "{\"request\":{\"top_p\":\"0.5\"}}"));
-        assertThrows(IllegalArgumentException.class, () -> image.evaluate(endpoint, "key", "vision", "file:///tmp/image", "{}"));
-        assertThrows(IllegalArgumentException.class, () -> image.evaluate(endpoint, "key", "vision", "data:image/png;base64,broken?", "{}"));
-        assertThrows(IllegalArgumentException.class, () -> image.evaluate(endpoint, "key", "vision", "https://example.com/x",
-                "{\"request\":{\"dimensions\":3}}"));
         assertThrows(IllegalArgumentException.class, () -> embed.evaluate("file:///tmp/request", "key", "model", "text", "{}"));
         assertThrows(IllegalArgumentException.class, () -> embed.evaluate(endpoint, "secret\r\ninjected", "model", "text", "{}"));
         assertThrows(IllegalArgumentException.class, () -> embed.evaluate(endpoint, "key", "model", "", "{}"));
@@ -165,7 +190,7 @@ class RemoteLlmFunctionTest {
     }
 
     @Test
-    void malformedEmbeddingResponsesAndDimensionMismatchesAreRejected() {
+    void malformedEmbeddingResponsesAreRejected() {
         for (String bad : Arrays.asList("not json", "null", "[]", "{}", "{\"data\":[]}",
                 "{\"data\":{}}", "{\"data\":[null]}", "{\"data\":[1]}",
                 "{\"data\":[{\"embedding\":[]}]}", "{\"data\":[{\"embedding\":[null]}]}",
@@ -176,16 +201,6 @@ class RemoteLlmFunctionTest {
                     () -> embed.evaluate(endpoint, "key", "model", "text", "{}"));
             assertEquals("Invalid LLM response", failure.getMessage());
         }
-        response = "{\"data\":[{\"embedding\":[1,2]}]}";
-        RuntimeException textMismatch = assertThrows(RuntimeException.class,
-                () -> embed.evaluate(endpoint, "key", "model", "text",
-                        "{\"request\":{\"dimensions\":3}}"));
-        assertEquals("LLM embedding dimension does not match requested dimensions", textMismatch.getMessage());
-        response = "{\"data\":{\"embedding\":[1,2]}}";
-        RuntimeException imageMismatch = assertThrows(RuntimeException.class,
-                () -> image.evaluate(endpoint, "key", "model", "https://example.com/x",
-                        "{\"request\":{\"dimensions\":1024}}"));
-        assertEquals("LLM embedding dimension does not match requested dimensions", imageMismatch.getMessage());
         response = "{\"data\":[{\"embedding\":[1,2]}]}";
         RuntimeException invalidImageResponse = assertThrows(RuntimeException.class,
                 () -> image.evaluate(endpoint, "key", "model", "https://example.com/x", "{}"));

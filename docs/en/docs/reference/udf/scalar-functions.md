@@ -2,6 +2,8 @@
 
 Scalar functions are used in expressions such as `SELECT`, `WHERE`, and `ORDER BY`, and return one value for each input row. SQLRec provides both Calcite standard functions and built-in scalar functions for recommendation workloads.
 
+For Flink SQL and Spark SQL, see the [UDF class names](#sqlrec-built-in-scalar-functions) and [SQL examples](./index.md#registration).
+
 ## Calcite Built-in Functions
 
 In addition to SQLRec's own UDFs, regular `SELECT` queries can directly use the Apache Calcite 1.32.0 standard functions bundled with SQLRec. They do not need to be registered with `CREATE FUNCTION`.
@@ -49,15 +51,22 @@ The Calcite reference may describe a newer version than the one used by SQLRec a
 
 ## SQLRec Built-in Scalar Functions
 
-| Purpose | Functions |
-|---------|-----------|
-| Array predicates | [`array_contains`](#array-contains), [`array_contains_all`](#array-contains-all), [`array_contains_any`](#array-contains-any) |
-| Vector operations | [`random_vec`](#random-vec), [`l2_norm`](#l2-norm), [`ip`](#ip) |
-| [Vector search](#vector-search) | `inner_product`, `cosine`, `l2`, `ip` |
-| [Text search](#text-search) | `text_match`, `text_match_all`, `text_match_phrase`, `text_score` |
-| Request identifiers | [`uuid`](#uuid) |
-| Execution variables | [`get`](#get) |
-| Remote models | [`llm_embed_text`, `llm_complete`, `ark_embed_image`](#remote-model-functions) |
+For Flink SQL and Spark SQL, prefix the class name with `com.sqlrec.udf.scalar.` and follow the [registration examples](./index.md#registration). A dash marks a SQLRec-only implementation. Both `ip` and `inner_product` use `IpFunction`. Register each name you intend to call.
+
+| Purpose | Functions | Flink / Spark Hive UDF class |
+| --- | --- | --- |
+| Array predicates | [`array_contains`](#array-contains), [`array_contains_all`](#array-contains-all), [`array_contains_any`](#array-contains-any) | — |
+| Random vector | [`random_vec`](#random-vec) | `RandomVecFunction` |
+| Normalization | [`l2_norm`](#l2-norm) | `L2NormFunction` |
+| Inner product | [`ip`](#ip), [`inner_product`](#vector-search) | `IpFunction` |
+| Cosine similarity | [`cosine`](#vector-search) | `CosineFunction` |
+| Squared L2 distance | [`l2`](#vector-search) | `L2Function` |
+| Text search | [`text_match`](#text-search), [`text_match_all`](#text-search), [`text_match_phrase`](#text-search), [`text_score`](#text-search) | — |
+| Request identifiers | [`uuid`](#uuid) | `UuidFunction` |
+| Execution variables | [`get`](#get) | — |
+| Text embedding | [`llm_embed_text`](#remote-model-functions) | `LlmEmbedTextFunction` |
+| Text generation | [`llm_complete`](#remote-model-functions) | `LlmCompleteFunction` |
+| Image embedding | [`ark_embed_image`](#remote-model-functions) | `ArkEmbedImageFunction` |
 
 Numeric array predicates compare values across numeric types; `INT 1` and `BIGINT 1` match without losing large integer precision. Strings are not converted to numbers.
 
@@ -421,18 +430,18 @@ SELECT ark_embed_image(
 ) AS embedding FROM items;
 ```
 
-Options must be a strict JSON object. Omit the last argument or use `'{}'` or SQL `NULL` for defaults. Unknown fields are rejected.
+Omit `options_json` or pass `'{}'` or SQL `NULL` for defaults. To supply options, use a JSON object with two optional sections.
 
-| Section | Allowed fields |
-|---------|----------------|
-| `request`, text embedding | `dimensions` (positive integer), `user` |
-| `request`, completion | `temperature` (0–2), `top_p` (0–1), `max_completion_tokens` (positive integer), `reasoning_effort`, `user` |
-| `request`, Ark image embedding | `dimensions` (1024 or 2048), `instructions` |
-| `runtime` | `timeout_ms` (positive integer, default 30000, maximum 300000) |
+| Section | Behavior |
+| --- | --- |
+| `request` | The UDF forwards model parameters such as `dimensions`, `temperature` or `max_completion_tokens` in the HTTP body. The remote service determines which parameters and values it accepts. |
+| `runtime` | Only `timeout_ms` is used locally. It must be an integer from 1 to 300000 and defaults to 30000. The timeout includes waiting for a concurrency slot and receiving the full response. |
 
-Only explicitly supplied model parameters are sent; they must be supported by the remote model. Runtime options are never sent to the API. The timeout covers waiting for a concurrency slot and receiving the complete HTTP response. Local validation errors, HTTP failures, timeouts, invalid remote responses and interruptions all throw exceptions. There is no option to return `NULL` on failure. A SQL `NULL` input returns `NULL` without validating other arguments or making a request. Empty text embedding inputs are rejected.
+The UDF ignores other top-level and runtime fields. The SQL argument sets `model`. For embeddings the UDF sets `input` and `encoding_format`. For completions it sets `messages`, `stream`, `n` and `store`. These values override matching keys in `request`. Keep credentials out of `request` because the service receives its contents.
 
-Embedding requests force `encoding_format="float"`. Results are nonempty finite vectors returned as `List<Double>`, with an explicit dimension checked when supplied. They are not normalized locally. OpenAI results use `data[0].embedding`; Ark results use `data.embedding`. Images can be accessible HTTP(S) URLs or `data:image/...;base64,...` URIs. The Ark function exposes single-image dense vectors only; video, mixed content, sparse and multi-vector outputs are outside this interface. Text vectors from a different model cannot be assumed to align with these image vectors.
+Invalid options structure, invalid timeouts, HTTP failures, timeouts, malformed responses and interruptions raise exceptions. A SQL `NULL` input returns `NULL` without validating other arguments or making a request. Empty text embedding inputs are rejected.
+
+Embedding requests force `encoding_format="float"`. Results are nonempty finite vectors returned as `List<Double>`, using the dimensions returned by the service. The UDF does not normalize them. OpenAI results use `data[0].embedding`; Ark results use `data.embedding`. The service validates the image URL or `data:image/...;base64,...` URI. The Ark function exposes single-image dense vectors only; video, mixed content, sparse and multi-vector outputs are outside this interface. Text vectors from a different model cannot be assumed to align with these image vectors.
 
 Completions wrap the prompt in one user message and force `stream=false`, `n=1`, `store=false`. The result is `choices[0].message.content`. Refusals, content filtering and missing text are remote errors; a length-limited completion returns its partial text. Responses API, tools and conversation history are not supported.
 
@@ -440,7 +449,7 @@ Self-hosted `huggingface.transformers` services expose `/v1/chat/completions` an
 
 Remote calls are synchronous per row, with no automatic retries or result cache. Each client allows up to 32 in-flight requests and uses a 2-second connection timeout; the runtime timeout also covers waiting for a slot. Re-execution or task recovery can repeat remote calls.
 
-SQLRec registers these functions by default. In Flink, deploy the UDF JAR with Hive support (HiveCatalog/HiveModule) and register:
+Check the [JAR loading instructions and Spark SQL example](./index.md#registration) before deploying these functions. In Flink SQL, register all three with the following statements.
 
 ```sql
 CREATE FUNCTION llm_embed_text AS 'com.sqlrec.udf.scalar.LlmEmbedTextFunction';

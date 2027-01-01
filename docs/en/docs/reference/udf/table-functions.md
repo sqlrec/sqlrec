@@ -4,12 +4,15 @@ SQLRec table functions are called with `CALL`. They accept one or more cached ta
 
 ## Function List
 
+Only [`batch_call_service`](#batch-call-service) uses Flink SQL's `LATERAL TABLE`. All other functions on this page use SQLRec's `CALL` and cached tables. Spark SQL cannot register these table functions directly. See [Engine support](./index.md#engine-support).
+
 | Scenario | Functions |
 |----------|-----------|
 | Result processing | [`dedup`](#dedup), [`shuffle`](#shuffle), [`add_col`](#add-col), [`truncate_table`](#truncate-table) |
 | Diversity | [`window_diversify`](#window-diversify), [`dpp_diversity`](#dpp-diversity), [`rule_diversity`](#rule-diversity) |
 | Conversion and merging | [`json_to_table`](#json-to-table), [`tag_to_vec`](#tag-to-vec), [`weighted_merge`](#weighted-merge) |
-| External services | [`call_service`](#call-service), [`batch_call_service`](#batch-call-service), [`call_sqlrec_api`](#call-sqlrec-api), [`get_growthbook_features`](#get-growthbook-features) |
+| External services | [`call_service`](#call-service), [`call_sqlrec_api`](#call-sqlrec-api), [`get_growthbook_features`](#get-growthbook-features) |
+| Batch inference (Flink SQL only) | [`batch_call_service`](#batch-call-service) |
 | Variables and observability | [`get_variables`](#get-variables), [`set_variables`](#set-variables), [`feature_coverage_metrics`](#feature-coverage-metrics) |
 | Testing utility | [`sleep`](#sleep) |
 
