@@ -4,7 +4,6 @@
 
 - 已有 HTTP 模型服务：使用下面的 `external` 模型接入，不需要 SQLRec 训练、导出或部署推理容器。
 - 需要 SQLRec 训练并部署模型：先准备[服务环境](../operations/deployment.md)，再按[训练型模型流程](#训练型模型的完整流程)操作。
-- 使用 Hugging Face 模型：下载 Hub 快照后直接创建服务，见[后端差异](#hugging-face-模型的不同之处)。
 
 ## 接入已有 HTTP 模型服务
 
@@ -53,7 +52,7 @@ LIKE external_rank_output;
 ]
 ```
 
-输入表中已有字段的 SQL NULL 值会作为显式 JSON `null` 发送，不会省略该键；输入表中不存在的字段不生成对应键。服务提供方应按模型约定处理空值，TZRec、GBDT 和 Hugging Face 的输入要求见[内置模型](../reference/models/builtin-models.md)。
+输入表中已有字段的 SQL NULL 值会作为显式 JSON `null` 发送，不会省略该键；输入表中不存在的字段不生成对应键。服务提供方应按模型约定处理空值。
 
 服务返回按输出字段组织的 JSON 数组；每个数组长度必须与输入行数一致，顺序与输入对应：
 
@@ -81,7 +80,6 @@ LIKE external_rank_output;
 | --- | --- | --- | --- | --- |
 | tzrec WideAndDeep / DeepFM / DSSM / MMoE / RocketLaunching | SQL 表 | 训练 | 需要 | export |
 | LightGBM / XGBoost / CatBoost | SQL 表 | 训练 | 需要 | export |
-| Hugging Face Transformers | Hub 快照 | 下载，不需要 ON 表 | 不支持 | origin |
 | external | 已有 HTTP 服务 | 不支持 | 不支持 | 不需要 |
 
 配置参数见[内置模型](../reference/models/builtin-models.md)。
@@ -91,12 +89,12 @@ LIKE external_rank_output;
 | 对象 | 作用 |
 |------|------|
 | Model | 保存模型类型、输入字段、模型契约及默认配置 |
-| Checkpoint | 一次训练、下载或导出产生的版本化结果 |
+| Checkpoint | 一次训练或导出产生的版本化结果 |
 | Service | 将指定 Checkpoint 部署为可调用的在线服务 |
 
 Checkpoint 有两种类型：
 
-- `origin`：训练或下载产生的原始结果。
+- `origin`：训练产生的原始结果。
 - `export`：由 `EXPORT MODEL` 生成、可供 tzrec 或 GBDT 在线服务加载的结果。
 
 Checkpoint 名称是用户自定义的版本标识。TRAIN 同名运行中或成功任务直接复用，失败重试保留存储目录，并按本次 SQL 参数重新提交；需要重新提供训练数据和参数。EXPORT 同名目标在校验通过后清理并重新导出，被服务引用的目标不能覆盖。源和目标须不同，导出源须为成功的 origin checkpoint。
@@ -220,23 +218,11 @@ LIKE item_rank_output;
 
 外部服务的请求和响应约定见[HTTP 推理协议](#接入已有-http-模型服务)。
 
-## Hugging Face 模型的不同之处
-
-Hugging Face 后端的 `TRAIN MODEL` 表示从 Hub 下载指定 revision，不是使用 SQL 表训练，因此不需要 `ON data_source`：
-
-```sql
-TRAIN MODEL text_embedding_model CHECKPOINT = 'v1' WITH (
-  'revision' = 'main'
-);
-```
-
-该 checkpoint 的类型为 origin，可以直接创建服务；当前不支持 `EXPORT MODEL`。完整的任务和参数见[内置模型](../reference/models/builtin-models.md)。
-
 ## 常见问题
 
 ### 创建 Service 时提示 checkpoint 类型错误
 
-确认模型后端需要的 checkpoint 类型。tzrec 和 GBDT 需要 export，Hugging Face 使用 origin，external 不需要 checkpoint。
+TZRec 和 GBDT 服务需要 `export` checkpoint。`external` 服务使用已有推理地址。
 
 ### 训练数据字段不匹配
 

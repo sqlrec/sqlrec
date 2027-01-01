@@ -387,7 +387,7 @@ API 发布推荐流程；Service 提供模型预测。
 | 路由限制 | 可转发的 CTE 等进入 Gateway；SQLRec 扩展不能靠转发绕过限制 |
 | 纯元数据 DDL | 本地适配层写 HMS，不创建 Flink 执行环境 |
 
-详见[SQL 参考](./sql.md#元数据-ddl)与[客户端连接](../guides/clients.md#gateway-errors)。
+详见 [SQL 参考](./sql.md#元数据-ddl)与 [Gateway 转发配置](../operations/deployment.md#gateway-转发配置)。
 
 ### 内存与状态边界
 

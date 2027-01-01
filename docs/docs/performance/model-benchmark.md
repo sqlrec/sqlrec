@@ -1,10 +1,10 @@
 # 模型效果测试
 
-本页展示 SQLRec 内置模型在四个公开数据集上的推荐效果，覆盖物品召回、二分类排序和多任务预测。你可以查看各模型的验证结果，并使用仓库中的 `benchmark/model_quality/` 脚本复现。SQL 请求的吞吐与延迟见 [SQL性能测试](./sql-benchmark.md)。
+本页展示 SQLRec 内置模型在四个公开数据集上的推荐效果，覆盖物品召回、二分类排序和多任务预测。你可以查看已发布的结果，或使用 `benchmark/model_quality/` 运行当前的评估。SQL 请求的吞吐与延迟见 [SQL 性能测试](./sql-benchmark.md)。
 
 ## 测试结果
 
-全部 28 个数据集/模型组合均使用完整训练集训练、完整验证集评估，结果已独立复算。
+以下为已发布的测试结果。全部 28 个数据集与模型组合均用完整训练集训练、完整验证集评估，结果已独立复算。下文的训练配置记录的是这次测试使用的设置。
 
 ### 排序
 
@@ -80,35 +80,34 @@ Criteo 数值缺失填 0，类别缺失使用固定占位值。神经排序模�
 
 树模型训练 100 轮，MovieLens LightGBM 为 300 轮。DSSM 统一使用 `negative_sampling=pool`，负例数 256、池容量 4096；向量维度为 MovieLens/KuaiRand 32、KuaiRec 16。训练资源为 2 CPU / 4 GiB，推理服务为 1 CPU / 2 GiB。
 
-## 复现测试
+## 运行当前测试 {#复现测试}
 
-先按[服务部署](../operations/deployment.md)准备 SQLRec、Kyuubi、共享存储和 Milvus，服务与模型镜像使用当前源码构建。在仓库根目录执行：
+先按[服务部署](../operations/deployment.md)准备 SQLRec、Kyuubi 和共享存储。运行 DSSM 等双塔召回模型还需要 Milvus。测试成绩可能随模型参数和数据版本变化。在仓库根目录执行：
 
 ```bash
 python3 -m venv .venv
 .venv/bin/python -m pip install -r benchmark/model_quality/requirements.txt
 source deploy/env.sh
 
-# 每个数据版本准备一次，后续运行复用。
-.venv/bin/python -m benchmark.model_quality.prepare --dataset all --upload
-
 # 先运行一个数据集和模型。
+.venv/bin/python -m benchmark.model_quality.prepare --dataset movielens100k --upload
 .venv/bin/python -m benchmark.model_quality --dataset movielens100k --model deepfm --full-eval
 
 # 运行全部 28 个组合。
+.venv/bin/python -m benchmark.model_quality.prepare --dataset all --upload
 .venv/bin/python -m benchmark.model_quality --model all --full-eval
 ```
 
-仅测试 Criteo 时，将数据集参数改为 `--dataset criteo1m`；搭配 `--model all` 可运行其支持的六个模型，且不需要 Milvus。
+每个数据版本准备一次，后续运行可复用。仅测试 Criteo 时，在准备与运行命令中都指定 `--dataset criteo1m`。运行命令搭配 `--model all` 可覆盖该数据集支持的六个排序模型。
 
 以上命令使用完整验证集；省略 `--full-eval` 时，默认最多评估 20,000 条排序记录或 1,000 个召回查询，训练数据不变。
 
-每次运行后，在 `benchmark/model_quality/runs/` 的对应目录查看 `summary.md`，其中包含指标和完成状态；`config.json` 记录各模型的实际配置。需要检查原始预测时，增加 `--save-predictions`。
+每次运行后，在 `benchmark/model_quality/runs/` 的对应目录查看 `summary.md`，其中包含指标和完成状态。该目录下的 `<dataset>/<model>/config.json` 记录模型的实际配置。需要检查原始预测时，增加 `--save-predictions`。
 
 ## 调整配置
 
 - 数据字段、标签和特征视图：`benchmark/model_quality/configs/datasets/*.yaml`。
-- 模型与训练参数：`benchmark/model_quality/config.py`，支持按数据集、模型分别配置。
+- 模型与训练参数：`benchmark/model_quality/configs/models/*.yaml`，可按数据集覆盖。运行自定义配置时，用 `--model-config <YAML 路径>` 指定文件。
 - 参数含义与 SQL 用法：见[内置模型](../reference/models/builtin-models.md)；完整测试配置及运行选项见 [benchmark README](https://github.com/sqlrec/sqlrec/blob/master/benchmark/model_quality/README.md)。
 
 调整后应使用相同验证数据和候选范围比较结果。修改数据准备规则或特征定义时，需要重新运行数据准备命令。

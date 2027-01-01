@@ -11,9 +11,12 @@ bash bin/test.sh --all -pl sqlrec-core -am
 The command caches images and deletes the existing `minikube` profile before
 preparing Minikube. If the CLI or profile is missing, the report marks both
 steps as `SKIPPED` and explains why. The command then deploys dependencies and
-runs Maven tests and the SQL performance, GrowthBook, Hugging Face and full
-model quality benchmarks. It stops at the first failure. The local Python
-contract tests run separately. Maven uses the `test` phase.
+runs Maven tests and the SQL performance, GrowthBook, Hugging Face, and model
+quality benchmarks. Model quality runs all 28 model and dataset combinations
+with the default sampled validation sets. The script stops at the first
+failure. Maven runs its `test` phase, which also includes the Hugging Face
+Python contract tests when the `sqlrec-model` module is built and its Python
+tests are enabled.
 
 Each invocation creates `benchmark/runs/<timestamp>_<id>/`. The terminal prints
 the report path at startup and on exit. Set `TEST_REPORT_ROOT` to change the

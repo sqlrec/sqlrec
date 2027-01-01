@@ -21,9 +21,9 @@
 | 项目 | 规模 |
 |------|------|
 | 用户 | 6,040 |
-| 物品 | 3,706 部电影 |
+| 物品 | 3,883 部电影，其中 3,706 部有评分 |
 | 评分 | 约 100 万条 |
-| 向量维度 | 64 |
+| 向量维度 | 32 |
 
 推荐流程定义在 `benchmark/sql_performance/init_sqlrec_sql.sql`。
 
@@ -63,21 +63,21 @@ cd benchmark/sql_performance
 bash init.sh
 ```
 
-初始化脚本与 `mvn test` 共用仓库根目录的 `.venv`。脚本会在需要时创建环境并安装 benchmark 依赖；如需指定创建环境所用的 Python（需 3.10 或更新），可设置 `PYTHON_BOOTSTRAP`。
+初始化脚本与 `mvn test` 共用仓库根目录的 `.venv`。脚本会在需要时用 Python 3.11 或更新版本创建环境并安装 benchmark 依赖。可通过 `PYTHON_BOOTSTRAP` 指定 Python。
 
 脚本会执行：
 
 1. 部署 Kyuubi 并准备 `wrk`。
 2. 创建 Milvus `item_embedding` collection 和索引。
-3. 下载 MovieLens-1M，转换为 Parquet 并上传到 HDFS。
+3. 下载 MovieLens-1M，转换为 Parquet 并上传到 JuiceFS。
 4. 创建离线表和在线 Connector 表。
-5. 通过 Spark SQL 计算热门、兴趣类目和 ItemCF 特征。
+5. 通过 Spark SQL 计算热门、兴趣类目和 ItemCF 特征，生成训练样本并将其复制到 HDFS。
 6. 训练、导出并部署 Wide & Deep 和 DSSM 模型。
 7. 将特征写入 Redis，将模型生成的物品向量写入 Milvus。
 8. 注册 SQL 函数和 `main_rec` API。
 9. 通过 Beeline 分别调用默认流程和模型流程，做基本验证。
 
-`init.sh` 会修改测试环境中的 HDFS、Redis、Milvus、Kafka 和 SQLRec 元数据，不要对共享或生产环境执行。
+`init.sh` 会修改测试环境中的 JuiceFS、HDFS、Redis、Milvus、Kafka 和 SQLRec 元数据。请在独立测试环境中执行。
 
 ## 执行压测
 

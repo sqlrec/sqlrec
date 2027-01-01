@@ -24,6 +24,7 @@ CREATE TABLE user_profile (
 | JDBC | PostgreSQL, MySQL, and other relational databases | Yes | Yes | Yes | Filter pushdown, connection pooling |
 | MongoDB | Document data | Yes | Yes | Yes | Complex filter pushdown |
 | Kafka | Recommendation logs and behavior events | No | Yes | Managed by Kafka | Asynchronous message writes |
+| [RocketMQ](../reference/connectors/builtin-connectors.md#rocketmq-connector) | Normal, delayed, and scheduled messages | No | Yes | Managed by RocketMQ | JSON messages with per-message broker acknowledgment |
 | Filesystem | Demos, tests, and small static datasets | Yes | In memory only | No | Initial data from CSV or JSON |
 
 `INSERT`, `UPDATE`, and `DELETE` on a Filesystem table change only the data in the current SQLRec process; they do not write back to the source file. Use this connector for demos and tests, not production persistence.
@@ -49,7 +50,7 @@ Declaring `PRIMARY KEY` therefore does not mean every row must have a unique key
 
 ### Data Types
 
-Each SQL field type must be convertible to and from the actual source value. Prefer explicit types such as `BIGINT`, `DOUBLE`, `VARCHAR`, and `ARRAY<FLOAT>` instead of relying on implicit conversion.
+Each SQL field type must be convertible to and from the actual source value. Prefer explicit types such as `BIGINT`, `DOUBLE`, `STRING`, and `ARRAY<FLOAT>` instead of relying on implicit conversion.
 
 ### Connection Address
 
@@ -57,7 +58,7 @@ Each SQL field type must be convertible to and from the actual source value. Pre
 
 ## Querying and Writing
 
-Use a connector table like a regular SQL table:
+The Redis table above supports primary-key lookups and writes with `INSERT`:
 
 ```sql
 SELECT * FROM user_profile WHERE user_id = 1001;
@@ -65,7 +66,7 @@ SELECT * FROM user_profile WHERE user_id = 1001;
 INSERT INTO user_profile VALUES (1001, 'CN', 25);
 ```
 
-Capabilities differ by connector. Kafka is write-only, Redis is optimized for primary-key lookup, and Milvus vector search is triggered by a specific Join pattern. Check the limitations for the selected [built-in connector](../reference/connectors/builtin-connectors.md) before using it.
+See [Built-in Connectors](../reference/connectors/builtin-connectors.md) for the operations each connector supports.
 
 ## Next Steps
 

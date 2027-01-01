@@ -116,7 +116,7 @@ these same configs. New MMoE exports include ordered `tasks` / `output_fields`
 in the existing manifest, and validate real TorchScript output keys and shapes
 before publication. Training does not pre-scan labels or create a validation
 rendezvous; prepare samples according to the
-[built-in model sample formats](../../../../../docs/en/docs/reference/models/builtin-models.md#tzrec-sample-data-formats):
+[TZRec sample data formats](../../../../../docs/en/docs/reference/models/tzrec.md#tzrec-sample-data-formats):
 
 ```sh
 bash bin/verify_tzrec_image.sh sqlrec/tzrec:VERSION-cpu arm64

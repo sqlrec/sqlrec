@@ -1,10 +1,10 @@
 # Model Quality Test
 
-This page shows the recommendation quality of SQLRec's built-in models on four public datasets, covering retrieval, binary ranking, and multitask prediction. You can compare validation results and reproduce them with `benchmark/model_quality/`. For request throughput and latency, see [SQL Performance Test](./sql-benchmark.md).
+This page shows the recommendation quality of SQLRec's built-in models on four public datasets, covering retrieval, binary ranking, and multitask prediction. You can compare published results or run the current evaluation with `benchmark/model_quality/`. For request throughput and latency, see [SQL Performance Test](./sql-benchmark.md).
 
 ## Results
 
-All 28 dataset/model combinations were trained on the complete training splits and evaluated on the complete validation splits. The reported metrics were independently recalculated.
+The published results below cover 28 dataset and model combinations. Each uses the full training and validation splits. The reported metrics were independently recalculated. The training settings on this page record the configuration used for these results.
 
 ### Ranking
 
@@ -80,35 +80,34 @@ Criteo fills missing numeric values with zero and missing categories with a fixe
 
 Tree models use 100 iterations, except MovieLens LightGBM, which uses 300. DSSM uses `negative_sampling=pool`, 256 negatives, and a pool capacity of 4096. Its output vectors have 32 dimensions on MovieLens/KuaiRand and 16 on KuaiRec. Training resources are 2 CPUs / 4 GiB; serving resources are 1 CPU / 2 GiB.
 
-## Reproduce the Test
+## Run the Current Benchmark {#reproduce-the-test}
 
-Follow [Service Deployment](../operations/deployment.md) to prepare SQLRec, Kyuubi, shared storage, and Milvus. Build the service and model images from the current source, then run from the repository root:
+Follow [Service Deployment](../operations/deployment.md) to prepare SQLRec, Kyuubi, and shared storage. Two-tower retrieval models such as DSSM also require Milvus. Scores can vary with model settings and dataset versions. Run these commands from the repository root:
 
 ```bash
 python3 -m venv .venv
 .venv/bin/python -m pip install -r benchmark/model_quality/requirements.txt
 source deploy/env.sh
 
-# Prepare each data version once; later runs reuse it.
-.venv/bin/python -m benchmark.model_quality.prepare --dataset all --upload
-
 # Start with one dataset and model.
+.venv/bin/python -m benchmark.model_quality.prepare --dataset movielens100k --upload
 .venv/bin/python -m benchmark.model_quality --dataset movielens100k --model deepfm --full-eval
 
 # Run all 28 combinations.
+.venv/bin/python -m benchmark.model_quality.prepare --dataset all --upload
 .venv/bin/python -m benchmark.model_quality --model all --full-eval
 ```
 
-To test Criteo only, use `--dataset criteo1m`. Combined with `--model all`, this runs its six supported models and does not require Milvus.
+Prepare each dataset version once and reuse it in later runs. To test Criteo only, specify `--dataset criteo1m` for both preparation and evaluation. Use `--model all` in the evaluation command to run all six supported ranking models.
 
 These commands evaluate complete validation splits. Without `--full-eval`, evaluation uses up to 20,000 ranking rows or 1,000 retrieval queries; training data is unchanged.
 
-After each run, open `summary.md` in the corresponding directory under `benchmark/model_quality/runs/` for metrics and completion status. Each model's `config.json` records its resolved configuration. Add `--save-predictions` when you need to inspect individual predictions.
+After each run, open `summary.md` in the corresponding directory under `benchmark/model_quality/runs/` for metrics and completion status. The file `<dataset>/<model>/config.json` in that directory records the model's resolved configuration. Add `--save-predictions` to inspect individual predictions.
 
 ## Adjust the Configuration
 
 - Data fields, labels, and feature views: `benchmark/model_quality/configs/datasets/*.yaml`.
-- Model and training parameters: `benchmark/model_quality/config.py`, with separate settings for each dataset/model combination.
+- Model and training parameters: `benchmark/model_quality/configs/models/*.yaml`, with per-dataset overrides. Run a custom configuration with `--model-config <YAML path>`.
 - Parameter meanings and SQL usage: [Built-in Models](../reference/models/builtin-models.md). For complete test settings and run options, see the [benchmark README](https://github.com/sqlrec/sqlrec/blob/master/benchmark/model_quality/README.md).
 
 Compare changes on the same validation data and candidate scope. Rerun data preparation when changing preparation rules or feature definitions.

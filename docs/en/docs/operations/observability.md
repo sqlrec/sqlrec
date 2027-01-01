@@ -71,7 +71,7 @@ Business executors show total workers, total pending tasks and the largest indiv
 
 The table write QPS line chart shows average completed calls per second over the rate interval, grouped by table, operation and outcome. Each batch counts as one call, not its row count. The failure ratio uses the rate interval and divides non-successful calls by all calls for the same table and operation, including errors and timeouts. Returning false without throwing is still recorded as success. No failures gives 0%; no write traffic gives N/A.
 
-The SQLRec UI at `/ui/static/index.html` shows a function's execution DAG and the average node duration and output count recorded in the current process. For the Docker Demo, open [http://localhost:30001/ui/static/index.html](http://localhost:30001/ui/static/index.html). These are historical averages from successful executions, not values for one request.
+The SQLRec UI at `/ui/static/index.html` shows a function's execution DAG and node statistics for the current instance. Average durations and output counts come from recorded successful executions. In a dynamic call node's details, **Dynamic Calls** lists target functions and their cumulative call counts for that instance. For the Docker Demo, open the [SQLRec UI](http://localhost:30001/ui/static/index.html).
 
 ### When Data Is Missing
 

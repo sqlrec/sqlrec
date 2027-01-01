@@ -159,24 +159,6 @@ RETURN SELECT item_id FROM candidates;
 
 A branch-level `RETURN` ends that call, but it does not terminate the function definition at compile time, so the final top-level `RETURN` is still required. If both THEN and ELSE return, their schemas must be compatible and the IF must be followed immediately by an empty `RETURN;`.
 
-## Partitioned Calls
-
-For independent batch processing, split one input table and invoke the same function concurrently:
-
-```sql
-CACHE TABLE result_table AS
-CALL process_batch(input_table)
-LIKE input_table
-PARTITION BY input_table SIZE 100;
-```
-
-- `PARTITION BY` selects the table to split.
-- `SIZE` is the maximum rows per partition and may also come from `get()`.
-- The partitioned table must be an argument of the called function.
-- Prefer `LIKE` to declare the merged result schema.
-
-By default, one failed partition fails the complete call. Use `IGNORE_PARTITION_EXCEPTION` only when partial results are acceptable.
-
 ## Asynchronous Calls
 
 Use `ASYNC` for a side task whose result is not needed, such as writing a recommendation log:
@@ -186,14 +168,6 @@ CALL save_rec_log(final_result) ASYNC;
 ```
 
 The call returns immediately after submission. Later SQL must not assume it has completed. `ASYNC` cannot be used in `CACHE TABLE ... AS CALL` or `RETURN CALL`.
-
-## Join Guidelines
-
-SQLRec selects execution behavior from the table capabilities. For online queries:
-
-- Drive Redis, JDBC, MongoDB, and similar external lookups from a small cached table.
-- Include an equality condition on the external table's primary key where possible.
-- See [Connecting Data Sources](./data-sources.md) for full scan and filter support.
 
 ## Text and Vector Search {#retrieval}
 
@@ -229,17 +203,3 @@ LIMIT 2;
 To get the latest articles regardless of keywords, replace the `WHERE` clause with `WHERE q.lang IS NULL OR d.lang = q.lang` and keep the sort and `LIMIT`.
 
 See [text matching and scoring](../reference/udf/scalar-functions.md#text-search), [vector metrics and thresholds](../reference/udf/scalar-functions.md#vector-search), and [adjusting recall per table](./exception-recovery.md#adjust-recall-per-table) for more options.
-
-## Troubleshooting
-
-### A function keeps waiting for more input
-
-Check that its body ends with a top-level `RETURN` and every top-level statement ends with a semicolon.
-
-### A `CALL` result does not compile
-
-For a dynamic function or a UDF whose result depends on its input, use `LIKE table_name` or `LIKE FUNCTION 'function_name'` to declare the schema.
-
-### A table is not found inside a function call
-
-SQL function arguments must be cached tables in the current execution context. An external table name cannot be passed directly; prepare it with `CACHE TABLE ... AS SELECT ...` first.

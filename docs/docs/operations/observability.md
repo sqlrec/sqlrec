@@ -71,7 +71,7 @@ kubectl -n sqlrec get secret prometheus-grafana \
 
 表写入 QPS 折线图展示速率窗口内平均每秒完成的调用次数，按表、操作和 outcome 分组；一次批量写入计一次，不代表写入行数。失败率按速率窗口计算，为同一表、同一操作的非 success 调用数占全部调用数的比例，包含异常和超时；返回 false 但未抛异常仍记为 success。没有失败时显示 0%，没有写入流量时显示 N/A。
 
-SQLRec UI 的 `/ui/static/index.html` 也能查看函数执行 DAG，以及当前进程中节点的平均耗时和平均输出行数。Docker Demo 可访问 [http://localhost:30001/ui/static/index.html](http://localhost:30001/ui/static/index.html)。这些值来自已记录的成功执行，是历史平均值，不能代表某一次请求。
+SQLRec UI 的 `/ui/static/index.html` 可以查看函数执行 DAG 和当前实例的节点统计。平均耗时和平均输出行数来自已记录的成功执行。动态调用节点的详情中，**Dynamic Calls** 列出当前实例记录的目标函数及累计调用次数。Docker Demo 可访问 [SQLRec UI](http://localhost:30001/ui/static/index.html)。
 
 ### 看不到数据时
 

@@ -24,6 +24,7 @@ CREATE TABLE user_profile (
 | JDBC | PostgreSQL、MySQL 等关系数据库 | 是 | 是 | 是 | 过滤下推、连接池 |
 | MongoDB | 文档数据 | 是 | 是 | 是 | 复杂过滤下推 |
 | Kafka | 推荐日志、行为事件 | 否 | 是 | 由 Kafka 保证 | 异步消息写入 |
+| [RocketMQ](../reference/connectors/builtin-connectors.md#rocketmq-connector) | 普通、延迟与定时消息 | 否 | 是 | 由 RocketMQ 管理 | JSON 消息，逐条等待 Broker 确认 |
 | Filesystem | Demo、测试、小型静态数据 | 是 | 仅内存 | 否 | CSV/JSON 初始数据 |
 
 Filesystem Connector 的 `INSERT`、`UPDATE` 和 `DELETE` 只修改当前 SQLRec 进程中的数据，不会回写文件。因此它适合 Demo 和测试，不适合保存生产数据。
@@ -49,7 +50,7 @@ SQLRec 可以利用这个字段进行批量查找并优化 Join。`NOT ENFORCED`
 
 ### 数据类型
 
-表字段类型必须能与数据源中的真实值互相转换。优先使用明确的 `BIGINT`、`DOUBLE`、`VARCHAR` 和 `ARRAY<FLOAT>` 等类型，避免依赖隐式转换。
+表字段类型必须能与数据源中的真实值互相转换。优先使用明确的 `BIGINT`、`DOUBLE`、`STRING` 和 `ARRAY<FLOAT>` 等类型，避免依赖隐式转换。
 
 ### 连接地址
 
@@ -57,7 +58,7 @@ SQLRec 可以利用这个字段进行批量查找并优化 Join。`NOT ENFORCED`
 
 ## 查询和写入
 
-Connector 表在 SQL 中的用法与普通表相同：
+前面的 Redis 表可以按主键查询，也可以用 `INSERT` 写入：
 
 ```sql
 SELECT * FROM user_profile WHERE user_id = 1001;
@@ -65,7 +66,7 @@ SELECT * FROM user_profile WHERE user_id = 1001;
 INSERT INTO user_profile VALUES (1001, 'CN', 25);
 ```
 
-但不同 Connector 的能力不同。例如 Kafka 只用于写入，Redis 更适合主键查询，Milvus 的向量检索需要通过特定 Join 形式触发。使用前请查看[内置 Connector](../reference/connectors/builtin-connectors.md) 中对应的限制。
+各 Connector 支持的操作见[内置 Connector](../reference/connectors/builtin-connectors.md)。
 
 ## 下一步
 

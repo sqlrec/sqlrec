@@ -36,7 +36,7 @@ SQLRec table writes invalidate affected primary-key cache entries. DDL refreshes
 
 ## Built-in Connectors
 
-### 1. Redis Connector
+### Redis Connector {#_1-redis-connector}
 
 The Redis connector is used to connect to Redis databases, supporting key-value storage and queries.
 
@@ -102,7 +102,7 @@ CREATE TABLE user_proto (
 - Protobuf format requires the generated Message class on the SQLRec and Flink runtime classpaths
 - `format = protobuf` cannot be combined with `data-structure = string`
 
-### 2. Milvus Connector
+### Milvus Connector {#_2-milvus-connector}
 
 The Milvus connector is used to connect to Milvus vector databases, supporting vector similarity retrieval.
 
@@ -183,13 +183,13 @@ Declare a single primary-key column. Its value in `_source` must equal `_id` whe
 | `max-cache-size` | `0` | Local primary-key cache capacity, disabled by default |
 | `cache-ttl` | `30` | Seconds after a cache entry is written. Zero disables caching |
 
-Text search bypasses the key cache. Use `text` for full-text matching, `keyword` for exact string filters, and sortable fields for ordering. See the [text search functions and examples](../udf/scalar-functions.md#text-search) and [optional deployment steps](../../operations/deployment.md#opensearch).
+Text search bypasses the key cache. Use `text` for full-text matching, `keyword` for exact string filters, and sortable fields for ordering. See the [text search functions and examples](../udf/scalar-functions.md#text-search).
 
 Filters on document fields that compare two fields, use nested arithmetic, call `LOWER`, `UPPER`, `TRIM`, `CHAR_LENGTH`, or `COALESCE`, use `CASE` or common numeric or string casts, or check array length or negated membership require `_source`. The cluster must also allow inline Painless score scripts and [expensive queries](https://docs.opensearch.org/latest/query-dsl/specialized/script-score/).
 
 For example, `NOT array_contains(d.tags, 'city')` matches an empty array and skips documents with a missing `tags` field. For frequently used computed filters, you can index the computed value.
 
-### 3. Kafka Connector
+### Kafka Connector {#_3-kafka-connector}
 
 The Kafka connector is used to connect to Apache Kafka message queues, supporting message writing.
 
@@ -228,19 +228,11 @@ CREATE TABLE rec_log_kafka (
 - `linger.ms` parameter controls batch sending, larger values can improve throughput but increase latency
 - Protobuf format requires the generated Message class on SQLRec's runtime classpath
 
-### RocketMQ Connector
+### RocketMQ Connector {#rocketmq-connector}
 
 Use the `rocketmq` connector in SQLRec to write normal, delayed, and scheduled JSON messages to RocketMQ 5.x.
 
-```bash
-bash deploy/rocketmq/deploy.sh
-bash deploy/rocketmq/create-topic.sh order-events NORMAL
-bash deploy/rocketmq/create-topic.sh order-timeout DELAY
-```
-
-The standalone RocketMQ deployment has one NameServer and one Broker by default. `bash bin/test.sh -all` deploys RocketMQ automatically for integration tests. `bash deploy/rocketmq/uninstall.sh` removes the workloads, Services, and `rocketmq-store` PVC. The storage class reclaim policy determines whether the underlying volume is deleted.
-
-Inside Kubernetes, use `rocketmq-namesrv:9876` in the same namespace and the fully qualified Service name across namespaces. Outside the cluster, set `rocketmq.client.endpoints` to `<ROCKETMQ_EXTERNAL_HOST>:30045`. `ROCKETMQ_EXTERNAL_HOST` defaults to `NODE_IP` and needs to be reachable from both inside and outside the cluster. NameServer advertises the Broker on that host. The default Broker NodePort is `30048`, and the VIP NodePort is `30046`. Override `ROCKETMQ_NAMESRV_PORT` and `ROCKETMQ_BROKER_PORT` at deployment time to change the ports. The VIP port is always the Broker port minus two.
+Before creating a table, create a topic for the message type and set `rocketmq.client.endpoints` to a NameServer address that SQLRec can reach. This example uses a `DELAY` topic and a NameServer in the same Kubernetes namespace.
 
 ```sql
 CREATE TABLE order_timeout (
@@ -268,7 +260,7 @@ Set at most one time option. SQLRec validates the configuration when it loads th
 
 SQLRec waits for the Broker acknowledgment for each row. If a multi-row write fails, already acknowledged messages may be delivered.
 
-### 4. JDBC Connector
+### JDBC Connector {#_4-jdbc-connector}
 
 The JDBC connector is used to connect to relational databases (e.g., PostgreSQL, MySQL), supporting SQL queries and data writes.
 
@@ -324,7 +316,7 @@ CREATE TABLE user_profile (
 - JDBC commits writes one batch at a time and rolls back the batch on failure. `UPDATE` matches the original primary key and writes the columns named in SET. It can change the primary key, subject to the database's uniqueness and foreign key constraints
 - Custom JDBC properties can be passed via the `jdbc.properties.*` prefix
 
-### 5. MongoDB Connector
+### MongoDB Connector {#_5-mongodb-connector}
 
 The MongoDB connector is used to connect to MongoDB document databases, supporting document queries and data writes.
 
@@ -366,7 +358,7 @@ CREATE TABLE user_behavior (
 - `UPDATE` matches documents by their original primary key and uses `$set` on the fields named in SQL SET. It can change a lookup key stored in an ordinary field. MongoDB's native `_id` is immutable. If a batch fails, earlier successful writes may already have taken effect
 - Behavior records use `event_id` as the primary key; using `user_id` would make later writes for the same user replace an existing record
 
-### 6. Filesystem Connector
+### Filesystem Connector {#_6-filesystem-connector}
 
 The Filesystem connector is used to read data files from the local file system, supporting CSV and JSON formats.
 

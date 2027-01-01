@@ -36,14 +36,6 @@ The script reads addresses and credentials from `deploy/env.sh`; matching enviro
 
 A `CACHE TABLE` remains available to subsequent SQL in the same session and disappears on disconnect. Remote-metadata Thrift sessions can forward statements requiring Flink to Gateway. Failed local SQL is not retried through Gateway.
 
-## Gateway Troubleshooting {#gateway-errors}
-
-Only remote-metadata Thrift sessions support Gateway forwarding. REST and the local CLI do not transparently forward SQL.
-
-- On connection failure, check `FLINK_SQL_GATEWAY_ADDRESS`, its port, and connectivity. An empty address disables forwarding; local SQL remains available.
-- A transport failure fails the current remote call. The next remote statement can reconnect, but the failed statement is not replayed automatically. Check the outcome before resubmitting writes.
-- Reconnection cannot restore old remote operation handles. After `FLINK_REMOTE_SESSION_LOST`, the original results cannot be fetched; check task status before submitting again.
-
 ## Python / PyHive
 
 Install pure-Python SASL dependencies:

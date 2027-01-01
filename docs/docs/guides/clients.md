@@ -36,14 +36,6 @@ NODE_IP=other-host SQLREC_THRIFT_PORT=10000 bash bin/beeline.sh
 
 一个会话中创建的 `CACHE TABLE` 可在后续 SQL 中使用，断开后不保留。远程模式的 Thrift 会话可将需要 Flink 的语句转发给 Gateway；本地 SQL 执行失败不会自动改由 Gateway 重试。
 
-## Gateway 连接排障 {#gateway-errors}
-
-只有远程元数据模式的 Thrift 会话支持 Gateway 转发，REST 和本地 CLI 不提供透明转发。
-
-- 连接失败时检查 `FLINK_SQL_GATEWAY_ADDRESS`、端口和网络；地址为空时禁用转发，本地 SQL 仍可使用。
-- 传输中断会使当前远程调用失败，下一次远程语句可重新连接；当前语句不会自动重放，写入语句需确认执行结果后再提交。
-- 重连不能恢复旧远程操作句柄。收到 `FLINK_REMOTE_SESSION_LOST` 时，不能继续读取原操作结果，应确认任务状态后重新提交。
-
 ## Python / PyHive
 
 安装纯 Python SASL 依赖：

@@ -199,7 +199,7 @@ This example assumes an authorized ServiceAccount and a reachable SQLRec databas
 
 ```bash
 export NAMESPACE=sqlrec-prod
-export SQLREC_VERSION=0.2.0
+export SQLREC_VERSION=0.2.1
 export SQLREC_SERVICE_ACCOUNT=sqlrec-prod
 export SQLREC_THRIFT_PORT=30000 SQLREC_REST_PORT=30001 SQLREC_DEBUG_PORT=30002
 export DEPLOY_TIMEOUT=3600

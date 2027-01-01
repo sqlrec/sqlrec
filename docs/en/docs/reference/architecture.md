@@ -389,7 +389,7 @@ The service provider must still preserve response row count and order. Inference
 | Routing limits | Forwardable statements such as CTEs go to Gateway; forwarding cannot bypass SQLRec extension restrictions |
 | Metadata-only DDL | Local adapters write HMS without creating a Flink execution environment |
 
-See the [SQL Reference](./sql.md#metadata-ddl) and [Client Connections](../guides/clients.md#gateway-errors).
+See the [SQL Reference](./sql.md#metadata-ddl) and [Gateway Forwarding Configuration](../operations/deployment.md#gateway-forwarding-configuration).
 
 ### Memory and State Boundaries
 

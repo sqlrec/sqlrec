@@ -4,7 +4,7 @@
 
 ## 构建与本地运行
 
-构建服务及依赖模块：
+用 JDK 21 和 Maven 构建服务及依赖模块：
 
 ```bash
 mvn package -pl sqlrec-frontend -am -DskipTests

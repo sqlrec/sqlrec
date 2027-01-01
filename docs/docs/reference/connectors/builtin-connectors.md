@@ -36,7 +36,7 @@ SQLRec 通过表执行写入时会使相关主键缓存失效。DDL 刷新会保
 
 ## 内置连接器
 
-### 1. Redis Connector
+### Redis Connector {#_1-redis-connector}
 
 Redis 连接器用于连接 Redis 数据库，支持键值存储和查询。
 
@@ -102,7 +102,7 @@ CREATE TABLE user_proto (
 - Protobuf 格式要求 generated Message 类位于 SQLRec 和 Flink 运行时 classpath
 - `format = protobuf` 不支持与 `data-structure = string` 组合使用
 
-### 2. Milvus Connector
+### Milvus Connector {#_2-milvus-connector}
 
 Milvus 连接器用于连接 Milvus 向量数据库，支持向量相似度检索。
 
@@ -183,13 +183,13 @@ SELECT id, title FROM articles WHERE id = 101;
 | `max-cache-size` | `0` | 本地主键缓存容量，默认关闭 |
 | `cache-ttl` | `30` | 主键缓存写入后的有效秒数，设为 0 则关闭缓存 |
 
-全文检索不使用主键缓存。匹配字段通常映射为 `text`，精确过滤字段可使用 `keyword`，排序字段需支持 OpenSearch 排序。参见[文本检索函数与示例](../udf/scalar-functions.md#text-search)和[可选部署步骤](../../operations/deployment.md#opensearch)。
+全文检索不使用主键缓存。匹配字段通常映射为 `text`，精确过滤字段可使用 `keyword`，排序字段需支持 OpenSearch 排序。参见[文本检索函数与示例](../udf/scalar-functions.md#text-search)。
 
 对文档字段使用字段间比较、嵌套算术、`LOWER`、`UPPER`、`TRIM`、`CHAR_LENGTH`、`COALESCE`、`CASE`、常用数值和字符串转换、数组长度或反向包含过滤时，索引须保留 `_source`，集群须允许执行内联 Painless 评分脚本及[高开销查询](https://docs.opensearch.org/latest/query-dsl/specialized/script-score/)。
 
 例如，`NOT array_contains(d.tags, 'city')` 会命中空数组，缺失 `tags` 的文档则不会命中。频繁使用的计算条件可以提前写入索引字段。
 
-### 3. Kafka Connector
+### Kafka Connector {#_3-kafka-connector}
 
 Kafka 连接器用于连接 Apache Kafka 消息队列，支持消息写入。
 
@@ -228,19 +228,11 @@ CREATE TABLE rec_log_kafka (
 - `linger.ms` 参数控制批量发送，较大的值可以提高吞吐量但增加延迟
 - Protobuf 格式要求 generated Message 类位于 SQLRec 运行时 classpath
 
-### RocketMQ Connector
+### RocketMQ Connector {#rocketmq-connector}
 
 SQLRec 使用 `rocketmq` 连接器向 RocketMQ 5.x 写入普通、延迟和定时 JSON 消息。
 
-```bash
-bash deploy/rocketmq/deploy.sh
-bash deploy/rocketmq/create-topic.sh order-events NORMAL
-bash deploy/rocketmq/create-topic.sh order-timeout DELAY
-```
-
-RocketMQ 单独部署，默认包含一个 NameServer 和一个 Broker。`bash bin/test.sh -all` 会自动部署 RocketMQ 供集成测试使用。`bash deploy/rocketmq/uninstall.sh` 会删除工作负载、Service 和 `rocketmq-store` PVC。底层卷是否删除取决于存储类的回收策略。
-
-集群内同命名空间使用 `rocketmq-namesrv:9876`，跨命名空间使用完整 Service DNS 名称。集群外将 `rocketmq.client.endpoints` 设置为 `<ROCKETMQ_EXTERNAL_HOST>:30045`。`ROCKETMQ_EXTERNAL_HOST` 默认取 `NODE_IP`，需要能从集群内和集群外访问。NameServer 返回这个主机的 Broker 地址，默认 Broker NodePort 为 `30048`，VIP NodePort 为 `30046`。可在部署时覆盖 `ROCKETMQ_NAMESRV_PORT` 和 `ROCKETMQ_BROKER_PORT`，VIP 端口始终比 Broker 端口小 2。
+建表前先准备符合消息类型的 Topic，并将 `rocketmq.client.endpoints` 设为 SQLRec 可访问的 NameServer 地址。下例使用同一 Kubernetes 命名空间的 NameServer 和 `DELAY` Topic。
 
 ```sql
 CREATE TABLE order_timeout (
@@ -268,7 +260,7 @@ INSERT INTO order_timeout VALUES (1001, 30000);
 
 SQLRec 逐条等待 Broker 确认。多行写入失败时，已经确认的消息可能已投递。
 
-### 4. JDBC Connector
+### JDBC Connector {#_4-jdbc-connector}
 
 JDBC 连接器用于连接关系型数据库（如 PostgreSQL、MySQL 等），支持 SQL 查询和数据写入。
 
@@ -324,7 +316,7 @@ CREATE TABLE user_profile (
 - JDBC 批量写入按批提交，批内失败会回滚。`UPDATE` 按旧主键定位原行，写入 SET 指定的列。可以修改主键，数据库会检查唯一约束及外键
 - 可通过 `jdbc.properties.*` 前缀传递自定义 JDBC 属性
 
-### 5. MongoDB Connector
+### MongoDB Connector {#_5-mongodb-connector}
 
 MongoDB 连接器用于连接 MongoDB 文档数据库，支持文档查询和数据写入。
 
@@ -365,7 +357,7 @@ CREATE TABLE user_behavior (
 - `UPDATE` 按旧主键匹配文档，`$set` 只包含 SQL SET 指定的字段。可以修改普通字段上的查找键。MongoDB 原生 `_id` 保持不变。批内失败时，之前成功的写入可能已经生效
 - 行为记录使用 `event_id` 作为主键；若改用 `user_id`，同一用户的后续写入会替换已有记录
 
-### 6. Filesystem Connector
+### Filesystem Connector {#_6-filesystem-connector}
 
 Filesystem 连接器用于读取本地文件系统中的数据文件，支持 CSV 和 JSON 格式。
 

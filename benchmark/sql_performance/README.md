@@ -21,6 +21,21 @@ bash benchmark.sh
 registers the recommendation SQL functions and API. These preparation steps are
 outside the timed benchmark.
 
+`benchmark.sh` uses `wrk` with the workload in `request.lua`. Default requests
+disable online model inference and use random user embeddings. Initialization
+also checks the inference-enabled workflow.
+
+SQLRec authentication defaults to enabled through `deploy/env.sh`. Both scripts
+use `AUTH_ENABLED`, `AUTH_USERNAME`, and `AUTH_PASSWORD`; override them with
+environment variables or edit that file. `init.sh` uses `bin/beeline.sh` for
+SQLRec connections. HTTP warm-up and timed requests use Basic authentication
+through `wrk -H`. Check the non-2xx response count when reviewing results.
+Set `AUTH_ENABLED=false` for a server with authentication disabled. Kyuubi and
+Milvus keep their own authentication. Credentials are kept out of benchmark
+files.
+
+## Training and Storage
+
 Both WideAndDeep and DSSM train with two nodes (`nnodes=2`), one training
 process per node (`nproc_per_node=1`), and one spawned DataLoader worker per
 process. Each training Pod requests 2 CPUs and 4 GiB of memory. Both Pods can
@@ -95,6 +110,8 @@ these metrics. The `ml_recall_sample` positive-pair filter selects the same 4/5-
 interactions as before. Regenerate both sample tables before retraining an existing
 setup; changing the SQL does not update previously generated data or checkpoints.
 
+## Training Metrics
+
 Model training explicitly enables TensorBoard, training metrics, and all six
 native summary types: `loss`, `learning_rate`, `global_gradient_norm`,
 `gradient_norm`, `parameter`, and `gradient`. WideAndDeep records training AUC
@@ -106,19 +123,6 @@ NormalizedEntropy for WideAndDeep, and Recall@1/5/10/20 for DSSM. This workload
 does not define a separate validation set; set `eval_input_path` in the training
 options to collect evaluation curves. Event files are saved under each origin
 checkpoint's `model_dir`, with evaluation events under `eval_val/` when enabled.
-
-`benchmark.sh` uses `wrk` with the workload in `request.lua`. Default requests
-disable online model inference and use random user embeddings. Initialization
-also checks the inference-enabled workflow.
-
-SQLRec authentication defaults to enabled through `deploy/env.sh`. Both scripts
-use `AUTH_ENABLED`, `AUTH_USERNAME`, and `AUTH_PASSWORD`; override them with
-environment variables or edit that file. `init.sh` uses `bin/beeline.sh` for
-SQLRec connections. HTTP warm-up and timed requests use Basic authentication
-through `wrk -H`. Check the non-2xx response count when reviewing results.
-Set `AUTH_ENABLED=false` for a server
-with authentication disabled. Kyuubi and Milvus keep their own authentication.
-Credentials are not written to benchmark files.
 
 See the [English guide](../../docs/en/docs/performance/sql-benchmark.md) or
 [中文说明](../../docs/docs/performance/sql-benchmark.md) for deployment requirements,

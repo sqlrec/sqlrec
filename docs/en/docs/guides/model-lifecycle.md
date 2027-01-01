@@ -4,7 +4,6 @@ Choose a path based on what you already have:
 
 - Existing HTTP model service: use `external` below, without SQLRec training, export, or inference-container deployment.
 - Train and deploy with SQLRec: prepare the [service environment](../operations/deployment.md), then follow [the trained-model lifecycle](#lifecycle-for-a-trained-model).
-- Hugging Face model: download a Hub snapshot and create a service directly; see [backend differences](#how-hugging-face-differs).
 
 ## Connect an Existing HTTP Model Service
 
@@ -53,7 +52,7 @@ The service accepts POST requests. A single-table call sends an array of JSON ob
 ]
 ```
 
-SQL NULL values in existing input columns are sent as explicit JSON `null`, with the key retained. Columns absent from the input table do not produce keys. Services should handle nulls according to the model contract; see [built-in models](../reference/models/builtin-models.md) for TZRec, GBDT, and Hugging Face input requirements.
+SQL NULL values in existing input columns are sent as explicit JSON `null`, with the key retained. Columns absent from the input table do not produce keys. Services should handle nulls according to the model contract.
 
 The response maps each output field to an array with the same row count and order as the input:
 
@@ -81,7 +80,6 @@ For the User-Item call below, the request is column-oriented. User fields are si
 | --- | --- | --- | --- | --- |
 | tzrec WideAndDeep / DeepFM / DSSM / MMoE / RocketLaunching | SQL table | Train | Required | export |
 | LightGBM / XGBoost / CatBoost | SQL table | Train | Required | export |
-| Hugging Face Transformers | Hub snapshot | Download, without an ON table | Unsupported | origin |
 | external | Existing HTTP service | Unsupported | Unsupported | None |
 
 See [Built-in Models](../reference/models/builtin-models.md) for options.
@@ -91,12 +89,12 @@ See [Built-in Models](../reference/models/builtin-models.md) for options.
 | Object | Purpose |
 |--------|---------|
 | Model | Stores the model type, input fields, and default configuration |
-| Checkpoint | A versioned result produced by training, downloading, or export |
+| Checkpoint | A versioned result produced by training or export |
 | Service | Deploys a selected checkpoint as an online endpoint |
 
 Checkpoint types are:
 
-- `origin`: the original training or download result;
+- `origin`: the original training result;
 - `export`: an artifact produced by `EXPORT MODEL` for a tzrec or GBDT service.
 
 Checkpoint names identify versioned results. TRAIN reuses running/succeeded targets and preserves stored data on failed retries. Retries use the current SQL; supply training input and options again. EXPORT validates and recreates existing targets unless referenced by a service. Sources and targets must differ; export sources must be succeeded origin checkpoints.
@@ -220,23 +218,11 @@ LIKE item_rank_output;
 
 See [the HTTP inference protocol](#connect-an-existing-http-model-service) for external service request and response formats.
 
-## How Hugging Face Differs
-
-For the Hugging Face backend, `TRAIN MODEL` downloads a selected Hub revision instead of training from a SQL table, so it has no `ON data_source` clause:
-
-```sql
-TRAIN MODEL text_embedding_model CHECKPOINT = 'v1' WITH (
-  'revision' = 'main'
-);
-```
-
-The resulting `origin` checkpoint can be used directly by a Service, and `EXPORT MODEL` is not supported. See [Built-in Models](../reference/models/builtin-models.md) for the complete task and options.
-
 ## Troubleshooting
 
 ### Service creation reports the wrong checkpoint type
 
-Use the type required by the backend: `export` for tzrec and GBDT, `origin` for Hugging Face, and no checkpoint for `external`.
+TZRec and GBDT services require an `export` checkpoint. An `external` service uses an existing inference URL.
 
 ### Training fields do not match
 

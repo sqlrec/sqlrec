@@ -4,7 +4,7 @@ This page is for source and extension developers. See [Service Deployment](../op
 
 ## Build and Run Locally
 
-Build the service and required modules:
+Use JDK 21 and Maven to build the service and required modules:
 
 ```bash
 mvn package -pl sqlrec-frontend -am -DskipTests

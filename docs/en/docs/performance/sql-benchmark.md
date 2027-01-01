@@ -21,9 +21,9 @@ The benchmark uses MovieLens 1M:
 | Item | Size |
 |------|------|
 | Users | 6,040 |
-| Items | 3,706 movies |
+| Items | 3,883 movies, including 3,706 with ratings |
 | Ratings | About 1 million |
-| Embedding dimensions | 64 |
+| Embedding dimensions | 32 |
 
 The recommendation flow is defined in `benchmark/sql_performance/init_sqlrec_sql.sql`.
 
@@ -63,21 +63,21 @@ cd benchmark/sql_performance
 bash init.sh
 ```
 
-The initialization script and `mvn test` share the repository root `.venv`. The script creates it when needed and installs benchmark dependencies. Set `PYTHON_BOOTSTRAP` to choose the base Python interpreter (3.10 or newer).
+The initialization script and `mvn test` share the repository root `.venv`. The script uses Python 3.11 or newer to create it when needed and install benchmark dependencies. Set `PYTHON_BOOTSTRAP` to choose the Python interpreter.
 
 The script:
 
 1. Deploys Kyuubi and prepares `wrk`.
 2. Creates the Milvus `item_embedding` collection and index.
-3. Downloads MovieLens 1M, converts it to Parquet, and uploads it to HDFS.
+3. Downloads MovieLens 1M, converts it to Parquet, and uploads it to JuiceFS.
 4. Creates offline and online connector tables.
-5. Computes popularity, genre, and ItemCF features with Spark SQL.
+5. Computes popularity, genre, and ItemCF features with Spark SQL, then generates training samples and copies them to HDFS.
 6. Trains, exports, and deploys the Wide & Deep and DSSM models.
 7. Writes features to Redis and model-generated item vectors to Milvus.
 8. Registers SQL functions and the `main_rec` API.
 9. Calls `main_rec` through Beeline in both default and model-backed modes as basic checks.
 
-`init.sh` changes HDFS, Redis, Milvus, Kafka, and SQLRec metadata in the target environment. Do not run it against a shared or production environment.
+`init.sh` changes JuiceFS, HDFS, Redis, Milvus, Kafka, and SQLRec metadata. Run it in a dedicated test environment.
 
 ## Run the Benchmark
 

@@ -161,24 +161,6 @@ IF 分支中的 `RETURN` 会提前结束当前调用，但不会在编译时结�
 
 如果 THEN 和 ELSE 都返回，两个结果的列数、列名和类型必须兼容，并且 IF 后必须紧跟一条空 `RETURN;` 结束定义。
 
-## 分区并发调用
-
-对大表执行独立的批量处理时，可以将一个输入缓存表分区后并发调用：
-
-```sql
-CACHE TABLE result_table AS
-CALL process_batch(input_table)
-LIKE input_table
-PARTITION BY input_table SIZE 100;
-```
-
-- `PARTITION BY` 指定被拆分的输入表。
-- `SIZE` 是每个分区的最大行数，也可以使用 `get()` 取值。
-- 被分区的表必须是被调函数的输入参数之一。
-- 建议使用 `LIKE` 明确合并后的结果结构。
-
-默认情况下，任何分区失败都会使整次调用失败。是否允许保留部分成功结果，请查看[异常恢复中的分区配置](./exception-recovery.md)。
-
 ## 异步调用
 
 不需要等待完成的旁路任务可以使用 `ASYNC`，例如写入推荐日志：
@@ -188,14 +170,6 @@ CALL save_rec_log(final_result) ASYNC;
 ```
 
 异步调用提交后立即返回，后续 SQL 不应依赖它已完成。`ASYNC` 不能用在 `CACHE TABLE ... AS CALL` 或 `RETURN CALL` 中。
-
-## Join 使用建议
-
-SQLRec 会根据表类型选择合适的执行方式。编写在线查询时，建议遵循以下原则：
-
-- 使用小型缓存表驱动 Redis、JDBC、MongoDB 等外部表查询。
-- Join 条件尽量包含外部表的主键等值条件。
-- 全表扫描和过滤表达式的支持范围见[接入数据源](./data-sources.md)。
 
 ## 文本与向量检索 {#retrieval}
 
@@ -231,17 +205,3 @@ LIMIT 2;
 只想取最新文章时，把 `WHERE` 子句改为 `WHERE q.lang IS NULL OR d.lang = q.lang`，保留排序和 `LIMIT`。
 
 进阶用法见[文本匹配与评分](../reference/udf/scalar-functions.md#text-search)、[向量度量与阈值](../reference/udf/scalar-functions.md#vector-search)和[按表调整召回条数](./exception-recovery.md#按表调整召回条数)。
-
-## 常见问题
-
-### 函数一直等待后续输入
-
-检查函数体最后是否有顶层 `RETURN`，以及每条顶层语句是否以分号结尾。
-
-### CALL 结果无法编译
-
-对动态函数、返回结构取决于输入的 UDF，使用 `LIKE table_name` 或 `LIKE FUNCTION 'function_name'` 明确返回结构。
-
-### 函数调用后找不到表
-
-SQL 函数参数必须是当前执行上下文中的缓存表，不能把普通外部表名直接当作表参数传入。先用 `CACHE TABLE ... AS SELECT ...` 准备输入。
