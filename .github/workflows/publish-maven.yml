@@ -6,6 +6,16 @@ on:
       mode:
         type: string
         required: true
+    secrets:
+      MAVEN_GPG_KEY:
+        required: true
+      MAVEN_GPG_PASSPHRASE:
+        required: true
+      # The signing step requires the Central token only for stage and publish.
+      CENTRAL_USERNAME:
+        required: false
+      CENTRAL_PASSWORD:
+        required: false
   workflow_dispatch:
     inputs:
       mode:

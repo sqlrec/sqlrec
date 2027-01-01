@@ -22,6 +22,11 @@ jobs:
     uses: ./.github/workflows/publish-maven.yml
     with:
       mode: ${{ vars.MAVEN_CENTRAL_MODE }}
+    secrets:
+      MAVEN_GPG_KEY: ${{ secrets.MAVEN_GPG_KEY }}
+      MAVEN_GPG_PASSPHRASE: ${{ secrets.MAVEN_GPG_PASSPHRASE }}
+      CENTRAL_USERNAME: ${{ secrets.CENTRAL_USERNAME }}
+      CENTRAL_PASSWORD: ${{ secrets.CENTRAL_PASSWORD }}
 
   publish-images:
     needs: build-test-release
