@@ -353,7 +353,7 @@ CREATE TABLE user_behavior (
 **Notes**:
 - MongoDB connector supports complex filter conditions including AND, OR, equals, not equals, greater than, less than, etc.
 - For comparisons with temporal literals, `DATE` matches a UTC calendar day, `TIME` compares milliseconds since midnight, and timestamps use BSON Date milliseconds. Column-to-column comparisons of `DATE` or `TIME` are unsupported.
-- MongoClient instances are shared for the same URI
+- Connectors using the same URI share a `MongoClient` instance.
 - Upsert operations automatically determine insert or update based on primary key
 - `UPDATE` matches documents by their original primary key and uses `$set` on the fields named in SQL SET. It can change a lookup key stored in an ordinary field. MongoDB's native `_id` is immutable. If a batch fails, earlier successful writes may already have taken effect
 - Behavior records use `event_id` as the primary key; using `user_id` would make later writes for the same user replace an existing record

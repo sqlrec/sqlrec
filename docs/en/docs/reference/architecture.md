@@ -212,7 +212,7 @@ interest_recall → interest ─┐
                            ├→ UNION ALL → candidates → rank_items → ranked → RETURN
 hot_recall ─────→ hot ──────┘
 
-Recall paths run in parallel; merging waits for both, ranking waits for merging,
+Recall paths can run in parallel; merging waits for both, ranking waits for merging,
 and RETURN forms an execution barrier.
 ```
 

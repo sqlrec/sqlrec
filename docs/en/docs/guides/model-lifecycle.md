@@ -28,10 +28,12 @@ SQLRec uses two checkpoint types.
 - `origin` stores the result of training.
 - `export` stores the files that `EXPORT MODEL` prepares for a TZRec or GBDT service.
 
-Choose a new checkpoint name for each new run. If the storage path already exists without a checkpoint record, the operation fails. Check where the existing data came from before retrying.
+Checkpoint names are user-defined version identifiers.
 
 - `TRAIN MODEL` reuses a checkpoint with the same name if the job is running or has succeeded. Retrying a failed job preserves its storage directory. Supply the training data and options again in the retry statement.
-- `EXPORT MODEL` requires a successful `origin` checkpoint and a different target name. After validation, SQLRec clears and recreates an existing target unless a service references it.
+- `EXPORT MODEL` requires a successful `origin` checkpoint and a different target name. If an export job for that target is still running and can be reused, SQLRec returns the existing checkpoint information. For other existing targets, SQLRec clears and recreates them after validation. A target referenced by a service cannot be overwritten.
+
+Choose a new checkpoint name for each new run. If the storage path already exists without a checkpoint record, the operation fails. Check where the existing data came from before retrying.
 
 The `created` status means SQLRec has submitted the job. Wait for `succeeded` before exporting or creating a service. Check that the service is ready before sending inference requests.
 

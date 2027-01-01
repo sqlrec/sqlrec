@@ -86,7 +86,7 @@ cd benchmark/sql_performance
 bash benchmark.sh
 ```
 
-The current script uses a 10-second warm-up with one thread and connection, followed by a 30-second run with 10 threads and 10 connections against `/api/v1/main_rec`. Each request chooses a valid MovieLens user ID from 1 to 6040.
+The current script uses a 10-second warm-up with one thread and connection, followed by a 30-second run with 10 threads and 10 connections against `/api/v1/main_rec`. Each request randomly selects a valid MovieLens user ID from 1 to 6040.
 
 Treat the current `benchmark.sh` and `request.lua` as authoritative. Record concurrency and duration with the result whenever you change them.
 

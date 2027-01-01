@@ -690,7 +690,7 @@ CALL get_growthbook_features(
 SELECT `get`('new_recommendation_algo') AS algo;
 ```
 
-For an end-to-end check, run `bash benchmark/growthbook/test.sh`. It deploys GrowthBook, creates real experiments and linked features through its APIs, verifies assignments, tracking rows and execution variables, and cleans up the run's resources. See `benchmark/growthbook/README.md`.
+For an end-to-end check, see the [GrowthBook benchmark README](https://github.com/sqlrec/sqlrec/blob/master/benchmark/growthbook/README.md). The benchmark requires a running Kubernetes cluster and SQLRec server.
 
 **Notes**:
 - `apiHost` and `clientKey` cannot be empty

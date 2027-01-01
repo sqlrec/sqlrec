@@ -8,7 +8,7 @@ Before implementation, decide:
 
 - Does `TRAIN MODEL` require an `ON data_source` clause?
 - How many `origin` checkpoints does training produce?
-- Is `EXPORT MODEL` supported, and how many checkpoints does it produce?
+- Is `EXPORT MODEL` required before serving? How many checkpoints does one export produce?
 - Can a Service use an `origin` checkpoint, or does it require `export`?
 - What are the Service URL and its input/output JSON contracts?
 - Which images, storage, and Kubernetes resources are required?

@@ -440,7 +440,7 @@ SELECT llm_embed_text(
 
 SELECT llm_complete(
     'https://api.openai.com/v1/chat/completions',
-    `get`('llm_api_key'), `get`('llm_model'), content,
+    `get`('llm_api_key'), `get`('llm_model'), CONCAT('Summarize: ', content),
     '{"request":{"max_completion_tokens":128}}'
 ) AS summary FROM articles;
 

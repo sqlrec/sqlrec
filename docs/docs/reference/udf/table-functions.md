@@ -690,7 +690,7 @@ CALL get_growthbook_features(
 SELECT `get`('new_recommendation_algo') AS algo;
 ```
 
-扩展开发验证见 [GrowthBook benchmark README](https://github.com/sqlrec/sqlrec/blob/master/benchmark/growthbook/README.md)。
+端到端验证见 [GrowthBook benchmark README](https://github.com/sqlrec/sqlrec/blob/master/benchmark/growthbook/README.md)。测试需要已运行的 Kubernetes 集群和 SQLRec 服务。
 
 **注意事项**：
 - `apiHost` 和 `clientKey` 不能为空

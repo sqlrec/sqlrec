@@ -28,7 +28,10 @@ Checkpoint 有两种类型：
 - `origin`：训练产生的原始结果。
 - `export`：由 `EXPORT MODEL` 生成、可供 tzrec 或 GBDT 在线服务加载的结果。
 
-Checkpoint 名称是用户自定义的版本标识。TRAIN 同名运行中或成功任务直接复用，失败重试保留存储目录，并按本次 SQL 参数重新提交；需要重新提供训练数据和参数。EXPORT 同名目标在校验通过后清理并重新导出，被服务引用的目标不能覆盖。源和目标须不同，导出源须为成功的 origin checkpoint。
+Checkpoint 名称是用户自定义的版本标识。
+
+- `TRAIN MODEL` 直接复用同名的运行中或已成功任务。重试失败任务时保留存储目录，并按本次 SQL 重新提交。重试语句中需重新提供训练数据和参数。
+- `EXPORT MODEL` 要求源为已成功的 `origin` checkpoint，且源和目标名称不同。如果已有同名导出任务正在运行且可复用，SQLRec 会直接返回现有 checkpoint 信息。其他已有目标在校验通过后清理并重新导出。被服务引用的目标不能覆盖。
 
 新任务使用新的 checkpoint 名称。目标存储路径已存在、但没有对应 checkpoint 记录时，操作会失败；请先确认已有数据的来源再重试。
 

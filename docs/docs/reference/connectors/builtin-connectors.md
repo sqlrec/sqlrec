@@ -353,6 +353,7 @@ CREATE TABLE user_behavior (
 **注意事项**：
 - MongoDB 连接器支持复杂过滤条件，包括 AND、OR、等于、不等于、大于、小于等
 - 比较列和时间常量时，`DATE` 按 UTC 自然日匹配，`TIME` 只比较当天的毫秒数，时间戳按 BSON Date 的毫秒值比较。暂不支持两列之间的 `DATE` 或 `TIME` 比较。
+- 使用相同 URI 的连接器共享同一个 `MongoClient` 实例。
 - Upsert 操作基于主键自动判断插入或更新
 - `UPDATE` 按旧主键匹配文档，`$set` 只包含 SQL SET 指定的字段。可以修改普通字段上的查找键。MongoDB 原生 `_id` 保持不变。批内失败时，之前成功的写入可能已经生效
 - 行为记录使用 `event_id` 作为主键；若改用 `user_id`，同一用户的后续写入会替换已有记录
