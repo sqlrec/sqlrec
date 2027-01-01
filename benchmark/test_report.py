@@ -21,6 +21,7 @@ STAGES = {
     'deploy-rocketmq': 'Deploy RocketMQ',
     'deploy-mongodb': 'Deploy MongoDB',
     'deploy-mysql': 'Deploy MySQL',
+    'deploy-opensearch': 'Deploy OpenSearch',
     'deploy-redis': 'Deploy Redis Cluster',
     'deploy-growthbook': 'Deploy GrowthBook',
     'wait-workloads': 'Wait for deployed workloads',
