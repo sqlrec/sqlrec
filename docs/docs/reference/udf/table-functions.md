@@ -648,7 +648,7 @@ CALL feature_coverage_metrics('user.feature.coverage', user_info);
 
 ### get_growthbook_features
 
-GrowthBook 特征获取函数，从 GrowthBook 平台获取 A/B 实验特征值，并将实验参数设置为执行上下文变量，同时返回实验追踪数据用于指标计算。
+命中 GrowthBook 实验时，将分组对应的值写入与 Feature Key 同名的执行变量，并返回实验追踪记录。只返回 Feature 默认值时，不写入变量，也不产生追踪记录。完整示例见[用 GrowthBook 做 A/B 测试](../../guides/ab-testing.md)。
 
 **参数**：
 
@@ -656,7 +656,7 @@ GrowthBook 特征获取函数，从 GrowthBook 平台获取 A/B 实验特征值�
 |------|------|------|
 | `apiHost` | String | GrowthBook API 地址 |
 | `clientKey` | String | GrowthBook 客户端密钥 |
-| `usertable` | CacheTable | 用户表，表中的列将作为用户属性传入 GrowthBook |
+| `usertable` | CacheTable | 恰好包含一行的用户表，列名对应 GrowthBook 用户属性名 |
 | `featureKeys` | String... | 一个或多个特征键名 |
 
 **返回值**：返回包含实验追踪数据的 `CacheTable`，包含以下字段：
@@ -664,8 +664,8 @@ GrowthBook 特征获取函数，从 GrowthBook 平台获取 A/B 实验特征值�
 | 字段名 | 类型 | 说明 |
 |--------|------|------|
 | `experiment_id` | VARCHAR | 实验标识 |
-| `variation_id` | VARCHAR | 实验分组标识 |
-| `user_id` | VARCHAR | 用户标识 |
+| `variation_id` | VARCHAR | 从 `0` 开始的分组序号，按字符串返回 |
+| `user_id` | VARCHAR | 用于分组的用户属性值，例如 `id` 的值 |
 
 **使用示例**：
 

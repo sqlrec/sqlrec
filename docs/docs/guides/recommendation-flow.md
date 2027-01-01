@@ -77,7 +77,7 @@ CALL window_diversify(ranked_item, 'category', 3, 1, 10);
 
 ## 执行变量
 
-变量适合传递每次请求的小型配置，例如召回函数名、返回数量或实验分组。
+变量适合传递每次请求的小型配置，例如召回函数名、返回数量或实验分组。想让不同组的用户使用不同的排序参数，见[用 GrowthBook 做 A/B 测试](./ab-testing.md)。
 
 ```sql
 SET 'limit_count' = '100';

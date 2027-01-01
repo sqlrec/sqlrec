@@ -32,6 +32,7 @@ export default defineConfig({
             items: [
               { text: '编写推荐流程', link: '/docs/guides/recommendation-flow' },
               { text: '发布和调用 API', link: '/docs/guides/api' },
+              { text: 'A/B 测试', link: '/docs/guides/ab-testing' },
               { text: '客户端连接', link: '/docs/guides/clients' },
               { text: '接入数据源', link: '/docs/guides/data-sources' },
               { text: '模型训练与在线推理', link: '/docs/guides/model-lifecycle' },
@@ -129,6 +130,7 @@ export default defineConfig({
             items: [
               { text: 'Write a Recommendation Flow', link: '/en/docs/guides/recommendation-flow' },
               { text: 'Publish and Call an API', link: '/en/docs/guides/api' },
+              { text: 'A/B Testing', link: '/en/docs/guides/ab-testing' },
               { text: 'Client Connections', link: '/en/docs/guides/clients' },
               { text: 'Connect Data Sources', link: '/en/docs/guides/data-sources' },
               { text: 'Train and Serve Models', link: '/en/docs/guides/model-lifecycle' },

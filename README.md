@@ -92,6 +92,7 @@ docker stop sqlrec-demo
 - [Connect Data Sources](https://sqlrec.github.io/sqlrec/en/docs/guides/data-sources): define tables connected to your business stores.
 - [Write a Recommendation Flow](https://sqlrec.github.io/sqlrec/en/docs/guides/recommendation-flow): define inputs and SQL functions to compose your business logic.
 - [Publish and Call an API](https://sqlrec.github.io/sqlrec/en/docs/guides/api): publish your recommendation function for application calls.
+- [Run an A/B test with GrowthBook](https://sqlrec.github.io/sqlrec/en/docs/guides/ab-testing) to compare recommendation strategies.
 - [Model Training and Online Inference](https://sqlrec.github.io/sqlrec/en/docs/guides/model-lifecycle): connect an existing model service or train a model as needed.
 - [Service Deployment](https://sqlrec.github.io/sqlrec/en/docs/operations/deployment): prepare the runtime environment. See the [Docker Quick Start](https://sqlrec.github.io/sqlrec/en/docs/getting-started/docker#managing-local-sql-definitions) for an example of loading custom SQL locally.
 

@@ -648,7 +648,7 @@ CALL feature_coverage_metrics('user.feature.coverage', user_info);
 
 ### get_growthbook_features
 
-GrowthBook feature retrieval function that fetches A/B experiment feature values from the GrowthBook platform, sets experiment parameters as execution context variables, and returns experiment tracking data for metrics calculation.
+When GrowthBook assigns a user to an experiment variation, this function stores the assigned value in an execution variable named after the feature key and returns an assignment record. If GrowthBook returns only the feature default, the function leaves the variable unchanged and returns no record for that feature. See [A/B Testing with GrowthBook](../../guides/ab-testing.md) for a complete example.
 
 **Parameters**:
 
@@ -656,7 +656,7 @@ GrowthBook feature retrieval function that fetches A/B experiment feature values
 |-----------|------|-------------|
 | `apiHost` | String | GrowthBook API host URL |
 | `clientKey` | String | GrowthBook client key |
-| `usertable` | CacheTable | User table, columns will be passed as user attributes to GrowthBook |
+| `usertable` | CacheTable | Exactly one row of user data. Column names correspond to GrowthBook user attributes. |
 | `featureKeys` | String... | One or more feature key names |
 
 **Return Value**: Returns a `CacheTable` containing experiment tracking data with the following fields:
@@ -664,8 +664,8 @@ GrowthBook feature retrieval function that fetches A/B experiment feature values
 | Field Name | Type | Description |
 |------------|------|-------------|
 | `experiment_id` | VARCHAR | Experiment identifier |
-| `variation_id` | VARCHAR | Experiment variation identifier |
-| `user_id` | VARCHAR | User identifier |
+| `variation_id` | VARCHAR | Zero-based variation index returned as a string |
+| `user_id` | VARCHAR | Value of the user attribute used for assignment, such as `id` |
 
 **Usage Example**:
 

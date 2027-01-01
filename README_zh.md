@@ -92,6 +92,7 @@ docker stop sqlrec-demo
 - [接入数据源](https://sqlrec.github.io/sqlrec/docs/guides/data-sources)：定义连接业务存储的表。
 - [编写推荐流程](https://sqlrec.github.io/sqlrec/docs/guides/recommendation-flow)：定义输入和 SQL 函数，编排业务逻辑。
 - [发布和调用 API](https://sqlrec.github.io/sqlrec/docs/guides/api)：发布自己的推荐函数，供业务调用。
+- [用 GrowthBook 做 A/B 测试](https://sqlrec.github.io/sqlrec/docs/guides/ab-testing)，比较不同推荐策略的效果。
 - [模型训练与在线推理](https://sqlrec.github.io/sqlrec/docs/guides/model-lifecycle)：按需接入已有模型服务或训练模型。
 - [服务部署](https://sqlrec.github.io/sqlrec/docs/operations/deployment)：准备运行环境；本地加载自定义 SQL 的示例见[Docker 快速开始](https://sqlrec.github.io/sqlrec/docs/getting-started/docker#管理本地-sql-定义)。
 

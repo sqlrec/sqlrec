@@ -77,7 +77,7 @@ Pass cached tables by name and strings in single quotes. Use `LIKE table_name` o
 
 ## Execution Variables
 
-Variables carry small request-specific settings such as a recall function, result limit, or experiment group:
+Variables carry request-specific settings such as a recall function, result limit, or experiment group. To vary ranking parameters by group, see [A/B Testing with GrowthBook](./ab-testing.md).
 
 ```sql
 SET 'limit_count' = '100';
