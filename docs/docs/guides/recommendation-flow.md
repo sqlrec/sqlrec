@@ -60,8 +60,6 @@ CALL example_rec(quick_start_user);
 
 结果包含 `item_id`、`rec_reason`。输入表按声明顺序传入，字段结构须兼容。表参数须为缓存表；外部表先通过 `CACHE TABLE ... AS SELECT ...` 读取。
 
-使用文件管理定义时，将完整函数保存为 SQL 目录中的 `function/example_rec.sql` 并重启，见[加载 SQL 文件](../getting-started/docker.md#管理本地-sql-定义)。Demo 也允许执行内存 DDL，但重启后丢失；远程元数据通过 Beeline/JDBC 管理。
-
 缓存结果不在独立 API 请求间共享。曝光记录等共享数据应写入外部 Connector；函数验证后按[发布 API](./api.md)供业务调用。
 
 ## 调用函数
@@ -172,8 +170,6 @@ CALL save_rec_log(final_result) ASYNC;
 异步调用提交后立即返回，后续 SQL 不应依赖它已完成。`ASYNC` 不能用在 `CACHE TABLE ... AS CALL` 或 `RETURN CALL` 中。
 
 ## 文本与向量检索 {#retrieval}
-
-把请求表放在左边，检索表放在右边，用 `JOIN ... ON TRUE` 关联。每条请求先筛选候选，再按 `ORDER BY` 排序，最多返回 `LIMIT` 指定的条数。例如，输入有两条请求且指定 `LIMIT 2` 时，最多返回四行。
 
 ### 用 Milvus 查找相似物品
 

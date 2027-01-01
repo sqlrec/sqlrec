@@ -18,8 +18,6 @@ POST /api/v1/recommend
 
 如需覆盖同名 API，使用 `OR REPLACE`。SQL 函数的编写方法见[编写推荐流程](./recommendation-flow.md)。
 
-API 定义与 SQL 函数采用相同的加载方式。使用 SQL 文件时，将上述语句保存为 `api/recommend.sql` 并重启服务，步骤见[管理本地 SQL 定义](../getting-started/docker.md#管理本地-sql-定义)。使用远程元数据时，通过 Beeline 或 JDBC 执行该语句。
-
 ## 发起请求
 
 请求体中的 `data` 按“输入表名 → 行数组”组织。每个由 `DEFINE INPUT TABLE` 声明的输入表都必须提供，并且字段应与声明的结构一致。

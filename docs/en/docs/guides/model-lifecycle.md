@@ -5,6 +5,36 @@ Choose a path based on what you already have:
 - Existing HTTP model service: use `external` below, without SQLRec training, export, or inference-container deployment.
 - Train and deploy with SQLRec: prepare the [service environment](../operations/deployment.md), then follow [the trained-model lifecycle](#lifecycle-for-a-trained-model).
 
+## Choose a Backend
+
+| Model type | Data source | TRAIN MODEL | EXPORT MODEL | Service checkpoint |
+| --- | --- | --- | --- | --- |
+| tzrec WideAndDeep / DeepFM / DSSM / MMoE / RocketLaunching | SQL table | Train | Required | export |
+| LightGBM / XGBoost / CatBoost | SQL table | Train | Required | export |
+| external | Existing HTTP service | Unsupported | Unsupported | None |
+
+See [Built-in Models](../reference/models/builtin-models.md) for options.
+
+## Core Objects
+
+| Object | Purpose |
+|--------|---------|
+| Model | Stores the model type, input fields, model contract, and default settings |
+| Checkpoint | A versioned result produced by training or export |
+| Service | Deploys a selected checkpoint as an online endpoint |
+
+SQLRec uses two checkpoint types.
+
+- `origin` stores the result of training.
+- `export` stores the files that `EXPORT MODEL` prepares for a TZRec or GBDT service.
+
+Choose a new checkpoint name for each new run. If the storage path already exists without a checkpoint record, the operation fails. Check where the existing data came from before retrying.
+
+- `TRAIN MODEL` reuses a checkpoint with the same name if the job is running or has succeeded. Retrying a failed job preserves its storage directory. Supply the training data and options again in the retry statement.
+- `EXPORT MODEL` requires a successful `origin` checkpoint and a different target name. After validation, SQLRec clears and recreates an existing target unless a service references it.
+
+The `created` status means SQLRec has submitted the job. Wait for `succeeded` before exporting or creating a service. Check that the service is ready before sending inference requests.
+
 ## Connect an Existing HTTP Model Service
 
 Prepare an inference URL reachable from SQLRec and declare the service's input and output fields:
@@ -27,9 +57,7 @@ WITH (
 );
 ```
 
-In local file mode, save these definitions separately as `model/external_rank_model.sql` and `service/external-rank-service.sql` under the complete `SQL_SCHEMA_DIR`, then restart. See [the Docker guide](../getting-started/docker.md#managing-local-sql-definitions) for loading files. In remote metadata mode, execute the definitions through Beeline or JDBC.
-
-Prepare a cached `rank_input` table containing those fields. Declare the result schema with an empty table, then call the service:
+Create a cached `rank_input` table with the fields above, then call the service.
 
 ```sql
 CACHE TABLE external_rank_output AS
@@ -40,10 +68,9 @@ CALL call_service('external-rank-service', rank_input)
 LIKE external_rank_output;
 ```
 
-The result keeps the input columns and appends `score`. Connecting an existing service does not require a Kubernetes training environment; the inference service must implement the protocol below.
+The result keeps the input columns and adds `score`. You can connect an existing service without a Kubernetes training environment. The service must follow the HTTP protocol below.
 
-::: details HTTP Inference Protocol (Service Providers)
-The service accepts POST requests. A single-table call sends an array of JSON objects containing only Model input fields:
+The service accepts POST requests. A single-table call sends an array of JSON objects containing only the input fields declared in the model.
 
 ```json
 [
@@ -52,17 +79,15 @@ The service accepts POST requests. A single-table call sends an array of JSON ob
 ]
 ```
 
-SQL NULL values in existing input columns are sent as explicit JSON `null`, with the key retained. Columns absent from the input table do not produce keys. Services should handle nulls according to the model contract.
-
 The response maps each output field to an array with the same row count and order as the input:
 
 ```json
 {"score": [0.85, 0.72]}
 ```
 
-Each returned column must be an array with one entry per input row, even for a single input. A scalar, a null column, or a row count mismatch fails the call. A `null` entry occupies one row. A declared output column that is absent is filled with NULL. User-Item calls expect one result per Item row.
+Each output column must be an array with one entry per input row, even for a single row. The call fails if the service returns a scalar, a whole column set to `null`, or an array of the wrong length.
 
-For the User-Item call below, the request is column-oriented. User fields are single-element arrays; Item fields follow item row order:
+A User-Item call sends one JSON array per column. Each user array has one element. Item arrays follow the input row order.
 
 ```json
 {
@@ -72,36 +97,6 @@ For the User-Item call below, the request is column-oriented. User fields are si
   "price": [3999.0, 2999.0]
 }
 ```
-:::
-
-## Choose a Backend
-
-| Model type | Data source | TRAIN MODEL | EXPORT MODEL | Service checkpoint |
-| --- | --- | --- | --- | --- |
-| tzrec WideAndDeep / DeepFM / DSSM / MMoE / RocketLaunching | SQL table | Train | Required | export |
-| LightGBM / XGBoost / CatBoost | SQL table | Train | Required | export |
-| external | Existing HTTP service | Unsupported | Unsupported | None |
-
-See [Built-in Models](../reference/models/builtin-models.md) for options.
-
-## Core Objects
-
-| Object | Purpose |
-|--------|---------|
-| Model | Stores the model type, input fields, and default configuration |
-| Checkpoint | A versioned result produced by training or export |
-| Service | Deploys a selected checkpoint as an online endpoint |
-
-Checkpoint types are:
-
-- `origin`: the original training result;
-- `export`: an artifact produced by `EXPORT MODEL` for a tzrec or GBDT service.
-
-Checkpoint names identify versioned results. TRAIN reuses running/succeeded targets and preserves stored data on failed retries. Retries use the current SQL; supply training input and options again. EXPORT validates and recreates existing targets unless referenced by a service. Sources and targets must differ; export sources must be succeeded origin checkpoints.
-
-Choose a new checkpoint name for a new run. If its storage path already exists without a checkpoint record, the operation fails; check for existing data before retrying.
-
-A `created` checkpoint has been submitted but is not confirmed complete. Wait for `succeeded` before export or service creation. Service creation submits the workload; check readiness before sending inference requests.
 
 ## Lifecycle for a Trained Model
 

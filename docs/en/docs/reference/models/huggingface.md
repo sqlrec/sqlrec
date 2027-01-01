@@ -1,124 +1,89 @@
-# Hugging Face Transformers Model
+# Hugging Face Transformers Models
 
-**Model name**: `huggingface.transformers`
+Use `huggingface.transformers` to deploy a pretrained model from the Hugging Face Hub. `TRAIN MODEL` downloads the model without a training table. Once the download succeeds, create the service directly and skip `EXPORT MODEL`.
 
-For this backend, `TRAIN MODEL` downloads a selected Hugging Face Hub revision and stores it through the Hadoop CLI as an origin checkpoint that can be served directly. `EXPORT MODEL` is not supported yet.
+## Workflow
 
-Supported tasks are `text-classification`, `text-generation`, `embedding`, and `image-embedding`. `/predict` generation accepts plain prompts. Text generation and text embedding also expose the OpenAI-compatible endpoints below by default. Image embedding accepts HTTP/HTTPS URLs only.
+### 1. Choose a Task
 
-Text classification follows the checkpoint's `problem_type`: single-label models with multiple outputs use softmax, while multi-label and single-output models use sigmoid. All return the highest-scoring label/score. Checkpoints explicitly declaring `problem_type=regression` are rejected at service load; single-output models without a declared type retain sigmoid compatibility. Input column options are case-insensitive and runtime configuration uses the declared SQL field names. Classification, text embedding and generation require non-null STRING text inputs, including configured paired text. Nulls, missing fields and non-string values return HTTP 400; empty strings remain valid inputs.
+Set `repo_id` to the model repository and `task` to the task you want to run. Declare the input column as `STRING`.
 
-## Hugging Face Task Options
+| Task | `task` | Input column setting | `call_service` output |
+| --- | --- | --- | --- |
+| Text embeddings | `embedding` | `text_column` | `embedding ARRAY<FLOAT>` |
+| Image embeddings | `image-embedding` | `image_column`, containing an HTTP or HTTPS URL | `embedding ARRAY<FLOAT>` |
+| Text classification | `text-classification` | `text_column` | `label STRING`, `score FLOAT` |
+| Text generation | `text-generation` | `prompt_column` | `generated_text STRING` |
 
-`task` determines the SQL output fields and cannot be changed through training or service overrides; create a new model to switch tasks. Serving also checks that the checkpoint task matches the declared service task at startup.
+### 2. Download the Model
 
-`task` and `repo_id` are required. Declare the input column as `STRING` in the Model and select the column option for the task:
-
-| task | Required input option | Output fields |
-| --- | --- | --- |
-| `text-classification` | `text_column` | `label` (STRING), `score` (FLOAT) |
-| `text-generation` | `prompt_column` | `generated_text` (STRING) |
-| `embedding` | `text_column` | `embedding` (ARRAY&lt;FLOAT&gt;) |
-| `image-embedding` | `image_column` | `embedding` (ARRAY&lt;FLOAT&gt;) |
-
-`repo_id` identifies the Hub repository. `revision` selects a branch, tag, or commit and defaults to `main`; pin a commit for reproducible downloads. This example defines a text embedding model:
+This example generates embeddings for product titles in the `title` column.
 
 ```sql
 CREATE MODEL text_embedding_model (
-    text STRING
+  title STRING
 ) WITH (
-    'model' = 'huggingface.transformers',
-    'task' = 'embedding',
-    'repo_id' = 'intfloat/multilingual-e5-small',
-    'text_column' = 'text',
-    'pooling' = 'mean',
-    'normalize' = 'true'
+  'model' = 'huggingface.transformers',
+  'task' = 'embedding',
+  'repo_id' = 'intfloat/multilingual-e5-small',
+  'text_column' = 'title'
 );
 
-TRAIN MODEL text_embedding_model CHECKPOINT = 'v1' WITH (
-    'revision' = 'main'
-);
+TRAIN MODEL text_embedding_model CHECKPOINT = 'v1'
+WITH ('revision' = 'main');
 
-CREATE SERVICE `text-embedding-service`
-    ON MODEL text_embedding_model
-    CHECKPOINT = 'v1'
-    WITH (
-        'device' = 'auto',
-        'inference_batch_size' = '32'
-    );
+SHOW CHECKPOINTS text_embedding_model;
 ```
 
-Private repositories can reference a Kubernetes Secret with `hf_token_secret` and `hf_token_secret_key` in the TRAIN parameters. Serving reads only from the checkpoint and does not contact the Hub.
+`v1` is the checkpoint name in SQLRec. Set `revision` to a Hub branch, tag, or commit. It defaults to `main`. For private models, use `hf_token_secret` to reference the Kubernetes Secret containing the access token.
 
-## Hugging Face Service Options
+### 3. Create the Service
 
-Ordinary inference parameters use this precedence: explicit `CREATE SERVICE ... WITH` values, parameters explicitly declared in the Model, training parameters saved in the checkpoint, then built-in defaults. For example, if the Model declares `pooling=mean` and TRAIN overrides it to `cls`, a service without an explicit override still uses `mean`; set `pooling=cls` in SERVICE WITH to use `cls`. Parameters set only in TRAIN and absent from both the Model and SERVICE are inherited from the checkpoint. The `task` must match the Model declaration and checkpoint, and `trust_remote_code` uses the value recorded in the checkpoint.
+When `v1` reaches `succeeded`, create the service from that checkpoint.
 
-Set these as needed in `CREATE SERVICE ... WITH (...)`:
+```sql
+CREATE SERVICE `text-embedding-service`
+ON MODEL text_embedding_model CHECKPOINT = 'v1'
+WITH ('inference_batch_size' = '32');
+```
 
-| Parameter | Default | Usage |
-| --- | --- | --- |
-| `device` | `auto` | `auto`, `cpu`, or `cuda` |
-| `inference_batch_size` | `8` | Internal inference batch size |
-| `dtype` | `auto` | `auto`, `float32`, `float16`, or `bfloat16` |
-| `pod_gpu` | `0` | GPU count; request a positive number and provide available GPU nodes for GPU inference |
-| `pod_gpu_resource` | `nvidia.com/gpu` | GPU resource name in the cluster |
+All tasks support [`call_service`](../../guides/model-lifecycle.md#call-a-model-service). In this example, pass a table containing `title`. The result includes an additional `embedding` column.
 
-For GPU inference, set `'device' = 'cuda', 'pod_gpu' = '1'`. The cluster also needs compatible GPU drivers, a device plugin, and a runtime.
+## Common Settings
+
+Set inference options in `CREATE SERVICE ... WITH`. If the model and service both specify an inference option, the service setting takes precedence.
+
+| Goal | Setting |
+| --- | --- |
+| Adjust inference batch size | `inference_batch_size` defaults to `8` |
+| Use a GPU | If the cluster has a GPU available, set `'device' = 'cuda'` and `'pod_gpu' = '1'` |
+| Generate text embeddings | `pooling` defaults to `mean` and `normalize` to `true` |
+| Restrict image sources | Set `image_url_allowed_hosts` to a comma-separated list of allowed hostnames |
+| Classify text pairs | Declare a second input column in the model and specify its name in `text_pair_column` |
+| Limit generated text length | `max_new_tokens` defaults to `128` |
 
 ## OpenAI-Compatible Endpoints
 
-Endpoints are always available, with no enable/disable option. They share the existing service, port and loaded model; the stored URL and `call_service` keep using `/predict`.
+Text embedding and text generation services expose the following endpoints by default. Use `GET /v1/models` to look up the model alias. It defaults to the SQL model name. Set `served_model_name` to change it.
 
-| Endpoint | task | SQL UDF |
+| Task | Endpoint | SQL function |
 | --- | --- | --- |
-| `GET /v1/models` | Text generation or embedding | Lists the single alias; other tasks return an empty list |
-| `POST /v1/chat/completions` | `text-generation` | `llm_complete` |
-| `POST /v1/embeddings` | `embedding` | `llm_embed_text` |
+| Text embeddings | `POST /v1/embeddings` | `llm_embed_text` |
+| Text generation | `POST /v1/chat/completions` | `llm_complete` |
 
-`model` must exactly match `served_model_name`, which defaults to the SQL Model name. Requests cannot switch models. Classification and images do not implement these inference protocols or Ark embeddings.
+This query calls the service above once per product title. Replace `<namespace>` with your Kubernetes namespace and use the text prefix your model requires.
 
 ```sql
-SELECT llm_embed_text(
-    'http://text-embedding-service.<namespace>.svc.cluster.local:80/v1/embeddings',
-    '', 'text_embedding_model', title, '{}'
-) AS embedding FROM items;
-
--- Assumes chat_model has an origin checkpoint and its own chat template.
-CREATE SERVICE `chat-service` ON MODEL chat_model CHECKPOINT = 'v1'
-WITH ('served_model_name' = 'article_summary', 'max_new_tokens' = '256');
-
-SELECT llm_complete(
-    'http://chat-service.<namespace>.svc.cluster.local:80/v1/chat/completions',
-    '', 'article_summary', content,
-    '{"request":{"temperature":0,"max_completion_tokens":128},"runtime":{"timeout_ms":120000}}'
-) AS summary FROM articles;
+SELECT item_id, llm_embed_text(
+  'http://text-embedding-service.<namespace>.svc.cluster.local:80/v1/embeddings',
+  '', 'text_embedding_model', CONCAT('passage: ', title), '{}'
+) AS embedding
+FROM items;
 ```
 
-Replace `<namespace>` and ensure SQL/Flink workers can reach the service. 
+- **Embeddings** accept a nonblank string or an array of nonblank strings and preserve the original vector dimensions.
+- **Chat** requires a model with a chat template. It supports a single user text message and a non-streaming response. Use `/predict` for plain prompts.
+- **Authentication** via `openai_api_key_secret` applies only to `/v1/*`. When enabled, replace the empty key in the example with the key from your execution context.
+- **Concurrency** is limited to one inference request per pod. If you receive HTTP 429, reduce SQL concurrency or increase the number of service replicas.
 
-Chat supports exactly one user string message, `stream=false`, `n=1`, `store=false`, `temperature`, `top_p`, `max_completion_tokens` and optional `user`. It uses the tokenizer's chat template; missing templates return 400 `chat_template_missing` while `/predict` remains usable. Multi-turn/system/developer messages, tools, `reasoning_effort`, `stop`, `max_tokens`, structured outputs and unknown fields are rejected.
-
-`max_completion_tokens` maps to `max_new_tokens`; the service setting (default 128) is both the default and hard cap. `temperature=0` uses greedy decoding, positive temperature enables sampling, and explicit `top_p<1` also enables sampling when temperature is omitted. Ranges are `[0,2]` and `(0,1]`; combining `temperature=0` with `top_p<1` is rejected. Omitted parameters retain service defaults; overrides are request-local.
-
-Embeddings accept a nonblank string or array of nonblank strings, with `encoding_format=float` only. Existing pooling, normalization and native dimensions are preserved. Optional `dimensions` must equal the native dimension. Callers supply model-specific prefixes such as `query:`. New endpoints reject input beyond `max_length`; chat also checks template tokens plus output budget against the model context. Usage counts actual token IDs.
-
-| Option | Default | Description |
-| --- | --- | --- |
-| `served_model_name` | SQL Model name | Single public alias |
-| `openai_api_key_secret` | Unset | Optional K8s Secret injected as `SQLREC_OPENAI_API_KEY` |
-| `openai_api_key_secret_key` | `token` | Secret key |
-| `openai_max_request_bytes` | `1048576` | `/v1/*` body limit, bytes |
-| `openai_max_batch_inputs` | `32` | Texts per embedding request; internally chunked by `inference_batch_size` |
-
-These options come from Model/SERVICE, not TRAIN checkpoint parameters. When a Secret is configured, `/v1/*` requires the matching Bearer token; use a context-injected key such as `` `get`('llm_api_key') `` as the second UDF argument. Otherwise pass an empty key. Authentication does not cover `/predict`; keep the service internal and expose only required routes at an external ingress.
-
-One inference request runs per Pod across `/predict` and `/v1`; busy requests return 429. Scale replicas to match SQL concurrency. UDFs call synchronously per row without retries, so rate limiting fails SQL calls. Client timeout may not immediately stop GPU work. The new error envelope contains `error`: invalid input 400, key 401, unknown model 404, body limit 413, busy 429, unloaded model 503, internal failure 500.
-
-::: details Task-Specific Options
-Text embeddings support `pooling` (default `mean`) and `normalize` (default `true`). Text classification can use `text_pair_column` for a second text column. Text generation supports `max_new_tokens` (default `128`), `do_sample` (default `false`), `temperature`, and `top_p`.
-
-For image embeddings, `image_column` must contain HTTP/HTTPS URLs. Limit downloads with `image_url_allowed_hosts`, `image_download_timeout_ms` (default `5000`), `image_max_bytes` (default 10 MiB), and `image_max_pixels` (default 20 million).
-
-`image_url_allowed_hosts` restricts downloads to exact hostnames, including redirects. When unset, any HTTP/HTTPS host is allowed. Configure network access and the download limits for your data sources.
-:::
+See [Remote model functions](../udf/scalar-functions.md#remote-model-functions) for more examples.

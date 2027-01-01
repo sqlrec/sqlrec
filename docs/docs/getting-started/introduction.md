@@ -11,5 +11,4 @@ SQLRec 是一个用 SQL 编写推荐流程的引擎。你可以连接数据源�
 | 连接自己的数据 | [接入数据源](../guides/data-sources.md) |
 | 接入已有模型服务或训练模型 | [模型训练与在线推理](../guides/model-lifecycle.md) |
 | 部署完整开发环境 | [服务部署](../operations/deployment.md) |
-
-Docker Demo 内置示例数据和流程，仅用于体验功能，无需外部服务。实际业务接入需要自行定义连接业务数据的表、SQL 推荐流程和 API。业务定义可以使用本地 SQL 文件管理；需要持久化并跨实例共享定义、训练模型或使用 Flink 时，再按需准备相应服务。组件和执行机制见[架构设计](../reference/architecture.md)。
+| 了解核心组件和执行机制 | [架构设计](../reference/architecture.md) |

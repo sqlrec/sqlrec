@@ -5,75 +5,6 @@
 - 已有 HTTP 模型服务：使用下面的 `external` 模型接入，不需要 SQLRec 训练、导出或部署推理容器。
 - 需要 SQLRec 训练并部署模型：先准备[服务环境](../operations/deployment.md)，再按[训练型模型流程](#训练型模型的完整流程)操作。
 
-## 接入已有 HTTP 模型服务
-
-准备 SQLRec 可访问的推理地址，并声明服务的输入、输出字段：
-
-```sql
-CREATE MODEL external_rank_model (
-  user_id BIGINT,
-  item_id BIGINT,
-  category VARCHAR,
-  price DOUBLE
-) WITH (
-  'model' = 'external',
-  'output_columns' = 'score:FLOAT'
-);
-
-CREATE SERVICE `external-rank-service`
-ON MODEL external_rank_model
-WITH (
-  'url' = 'http://rank-service:8080/predict'
-);
-```
-
-本地文件模式将两份定义分别保存为 `model/external_rank_model.sql` 和 `service/external-rank-service.sql`，放在完整的 `SQL_SCHEMA_DIR` 下并重启；加载方法见[Docker 指南](../getting-started/docker.md#管理本地-sql-定义)。远程元数据模式通过 Beeline 或 JDBC 执行定义。
-
-先准备包含上述字段的 `rank_input` 缓存表，再调用服务。用空表声明输出结构：
-
-```sql
-CACHE TABLE external_rank_output AS
-SELECT *, CAST(NULL AS FLOAT) AS score FROM rank_input LIMIT 0;
-
-CACHE TABLE result_table AS
-CALL call_service('external-rank-service', rank_input)
-LIKE external_rank_output;
-```
-
-结果保留输入列，并追加 `score`。仅接入已有服务时，不需要 Kubernetes 训练环境；推理服务仍须遵循以下协议。
-
-::: details HTTP 推理协议（服务提供方）
-服务接受 POST 请求。单表调用发送 JSON 对象数组，只包含 Model 声明的输入字段：
-
-```json
-[
-  {"user_id": 1, "item_id": 101, "category": "phone", "price": 3999.0},
-  {"user_id": 1, "item_id": 102, "category": "tablet", "price": 2999.0}
-]
-```
-
-输入表中已有字段的 SQL NULL 值会作为显式 JSON `null` 发送，不会省略该键；输入表中不存在的字段不生成对应键。服务提供方应按模型约定处理空值。
-
-服务返回按输出字段组织的 JSON 数组；每个数组长度必须与输入行数一致，顺序与输入对应：
-
-```json
-{"score": [0.85, 0.72]}
-```
-
-每个返回列都必须是与输入行数一致的数组，即使只有一行。标量、整列 `null` 或行数不符会使调用失败。数组中的 `null` 占一行，整个输出列缺失时仍补 NULL。User-Item 调用按 Item 行数校验。
-
-使用下方的 User-Item 调用形式时，请求为列式 JSON，User 字段为单元素数组，Item 字段按行排列：
-
-```json
-{
-  "user_id": [1],
-  "item_id": [101, 102],
-  "category": ["phone", "tablet"],
-  "price": [3999.0, 2999.0]
-}
-```
-:::
-
 ## 选择模型后端
 
 | 模型类型 | 数据来源 | TRAIN MODEL | EXPORT MODEL | 服务使用的 Checkpoint |
@@ -102,6 +33,69 @@ Checkpoint 名称是用户自定义的版本标识。TRAIN 同名运行中或成
 新任务使用新的 checkpoint 名称。目标存储路径已存在、但没有对应 checkpoint 记录时，操作会失败；请先确认已有数据的来源再重试。
 
 checkpoint 的 `created` 表示已提交、尚未确认完成。导出或创建服务前，先确认状态为 `succeeded`；创建服务后也需确认工作负载就绪，再发送推理请求。
+
+## 接入已有 HTTP 模型服务
+
+准备 SQLRec 可访问的推理地址，并声明服务的输入、输出字段：
+
+```sql
+CREATE MODEL external_rank_model (
+  user_id BIGINT,
+  item_id BIGINT,
+  category VARCHAR,
+  price DOUBLE
+) WITH (
+  'model' = 'external',
+  'output_columns' = 'score:FLOAT'
+);
+
+CREATE SERVICE `external-rank-service`
+ON MODEL external_rank_model
+WITH (
+  'url' = 'http://rank-service:8080/predict'
+);
+```
+
+先准备包含上述字段的 `rank_input` 缓存表，再调用服务：
+
+```sql
+CACHE TABLE external_rank_output AS
+SELECT *, CAST(NULL AS FLOAT) AS score FROM rank_input LIMIT 0;
+
+CACHE TABLE result_table AS
+CALL call_service('external-rank-service', rank_input)
+LIKE external_rank_output;
+```
+
+结果保留输入列，并追加 `score`。仅接入已有服务时，不需要 Kubernetes 训练环境；推理服务仍须遵循以下协议。
+
+服务接受 POST 请求。单表调用发送 JSON 对象数组，只包含 Model 声明的输入字段：
+
+```json
+[
+  {"user_id": 1, "item_id": 101, "category": "phone", "price": 3999.0},
+  {"user_id": 1, "item_id": 102, "category": "tablet", "price": 2999.0}
+]
+```
+
+服务返回按输出字段组织的 JSON 数组；每个数组长度必须与输入行数一致，顺序与输入对应：
+
+```json
+{"score": [0.85, 0.72]}
+```
+
+每个返回列都必须是与输入行数一致的数组，即使只有一行。标量、整列 `null` 或行数不符会使调用失败。
+
+使用下方的 User-Item 调用形式时，请求为列式 JSON，User 字段为单元素数组，Item 字段按行排列：
+
+```json
+{
+  "user_id": [1],
+  "item_id": [101, 102],
+  "category": ["phone", "tablet"],
+  "price": [3999.0, 2999.0]
+}
+```
 
 ## 训练型模型的完整流程
 

@@ -60,8 +60,6 @@ CALL example_rec(quick_start_user);
 
 The result contains `item_id` and `rec_reason`. Input tables are passed in declaration order with compatible fields. Parameters must be cached tables; first query an external table with `CACHE TABLE ... AS SELECT ...`.
 
-To manage this definition as a file, save it under `function/example_rec.sql` in the complete SQL directory and restart; see [Load SQL Files](../getting-started/docker.md#managing-local-sql-definitions). The Demo also permits in-memory DDL, which disappears on restart. Remote metadata uses Beeline/JDBC.
-
 Cached results are not shared across independent API requests. Persist exposure records and other shared data through an external Connector. Publish the function using [the API guide](./api.md).
 
 ## Calling Functions
@@ -118,7 +116,7 @@ Because a dynamic name does not reveal the return fields during compilation, dec
 
 ## Conditional Execution
 
-Use a normal `IF` for a business condition:
+### Basic IF
 
 ```sql
 IF (SELECT COUNT(*) > 0 FROM recall_result) THEN (
@@ -130,7 +128,7 @@ IF (SELECT COUNT(*) > 0 FROM recall_result) THEN (
 
 The condition query must return one Boolean value; `NULL` is treated as `false`. If both branches cache a table, they must write the same name with compatible schemas.
 
-Use `IF TIMEIN` when the primary path should fall back after a timeout or exception:
+### Fall Back on Timeout or Error
 
 ```sql
 IF TIMEIN (SELECT 100) THEN (
@@ -147,7 +145,7 @@ The `TIMEIN` query returns milliseconds:
 
 `IF TIMEIN` requires ELSE. Both branches must use `CACHE TABLE` or both must use `RETURN`. See [Timeouts, Fallbacks, and Error Recovery](./exception-recovery.md) for other recovery options.
 
-An IF branch may return early:
+### Return Early from an IF Branch
 
 ```sql
 IF (SELECT COUNT(*) = 0 FROM candidates) THEN (
@@ -157,7 +155,9 @@ IF (SELECT COUNT(*) = 0 FROM candidates) THEN (
 RETURN SELECT item_id FROM candidates;
 ```
 
-A branch-level `RETURN` ends that call, but it does not terminate the function definition at compile time, so the final top-level `RETURN` is still required. If both THEN and ELSE return, their schemas must be compatible and the IF must be followed immediately by an empty `RETURN;`.
+A `RETURN` inside an `IF` branch ends the current call. The compiler still requires a final top-level `RETURN` to close the function definition.
+
+If both `THEN` and `ELSE` return, their results must have compatible column counts, names, and types. Place an empty `RETURN;` immediately after the `IF`.
 
 ## Asynchronous Calls
 
@@ -170,8 +170,6 @@ CALL save_rec_log(final_result) ASYNC;
 The call returns immediately after submission. Later SQL must not assume it has completed. `ASYNC` cannot be used in `CACHE TABLE ... AS CALL` or `RETURN CALL`.
 
 ## Text and Vector Search {#retrieval}
-
-Put requests on the left and the search table on the right, joined with `JOIN ... ON TRUE`. For each request, SQLRec filters candidates, sorts them using `ORDER BY`, and returns up to `LIMIT` results. With two requests and `LIMIT 2`, a search can return up to four rows.
 
 ### Find Similar Items in Milvus
 

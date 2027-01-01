@@ -1,163 +1,84 @@
 # GBDT 模型
 
-LightGBM、XGBoost 用于数值特征，CatBoost 还支持类别特征。执行步骤见[模型指南](../../guides/model-lifecycle.md)，Pod 参数见[通用资源配置](./builtin-models.md#通用流程与资源配置)。
+GBDT 用梯度提升决策树做二分类或回归。只有数值特征时，可用 [LightGBM](#lightgbm-模型) 或 [XGBoost](#xgboost-模型)。需要直接使用商品 ID、品类等类别特征时，选 [CatBoost](#catboost-模型)。
 
-## LightGBM 模型
+## 使用流程
 
-LightGBM 模型是基于 GBDT（梯度提升决策树）框架实现的模型，支持完整的训练、导出和服务部署流程。训练数据和模型文件使用配置的存储，导出时转换为 ONNX 格式用于在线推理。
+### 1. 准备样本
 
-LightGBM 训练特征先转换为 float32，与 ONNX 和在线服务使用同样的精度；保留 NaN 缺失值，拒绝 Infinity 或 float32 溢出。旧版使用 double 训练的模型需要重新训练，才能保证这项精度一致性。
+每行样本包含特征和一个标签。用 `label_columns` 指定标签列，推理时只需提供特征。
 
-**模型名称**：`gbdt.lightgbm`
+| 预测目标 | 标签示例 | `objective` | 输出列 `probs FLOAT` |
+| --- | --- | --- | --- |
+| 是否点击 | `clicked INT`，取 0 或 1 | `binary`（默认） | 点击概率 |
+| 观看时长 | `watch_time FLOAT` | `regression` | 预测时长，单位与标签相同 |
 
-GBDT 的 TRAIN、EXPORT 和 SERVICE 可覆盖运行参数及资源配置，但不能改变 Model 声明的模型类型或 `label_columns`；显式传入相同值允许执行，传入不同值会报错。改变模型类型或标签须新建模型。这项规则适用于 LightGBM、XGBoost 和 CatBoost。
+### 2. 创建并训练模型
 
-GBDT 在线推理的缺失数值字段和 `null` 在服务内部转换为 float32 `NaN`，供模型按缺失值处理，与训练时一致；`0` 是有效数值。客户端传 `null` 或省略字段即可，JSON 中不要发送 `NaN`。数值字符串须是完整的有限 float32 十进制数，非法值返回 HTTP 400。服务继承模型声明中的镜像、版本和资源配置，服务参数可覆盖这些配置；模型下载、加载完成且 `/health` 探针成功后才接收流量。此行为也适用于 XGBoost 和 CatBoost。
-
-`POST /predict` 接收非空的对象行数组或列式 JSON；列式值必须为数组，长度须一致，长度为 1 的列可广播。JSON 解析失败、行元素不是对象、列值不是数组、列长度不兼容及空批次均返回 HTTP 400；模型执行抛出的运行时异常返回 HTTP 500。错误响应使用 JSON 格式，包含 `error` 字段。
-
-**输出字段**：
-
-| 字段名 | 类型 | 说明 |
-|--------|------|------|
-| `probs` | FLOAT | 二分类正类概率；回归预测值 |
-
-**必需参数**：
-
-| 参数 | 类型 | 说明 |
-|------|------|------|
-| `label_columns` | String | 单个标签列名，不能包含逗号或首尾空白 |
-
-**训练配置参数**：
-
-| 参数 | 类型 | 默认值 | 说明 |
-|------|------|--------|------|
-| `objective` | String | "binary" | 学习目标（binary, regression） |
-| `metric` | String | "auc" | 评估指标（auc, logloss, rmse） |
-| `num_iterations` | Integer | 300 | boosting 迭代次数 |
-| `learning_rate` | Double | 0.1 | 学习率 |
-| `num_leaves` | Integer | 63 | 每棵树最大叶子数 |
-| `max_depth` | Integer | 6 | 最大树深度 |
-| `feature_fraction` | Double | 0.8 | 每棵树使用的特征比例 |
-| `bagging_fraction` | Double | 0.8 | 每棵树使用的数据比例 |
-| `bagging_freq` | Integer | 5 | bagging 频率 |
-| `min_data_in_leaf` | Integer | 20 | 叶子节点最小样本数 |
-| `l2_regularization` | Double | 1.0 | L2 正则化系数 |
-
-**使用示例**：
+以点击预测为例，假设 `training_sample` 每行记录一次曝光，用用户近 7 天的点击率和商品价格预测本次是否点击。
 
 ```sql
-CREATE MODEL lgb_model (
-    user_id FLOAT,
-    age FLOAT,
-    item_id FLOAT,
-    item_price FLOAT,
-    label INT
+CREATE MODEL click_model (
+  user_ctr_7d FLOAT,
+  item_price FLOAT,
+  clicked INT
 ) WITH (
-    'model' = 'gbdt.lightgbm',
-    'label_columns' = 'label',
-    'num_iterations' = '200',
-    'learning_rate' = '0.05',
-    'num_leaves' = '127'
+  'model' = 'gbdt.lightgbm',
+  'label_columns' = 'clicked'
+);
+
+TRAIN MODEL click_model CHECKPOINT = 'v1'
+ON training_sample
+WITH ('learning_rate' = '0.05');
+```
+
+三种算法都可以用 `learning_rate` 调整学习率（默认 `0.1`）。评估指标 `metric` 默认是 `auc`，二分类也可用 `logloss`，回归建议用 `rmse`。
+
+### 3. 导出并调用服务
+
+用 `SHOW CHECKPOINTS click_model` 查看进度。等 `v1` 训练成功后执行导出，等 `v1_export` 导出成功后再创建服务。
+
+```sql
+EXPORT MODEL click_model CHECKPOINT = 'v1' ON training_sample;
+
+-- 确认 v1_export 的状态为 succeeded 后执行
+CREATE SERVICE `click-service` ON MODEL click_model
+CHECKPOINT = 'v1_export';
+```
+
+服务就绪后，用 [`call_service`](../../guides/model-lifecycle.md#调用模型服务) 获取 `probs`。缺失的数值特征传 `null`，不要用 `0` 代替，模型会把 0 当作有效值。
+
+## 模型算法
+
+### LightGBM {#lightgbm-模型}
+
+`gbdt.lightgbm` 只接受 `FLOAT` 和 `DOUBLE` 特征。上面的示例使用默认树结构，可通过以下参数控制模型复杂度。
+
+| 参数 | 默认值 | 作用 |
+| --- | --- | --- |
+| `num_iterations` | `300` | 迭代次数 |
+| `max_depth` | `6` | 最大树深度 |
+| `num_leaves` | `63` | 每棵树的最大叶子数 |
+| `min_data_in_leaf` | `20` | 每个叶子节点的最少样本数 |
+
+### XGBoost {#xgboost-模型}
+
+使用相同的浮点特征时，新建模型并将 `model` 设为 `gbdt.xgboost` 即可。迭代次数和树深度沿用上表的前两个参数。用 `min_child_weight` 控制子节点的最小权重和，默认值为 `1`。
+
+### CatBoost {#catboost-模型}
+
+`gbdt.catboost` 将 `STRING`、`INT`、`BIGINT` 视为类别。商品 ID 可以保留整数类型，价格、年龄等连续数值请用 `FLOAT` 或 `DOUBLE`。
+
+```sql
+CREATE MODEL category_model (
+  item_id BIGINT,
+  category STRING,
+  item_price FLOAT,
+  clicked INT
+) WITH (
+  'model' = 'gbdt.catboost',
+  'label_columns' = 'clicked'
 );
 ```
 
-## XGBoost 模型
-
-XGBoost 模型是基于 GBDT（梯度提升决策树）框架实现的模型，支持完整的训练、导出和服务部署流程。训练数据和模型文件均存储在分布式存储上，导出时转换为 ONNX 格式用于在线推理。
-
-**模型名称**：`gbdt.xgboost`
-
-**输出字段**：
-
-| 字段名 | 类型 | 说明 |
-|--------|------|------|
-| `probs` | FLOAT | 二分类正类概率；回归预测值 |
-
-**必需参数**：
-
-| 参数 | 类型 | 说明 |
-|------|------|------|
-| `label_columns` | String | 单个标签列名，不能包含逗号或首尾空白 |
-
-**训练配置参数**：
-
-| 参数 | 类型 | 默认值 | 说明 |
-|------|------|--------|------|
-| `objective` | String | "binary" | 学习目标（binary, regression） |
-| `metric` | String | "auc" | 评估指标（auc, logloss, rmse） |
-| `num_iterations` | Integer | 300 | boosting 迭代次数 |
-| `learning_rate` | Double | 0.1 | 学习率 |
-| `max_depth` | Integer | 6 | 最大树深度 |
-| `feature_fraction` | Double | 0.8 | 每棵树使用的特征比例（对应 XGBoost colsample_bytree） |
-| `bagging_fraction` | Double | 0.8 | 每棵树使用的数据比例（对应 XGBoost subsample） |
-| `min_child_weight` | Integer | 1 | 子节点最小权重和 |
-| `l2_regularization` | Double | 1.0 | L2 正则化系数（对应 XGBoost reg_lambda） |
-
-**使用示例**：
-
-```sql
-CREATE MODEL xgb_model (
-    user_id FLOAT,
-    user_age FLOAT,
-    item_id FLOAT,
-    item_price FLOAT,
-    label INT
-) WITH (
-    'model' = 'gbdt.xgboost',
-    'label_columns' = 'label',
-    'num_iterations' = '200',
-    'learning_rate' = '0.05',
-    'max_depth' = '8'
-);
-```
-
-## CatBoost 模型
-
-CatBoost 模型是基于 GBDT 框架实现的模型，原生支持类别特征处理，支持完整的训练、导出和服务部署流程。训练数据和模型文件使用配置的存储，导出原生 `.cbm` 格式用于在线推理。
-
-**模型名称**：`gbdt.catboost`
-
-训练和在线推理统一将整数类别值转换为十进制字符串，将空类别值转换为 `""`，保留大整数 ID 的精度。在线类别值须为整数、字符串或 `null`；浮点数、布尔值和数组返回 HTTP 400。
-
-**输出字段**：
-
-| 字段名 | 类型 | 说明 |
-|--------|------|------|
-| `probs` | FLOAT | 二分类正类概率；回归预测值 |
-
-**必需参数**：
-
-| 参数 | 类型 | 说明 |
-|------|------|------|
-| `label_columns` | String | 单个标签列名，不能包含逗号或首尾空白 |
-
-**训练配置参数**：
-
-| 参数 | 类型 | 默认值 | 说明 |
-|------|------|--------|------|
-| `objective` | String | "binary" | 学习目标（binary, regression） |
-| `metric` | String | "auc" | 评估指标（auc, logloss, rmse） |
-| `cb_iterations` | Integer | 1000 | CatBoost 迭代次数 |
-| `cb_depth` | Integer | 6 | CatBoost 树深度 |
-| `cb_l2_leaf_reg` | Double | 3.0 | L2 叶子正则化系数 |
-| `learning_rate` | Double | 0.1 | 学习率 |
-
-**使用示例**：
-
-```sql
-CREATE MODEL cb_model (
-    user_id BIGINT,
-    user_country VARCHAR,
-    age INT,
-    item_id BIGINT,
-    item_category VARCHAR,
-    label INT
-) WITH (
-    'model' = 'gbdt.catboost',
-    'label_columns' = 'label',
-    'cb_iterations' = '1000',
-    'cb_depth' = '8',
-    'learning_rate' = '0.03'
-);
-```
+调整树的数量和深度时，使用 CatBoost 专用的 `cb_iterations`（默认 `1000`）和 `cb_depth`（默认 `6`）。

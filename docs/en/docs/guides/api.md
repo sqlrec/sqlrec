@@ -18,8 +18,6 @@ POST /api/v1/recommend
 
 Use `OR REPLACE` to overwrite an API with the same name. See [Writing a Recommendation Flow](./recommendation-flow.md) for SQL function syntax.
 
-Load the API definition in the same way as the SQL function. If you use SQL files, save the statement above as `api/recommend.sql` and restart the service; see [Managing Local SQL Definitions](../getting-started/docker.md#managing-local-sql-definitions) for the steps. If you use remote metadata, run the statement through Beeline or JDBC.
-
 ## Send a Request
 
 The `data` object maps each input-table name to an array of rows. Every table declared with `DEFINE INPUT TABLE` must be present, and its fields must match the declaration.
