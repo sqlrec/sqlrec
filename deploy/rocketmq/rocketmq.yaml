@@ -86,6 +86,12 @@ spec:
       containers:
         - name: broker
           image: ${ROCKETMQ_IMAGE}
+          env:
+            # Replace the image's fixed 2 GiB heap and let G1 size the young generation.
+            - name: HEAP_OPTS
+              value: "-Xms256m -Xmx1g -XX:MaxDirectMemorySize=1g"
+            - name: JAVA_OPT_EXT
+              value: "-XX:-AlwaysPreTouch"
           args:
             - bash
             - -ec
