@@ -191,34 +191,44 @@ The call returns immediately after submission. Later SQL must not assume it has 
 
 SQLRec selects execution behavior from the table capabilities. For online queries:
 
-- drive Redis, JDBC, MongoDB, and similar external lookups from a small cached table;
-- include an equality condition on the external table's primary key where possible;
-- do not assume every connector supports a full scan or every filter expression;
-- trigger Milvus vector recall by joining a user-vector table to the Milvus table, ordering by a distance function, and applying `LIMIT`.
-- use [text search](../reference/udf/scalar-functions.md#text-search) to join requests to OpenSearch, filter with `text_match`, and retrieve the top K hits per request by relevance or publication time.
+- Drive Redis, JDBC, MongoDB, and similar external lookups from a small cached table.
+- Include an equality condition on the external table's primary key where possible.
+- See [Connecting Data Sources](./data-sources.md) for full scan and filter support.
+
+## Text and Vector Search {#retrieval}
+
+Put requests on the left and the search table on the right, joined with `JOIN ... ON TRUE`. For each request, SQLRec filters candidates, sorts them using `ORDER BY`, and returns up to `LIMIT` results. With two requests and `LIMIT 2`, a search can return up to four rows.
+
+### Find Similar Items in Milvus
+
+Each row in `vector_requests` supplies a request ID (`rid`), a query vector (`embedding`), and previously seen item IDs (`seen_ids`, an `ARRAY<BIGINT>`). This example finds up to two similar items per request from the [`item_embedding` table](../reference/connectors/builtin-connectors.md#_2-milvus-connector), which uses a cosine similarity index. Pass an empty array when the user has seen no items.
 
 ```sql
 CACHE TABLE vector_recall AS
-SELECT item_embedding.id AS item_id
-FROM user_embedding
-JOIN item_embedding ON 1 = 1
-ORDER BY ip(user_embedding.embedding, item_embedding.embedding) DESC
-LIMIT 300;
+SELECT q.rid, d.id AS item_id, cosine(q.embedding, d.embedding) AS similarity
+FROM vector_requests q JOIN item_embedding d ON TRUE
+WHERE NOT array_contains(q.seen_ids, d.id)
+ORDER BY similarity DESC
+LIMIT 2;
 ```
 
-This example selects the two newest articles per request from the [OpenSearch table](../reference/connectors/builtin-connectors.md#opensearch). Each article must match the requested language and contain a search term in its title or body.
+### Find Articles in OpenSearch
+
+Each row in `text_requests` supplies a request ID (`rid`), search terms (`words`), and a language (`lang`). This example finds up to two of the newest matching articles per request from the [`articles` table](../reference/connectors/builtin-connectors.md#opensearch). A request with `NULL` for `lang` accepts articles in any language.
 
 ```sql
 CACHE TABLE text_recall AS
 SELECT q.rid, d.id, d.title, d.published
-FROM requests q JOIN articles d ON TRUE
+FROM text_requests q JOIN articles d ON TRUE
 WHERE text_match(q.words, d.title, d.body)
-  AND d.lang = q.lang
-ORDER BY d.published DESC, d.id ASC
+  AND (q.lang IS NULL OR d.lang = q.lang)
+ORDER BY d.published DESC NULLS LAST, d.id ASC
 LIMIT 2;
 ```
 
-See [Connecting Data Sources](./data-sources.md) for connector capabilities.
+To get the latest articles regardless of keywords, replace the `WHERE` clause with `WHERE q.lang IS NULL OR d.lang = q.lang` and keep the sort and `LIMIT`.
+
+See [text matching and scoring](../reference/udf/scalar-functions.md#text-search), [vector metrics and thresholds](../reference/udf/scalar-functions.md#vector-search), and [adjusting recall per table](./exception-recovery.md#adjust-recall-per-table) for more options.
 
 ## Troubleshooting
 

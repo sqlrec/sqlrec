@@ -195,32 +195,42 @@ SQLRec 会根据表类型选择合适的执行方式。编写在线查询时，�
 
 - 使用小型缓存表驱动 Redis、JDBC、MongoDB 等外部表查询。
 - Join 条件尽量包含外部表的主键等值条件。
-- 不要假设所有 Connector 都支持全表扫描或所有过滤表达式。
-- 向量召回通过用户向量表与 Milvus 表 Join，再按距离函数排序和 `LIMIT` 触发。
-- [文本检索](../reference/udf/scalar-functions.md#text-search)使用请求表与 OpenSearch 表 Join，通过 `text_match` 过滤，再按相关性或发布时间为每条请求取 Top K。
+- 全表扫描和过滤表达式的支持范围见[接入数据源](./data-sources.md)。
+
+## 文本与向量检索 {#retrieval}
+
+把请求表放在左边，检索表放在右边，用 `JOIN ... ON TRUE` 关联。每条请求先筛选候选，再按 `ORDER BY` 排序，最多返回 `LIMIT` 指定的条数。例如，输入有两条请求且指定 `LIMIT 2` 时，最多返回四行。
+
+### 用 Milvus 查找相似物品
+
+`vector_requests` 每行提供请求编号 `rid`、查询向量 `embedding` 和已看过的物品 ID 数组 `seen_ids`（`ARRAY<BIGINT>`）。下例从按余弦相似度建立索引的 [`item_embedding` 表](../reference/connectors/builtin-connectors.md#_2-milvus-connector)中为每条请求取最多两个相似物品。用户还没有看过任何物品时，传入空数组。
 
 ```sql
 CACHE TABLE vector_recall AS
-SELECT item_embedding.id AS item_id
-FROM user_embedding
-JOIN item_embedding ON 1 = 1
-ORDER BY ip(user_embedding.embedding, item_embedding.embedding) DESC
-LIMIT 300;
+SELECT q.rid, d.id AS item_id, cosine(q.embedding, d.embedding) AS similarity
+FROM vector_requests q JOIN item_embedding d ON TRUE
+WHERE NOT array_contains(q.seen_ids, d.id)
+ORDER BY similarity DESC
+LIMIT 2;
 ```
 
-例如，下面从 [OpenSearch 表](../reference/connectors/builtin-connectors.md#opensearch)中为每条请求选出符合语言条件且标题或正文命中的最新两篇文章。
+### 用 OpenSearch 查找文章
+
+`text_requests` 每行提供请求编号 `rid`、搜索词 `words` 和语言 `lang`。下例从 [`articles` 表](../reference/connectors/builtin-connectors.md#opensearch)中为每条请求取最多两篇最新的匹配文章。请求的 `lang` 为 `NULL` 时，允许所有语言。
 
 ```sql
 CACHE TABLE text_recall AS
 SELECT q.rid, d.id, d.title, d.published
-FROM requests q JOIN articles d ON TRUE
+FROM text_requests q JOIN articles d ON TRUE
 WHERE text_match(q.words, d.title, d.body)
-  AND d.lang = q.lang
-ORDER BY d.published DESC, d.id ASC
+  AND (q.lang IS NULL OR d.lang = q.lang)
+ORDER BY d.published DESC NULLS LAST, d.id ASC
 LIMIT 2;
 ```
 
-Connector 支持的查询和写入能力见[接入数据源](./data-sources.md)。
+只想取最新文章时，把 `WHERE` 子句改为 `WHERE q.lang IS NULL OR d.lang = q.lang`，保留排序和 `LIMIT`。
+
+进阶用法见[文本匹配与评分](../reference/udf/scalar-functions.md#text-search)、[向量度量与阈值](../reference/udf/scalar-functions.md#vector-search)和[按表调整召回条数](./exception-recovery.md#按表调整召回条数)。
 
 ## 常见问题
 

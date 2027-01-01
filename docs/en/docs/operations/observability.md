@@ -8,7 +8,7 @@ Use **metrics** to track request and node trends over time, **traces** to inspec
 | --- | --- | --- |
 | An API fails or slows down | HTTP request, node duration, and error panels in Grafana | Trace that request and inspect logs |
 | Recommendation results are empty or unexpected | The execution DAG and average node output counts in the UI | Inspect the request's trace and logs |
-| Data source queries slow down | Table scan, primary-key lookup, or vector-search panels | Inspect the relevant node trace, then the data source |
+| Data source queries slow down | Table scan, primary-key lookup, or vector-search panels. For text search, see [Common Metrics](#common-metrics) | Inspect the relevant node trace, then the data source |
 | The REST service does not respond | Container or Pod logs | Check the service port and `/metrics` |
 
 ## Monitor Trends

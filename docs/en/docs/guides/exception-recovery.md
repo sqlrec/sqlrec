@@ -99,11 +99,11 @@ LEFT JOIN item_features i ON u.item_id = i.item_id;
 | --- | --- |
 | Primary-key KV Join | Use unexpired cached rows for the requested keys; missing keys produce no match, without individual backend retries |
 | Non-primary-key KV Join | Skip the failed key and continue other lookups |
-| Vector Join | Produce no match for the failed left row; continue other rows |
+| Text or vector search join | Return zero hits for the request whose backend query failed and continue with other requests |
 
-LEFT JOIN retains unmatched left rows with NULLs on the right; INNER JOIN omits the match. Set `IGNORE_JOIN_QUERY_EXCEPTION=false` for strict failure.
+A KV LEFT JOIN retains unmatched left rows with NULLs on the right. Set `IGNORE_JOIN_QUERY_EXCEPTION=false` to fail the statement on an external lookup error.
 
-This option handles external lookup failures, not SQL, schema, or input errors. KV Join cancellation, interruption, and execution timeouts still propagate.
+This option applies to external lookup failures. SQL, schema, and input errors still propagate, along with cancellation, interruption, and execution timeouts.
 
 ## Keep Successful Partitions: `IGNORE_PARTITION_EXCEPTION`
 

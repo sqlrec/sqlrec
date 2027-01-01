@@ -53,6 +53,7 @@ The Calcite reference may describe a newer version than the one used by SQLRec a
 |---------|-----------|
 | Array predicates | [`array_contains`](#array-contains), [`array_contains_all`](#array-contains-all), [`array_contains_any`](#array-contains-any) |
 | Vector operations | [`random_vec`](#random-vec), [`l2_norm`](#l2-norm), [`ip`](#ip) |
+| [Vector search](#vector-search) | `inner_product`, `cosine`, `l2`, `ip` |
 | [Text search](#text-search) | `text_match`, `text_match_all`, `text_match_phrase`, `text_score` |
 | Request identifiers | [`uuid`](#uuid) |
 | Execution variables | [`get`](#get) |
@@ -255,18 +256,15 @@ SELECT
     item_id,
     ip(user_embedding, item_embedding) AS similarity
 FROM user_item_pairs;
-
--- Retrieve vectors using the Milvus index metric
-CACHE TABLE vector_recall AS
-SELECT item_embedding.id AS item_id
-FROM user_embedding JOIN item_embedding ON 1=1
-ORDER BY ip(user_embedding.embedding, item_embedding.embedding) DESC
-LIMIT 300;
 ```
+
+### Vector search functions {#vector-search}
 
 `cosine(emb1, emb2)` returns cosine similarity, and `l2(emb1, emb2)` returns squared L2 distance. Each takes two numeric arrays and returns a `DOUBLE`.
 
-Milvus returns Top K per left row. Use a single sort expression and match the explicit metric to the vector index. Specify `LIMIT K` or `FETCH FIRST K ROWS ONLY` with a positive integer literal. Planning fails if you omit the limit. Omit `OFFSET` or use `OFFSET 0`.
+Join the requests to the Milvus table with `JOIN ... ON TRUE`. Each request gets its own top K results. Use one vector scoring expression in `ORDER BY` and match the explicit metric to the vector index. Specify `LIMIT K` or `FETCH FIRST K ROWS ONLY` with a positive integer literal. Omit `OFFSET` or use `OFFSET 0`. See the [search examples](../../guides/recommendation-flow.md#retrieval).
+
+When upgrading, add an explicit `LIMIT` to vector queries that relied on `DEFAULT_VECTOR_SEARCH_LIMIT`. Queries that omit the limit fail during planning.
 
 | Sort expression | Metric | Optional top-level AND condition |
 | --- | --- | --- |
@@ -275,7 +273,7 @@ Milvus returns Top K per left row. Use a single sort expression and match the ex
 | `l2(q.vec, d.vec) ASC` | L2 | `l2(q.vec, d.vec) <= 5` |
 | `ip(q.vec, d.vec)` | Legacy index metric and ranking direction | Use an explicit metric for thresholds |
 
-Use the same function and arguments for the threshold and the sort key. SQLRec drops hits below the required quality from the tail of the returned Top K. A threshold can be a numeric literal or a numeric request column. A NULL threshold skips the request.
+Use the same function and arguments for the threshold and the sort key. The threshold can be a numeric literal or a numeric request column. SQLRec drops hits below the similarity minimum or above the distance maximum. A `NULL` threshold produces no hits for that request.
 
 Milvus filters candidates before Top K. Filters include comparisons, `IN`, `NOT IN`, `BETWEEN`, `LIKE`, boolean columns, `IS NULL`, `IS NOT NULL` and array membership. Use `array_contains(q.ids, d.id)` to include IDs or prefix it with `NOT` to exclude them. IDs can be integers or strings.
 
@@ -291,7 +289,13 @@ WHERE (q.category_id = 0 OR d.category_id = q.category_id)
   AND d.published >= q.now_ms - q.days * 86400000
 ```
 
-The SQL defines the special values. Use `COALESCE(q.category_id, 0) = 0` if NULL also means all categories. Operations on right-table fields still require connector support. Score thresholds retain their existing restrictions.
+The SQL defines the special values. This example treats an empty array or `NULL` as allowing all IDs. If you remove `q.ids IS NULL OR`, an empty array still allows all IDs and `NULL` matches none.
+
+```sql
+AND (q.ids IS NULL OR CARDINALITY(q.ids) = 0 OR array_contains(q.ids, d.id))
+```
+
+Operations on right-table fields require connector support. See each search function for its score threshold syntax.
 
 ### Text search functions {#text-search}
 
@@ -326,17 +330,9 @@ If only the body matches, `title_score` is zero and `relevance` equals `body_sco
 - When using text search, put matches in `WHERE`. Each path through an `OR` needs a positive match. Blank or `NULL` search terms match nothing. You can add ranges, `IN`, `LIKE`, and array membership filters.
 - `text_score` uses the match mode for the same search terms and fields. Planning fails if a field has no positive match or the mode is ambiguous.
 - Add a minimum score as a top-level condition such as `AND text_score(q.words, d.title, d.body) >= 1.5`. A non-negative numeric request column such as `q.min_score` also works. A NULL threshold skips the request. If you also sort by score, use the same scoring expression in both places.
-- Specify `ORDER BY` and a positive integer literal for `LIMIT`. Each left row gets its own top K hits. Nonzero `OFFSET` is unsupported. To retrieve the latest matches, [sort by publication time](../../guides/recommendation-flow.md#join-guidelines).
+- Use `ORDER BY` with document fields, one `text_score` expression, or both. Each request gets its own top K results. Specify `LIMIT K` or `FETCH FIRST K ROWS ONLY` with a positive integer literal. Omit `OFFSET` or use `OFFSET 0`.
 
-For a field-only lookup, keep `JOIN ... ON TRUE`, `ORDER BY` and `LIMIT` and omit the match and score functions. This example returns the three latest articles in the requested language per input.
-
-```sql
-SELECT q.rid, d.id, d.title
-FROM requests q JOIN articles d ON TRUE
-WHERE d.lang = q.lang
-ORDER BY d.published DESC NULLS LAST, d.id
-LIMIT 3;
-```
+For a field-only lookup, keep `JOIN ... ON TRUE`, document-field sorting, and the limit. Omit the match and score functions. See how to [retrieve the latest articles by publication time](../../guides/recommendation-flow.md#retrieval).
 
 ---
 

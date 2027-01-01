@@ -99,11 +99,11 @@ LEFT JOIN item_features i ON u.item_id = i.item_id;
 | --- | --- |
 | KV 主键 Join | 使用本次查询键的未过期本地缓存；缺少缓存的键按无匹配处理，不逐键重试后端 |
 | KV 非主键 Join | 跳过失败的 key，继续其他查询 |
-| Vector Join | 失败的左侧行没有匹配结果，其他行继续 |
+| 文本或向量检索 Join | 后端查询失败的那条请求返回零条结果，其他请求继续 |
 
-LEFT JOIN 无匹配时保留左行、右侧补 NULL；INNER JOIN 不返回该匹配。需要严格失败时，设置 `IGNORE_JOIN_QUERY_EXCEPTION=false`。
+KV LEFT JOIN 无匹配时保留左行、右侧补 NULL。希望外部查询失败时整条语句报错，可设置 `IGNORE_JOIN_QUERY_EXCEPTION=false`。
 
-该开关只处理外部查询失败，不处理 SQL、表结构或输入错误。KV Join 的取消、中断和执行超时仍向上传播。
+该开关只处理外部查询失败。SQL、表结构、输入错误、取消、中断和执行超时仍向上传播。
 
 ## 分区调用保留成功结果：`IGNORE_PARTITION_EXCEPTION`
 

@@ -296,17 +296,12 @@ KV primary-key join (INNER / LEFT)
     → Convert key types → Check table cache → Batch-fetch missing keys
     → Merge by key and join rows; LEFT fills unmatched rows with NULL
 
-Vector lookup join
-  Recognize sorting, Top K, and filters
-    → Build VectorSearchRequest per left row
-    → Search through VectorSearchable / Milvus
-    → Combine left row, right row, and score → Continue outer relational plan
-
-Text lookup join
-  Bind scores to match predicates and validate filters and sort keys
-    → Build TextSearchRequest per left row
-    → Filter, sort, and select top K through TextSearchable / OpenSearch
-    → Combine the left row, document, and requested scores
+Vector and text lookup joins
+  At planning time, identify sort keys, Top K, and score bounds, and validate connector filters
+    → At execution time, apply the search table's RECALL_RATIO to the join's Top K
+    → For each request, evaluate left-table expressions, bind parameters, and simplify filters
+    → Query Milvus or OpenSearch
+    → Join the request, matching rows, and requested scores
 ```
 
 | Path | Implementation and limits |
@@ -314,11 +309,15 @@ Text lookup join
 | Factory | `TableFactoryUtils` discovers `ConnectorTableFactory` through SPI and creates a Table using the `connector` option |
 | KV primary-key join | `SqlrecEnumerableKvJoin` → `KvJoinUtils` → `SqlRecKvTable.getByPrimaryKey()`; support multiple rows per key, filling unmatched LEFT rows with NULL |
 | KV non-key join | Build filtered scans for distinct join keys, with different costs from batched primary-key access |
-| Vector join | `SqlRecVectorJoinRule` → `SqlrecEnumerableVectorLookupJoin` → `VectorJoinExecutor`; build vector, field, filter, and Top K requests per left row |
-| [Text lookup join](./udf/scalar-functions.md#text-search) | `SqlRecTextJoinRule` → `SqlrecEnumerableTextLookupJoin` → `TextJoinExecutor` applies filters, minimum score, ordering, and LIMIT per request |
-| Subsequent computation | Continue outer projections and sorting after combining search results; supported local plans handle predicates that were not pushed down |
+| [Vector lookup join](./udf/scalar-functions.md#vector-search) | `SqlRecVectorJoinRule` → `SqlrecEnumerableVectorLookupJoin` → `VectorJoinExecutor` → `VectorSearchable.searchByEmbedding()` |
+| [Text lookup join](./udf/scalar-functions.md#text-search) | `SqlRecTextJoinRule` → `SqlrecEnumerableTextLookupJoin` → `TextJoinExecutor` → `TextSearchable.searchByText()` |
+| Subsequent computation | Continue the outer relational plan, such as projection or aggregation, after joining search results |
 
-These specialized paths depend on table capabilities and query shape. Unsupported queries are rejected; see [Built-in Connectors](./connectors/builtin-connectors.md).
+The planner extracts top-level conditions that filter only left rows. For the remaining candidate filters, it validates every branch during planning and binds parameters at execution for each request. A filter that simplifies to false can skip the backend request. See [binding lookup parameters](../development/custom-connector.md#bind-lookup-parameters) for the connector contract.
+
+Milvus filters candidates before ranking and selecting Top K. SQLRec then trims hits that fall below the similarity minimum or exceed the distance maximum.
+
+The OpenSearch connector uses `_mget` for primary-key lookups and `_search` for search requests. It uses indexed queries for comparisons and positive array membership where possible. It uses a parameterized Painless script query inside `bool.filter` for computed document filters and checks that distinguish empty arrays from missing fields. Candidate filters preserve the text score. OpenSearch applies the `min_score` threshold before selecting Top K.
 
 ### Caches and Definition Refresh {#connector-row-cache-and-query-paths}
 

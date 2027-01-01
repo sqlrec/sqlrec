@@ -53,6 +53,7 @@ Calcite 官方参考页可能对应比 SQLRec 依赖更新的版本，并且包�
 |------|------|
 | 数组判断 | [`array_contains`](#array-contains)、[`array_contains_all`](#array-contains-all)、[`array_contains_any`](#array-contains-any) |
 | 向量计算 | [`random_vec`](#random-vec)、[`l2_norm`](#l2-norm)、[`ip`](#ip) |
+| [向量检索](#vector-search) | `inner_product`、`cosine`、`l2`、`ip` |
 | [文本检索](#text-search) | `text_match`、`text_match_all`、`text_match_phrase`、`text_score` |
 | 请求标识 | [`uuid`](#uuid) |
 | 执行变量 | [`get`](#get) |
@@ -255,18 +256,15 @@ SELECT
     item_id,
     ip(user_embedding, item_embedding) AS similarity
 FROM user_item_pairs;
-
--- 使用 Milvus 索引的度量进行向量召回
-CACHE TABLE vector_recall AS
-SELECT item_embedding.id AS item_id
-FROM user_embedding JOIN item_embedding ON 1=1
-ORDER BY ip(user_embedding.embedding, item_embedding.embedding) DESC
-LIMIT 300;
 ```
+
+### 向量检索函数 {#vector-search}
 
 `cosine(emb1, emb2)` 返回余弦相似度，`l2(emb1, emb2)` 返回平方 L2 距离。两者都接收两个数值数组并返回 `DOUBLE`。
 
-Milvus 向量召回每条左表记录独立取 Top K。只允许一个排序表达式，显式度量必须与向量索引匹配。必须指定正整数常量 `LIMIT K` 或 `FETCH FIRST K ROWS ONLY`，省略时查询规划失败。仅支持省略 `OFFSET` 或指定 `OFFSET 0`。
+用 `JOIN ... ON TRUE` 关联请求表和 Milvus 表。每条请求独立取 Top K。`ORDER BY` 必须只有一个向量评分表达式，显式度量须与向量索引匹配。用正整数常量指定 `LIMIT K` 或 `FETCH FIRST K ROWS ONLY`，并省略 `OFFSET` 或使用 `OFFSET 0`。完整写法见[检索示例](../../guides/recommendation-flow.md#retrieval)。
+
+升级已有 SQL 时，为依赖旧配置 `DEFAULT_VECTOR_SEARCH_LIMIT` 的向量检索显式补上 `LIMIT`。省略限制会导致查询规划失败。
 
 | 排序表达式 | 度量 | 顶层 AND 中可用的分数条件 |
 | --- | --- | --- |
@@ -275,7 +273,7 @@ Milvus 向量召回每条左表记录独立取 Top K。只允许一个排序表�
 | `l2(q.vec, d.vec) ASC` | L2 | `l2(q.vec, d.vec) <= 5` |
 | `ip(q.vec, d.vec)` | 沿用索引度量，兼容已有 SQL，排序方向由索引决定 | 不支持，请改用显式度量 |
 
-分数条件须与排序使用相同的函数和参数。SQLRec 在 Milvus 返回的 Top K 中剔除尾部不达标的结果。阈值可以是数值常量或请求表数值列，值为 NULL 时该请求没有结果。
+分数条件须与排序使用相同的函数和参数。阈值可以是数值常量或请求表数值列。低于相似度下限或高于距离上限的结果会被剔除。阈值为 `NULL` 时，该请求没有结果。
 
 候选过滤在 Milvus 取 Top K 前执行。支持比较、`IN`、`NOT IN`、`BETWEEN`、`LIKE`、布尔列、`IS NULL`、`IS NOT NULL` 和数组包含。使用 `array_contains(q.ids, d.id)` 限定候选，前面加 `NOT` 排除候选。ID 支持整数或字符串。
 
@@ -291,7 +289,13 @@ WHERE (q.category_id = 0 OR d.category_id = q.category_id)
   AND d.published >= q.now_ms - q.days * 86400000
 ```
 
-特殊值由 SQL 显式指定。若 NULL 也表示全部分类，可写成 `COALESCE(q.category_id, 0) = 0`。涉及右表字段的运算仍须由连接器支持。分数阈值沿用各检索函数的限制。
+特殊值由 SQL 显式指定。例如，下面把空数组和 `NULL` 都视为“全部 ID”。去掉 `q.ids IS NULL OR` 后，空数组仍表示全部 ID，`NULL` 则不会命中任何 ID。
+
+```sql
+AND (q.ids IS NULL OR CARDINALITY(q.ids) = 0 OR array_contains(q.ids, d.id))
+```
+
+右表字段的运算须由连接器支持。分数阈值可用的写法见各检索函数。
 
 ### 文本检索函数 {#text-search}
 
@@ -326,17 +330,9 @@ LIMIT 3;
 - 使用文本匹配时，在 `WHERE` 中匹配，每条 `OR` 路径至少包含一个正向匹配条件。空白或 `NULL` 搜索词不会命中。可叠加范围、`IN`、`LIKE` 和数组包含等过滤条件。
 - `text_score` 沿用相同搜索词和字段对应的匹配模式。字段未参与正向匹配或匹配模式有歧义时，规划会报错。
 - 最低分可写成顶层条件 `AND text_score(q.words, d.title, d.body) >= 1.5`。阈值也可以用请求表数值列，如 `q.min_score`。阈值须非负，NULL 会跳过该请求。若同时按分数排序，两处必须使用同一个评分表达式。
-- 必须指定 `ORDER BY` 和正整数常量 `LIMIT`。每条左表记录独立取 Top K，不支持非零 `OFFSET`。只关心最新结果时可[按发布时间排序](../../guides/recommendation-flow.md#join-使用建议)。
+- `ORDER BY` 可以按文档字段、一个 `text_score` 表达式或两者组合排序。每条请求独立取 Top K，用正整数常量指定 `LIMIT K` 或 `FETCH FIRST K ROWS ONLY`，并省略 `OFFSET` 或使用 `OFFSET 0`。
 
-也可以只按文档字段过滤和排序。保留 `JOIN ... ON TRUE`、`ORDER BY` 和 `LIMIT`，省略文本匹配和评分函数。例如为每条请求取同语言的最新三篇文章。
-
-```sql
-SELECT q.rid, d.id, d.title
-FROM requests q JOIN articles d ON TRUE
-WHERE d.lang = q.lang
-ORDER BY d.published DESC NULLS LAST, d.id
-LIMIT 3;
-```
+也可以保留 `JOIN ... ON TRUE`、文档字段排序和条数限制，省略文本匹配与评分函数。见[按发布时间取最新文章](../../guides/recommendation-flow.md#retrieval)。
 
 ---
 

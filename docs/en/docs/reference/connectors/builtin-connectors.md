@@ -144,13 +144,12 @@ CREATE TABLE item_embedding (
 
 **Notes**:
 - Vector lookup filters support nested `AND`, `OR`, `NOT`, `NOT LIKE`, negated array membership, and `CARDINALITY(d.tags)`.
-- Milvus 2.6 supports a single arithmetic operation on a field and a bound value, such as `d.price - q.coupon <= q.budget`. The connector rejects nested arithmetic and arithmetic between two document fields during planning.
-- Vector search requires specifying the vector field and query vector
-- Supports projection column optimization, returning only needed columns
+- Milvus 2.6 filters can apply one arithmetic operation to a document field and a request value or constant, as in `d.price - q.coupon <= q.budget`. Nested arithmetic on a document field or arithmetic between two document fields fails during planning.
+- See [vector search functions](../udf/scalar-functions.md#vector-search) for query syntax and index metrics.
 
 ### OpenSearch Connector {#opensearch}
 
-The OpenSearch connector maps an existing index to a read-only table. Primary-key lookups and joins use `_mget`. Full-text queries use `_search`. Creating a table registers the mapping and leaves the index unchanged. Full scans, non-key scans, and writes are unsupported.
+The OpenSearch connector maps an existing index to a read-only table. Query access is limited to primary-key lookups, primary-key joins, and text search.
 
 **Create a table and look up a document**
 
@@ -186,9 +185,9 @@ Declare a single primary-key column. Its value in `_source` must equal `_id` whe
 
 Text search bypasses the key cache. Use `text` for full-text matching, `keyword` for exact string filters, and sortable fields for ordering. See the [text search functions and examples](../udf/scalar-functions.md#text-search) and [optional deployment steps](../../operations/deployment.md#opensearch).
 
-In text lookups, ordinary comparisons and positive array membership use indexed queries. For comparisons between fields, nested arithmetic, `LOWER`, `UPPER`, `TRIM`, `CHAR_LENGTH`, `COALESCE`, `CASE`, common numeric and string casts, and array length, the connector uses a parameterized Painless script inside `bool.filter`. The filter runs before Top K and preserves the text score. Negated document array membership also checks the original array so that `[]` and a missing field have different results.
+Filters on document fields that compare two fields, use nested arithmetic, call `LOWER`, `UPPER`, `TRIM`, `CHAR_LENGTH`, or `COALESCE`, use `CASE` or common numeric or string casts, or check array length or negated membership require `_source`. The cluster must also allow inline Painless score scripts and [expensive queries](https://docs.opensearch.org/latest/query-dsl/specialized/script-score/).
 
-These expressions require `_source`, inline Painless score scripts and permission to run [expensive queries](https://docs.opensearch.org/latest/query-dsl/specialized/script-score/). Reading source documents adds work. For frequent filters, consider indexing the computed value.
+For example, `NOT array_contains(d.tags, 'city')` matches an empty array and skips documents with a missing `tags` field. For frequently used computed filters, you can index the computed value.
 
 ### 3. Kafka Connector
 
