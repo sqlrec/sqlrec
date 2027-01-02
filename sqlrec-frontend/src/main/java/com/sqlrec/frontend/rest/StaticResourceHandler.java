@@ -84,7 +84,8 @@ final class StaticResourceHandler {
     private boolean isSpaRoute(String resourcePath) {
         int slashIndex = resourcePath.lastIndexOf('/');
         String fileName = slashIndex >= 0 ? resourcePath.substring(slashIndex + 1) : resourcePath;
-        return !fileName.contains(".");
+        // Table detail routes use database.table as a single path segment.
+        return !fileName.contains(".") || resourcePath.matches("table/[^/]+");
     }
 
     private static String getContentType(String path) {

@@ -30,16 +30,18 @@ public class TruncateTableFunction {
 
         Enumerable<Object[]> enumerable = input.scan(null);
         List<Object[]> newData = new ArrayList<>();
-        
+
         if (enumerable != null) {
-            int currentIndex = 0;
-            for (Object[] data : enumerable) {
-                if (currentIndex >= start && currentIndex < end) {
-                    newData.add(data);
-                }
-                currentIndex++;
-                if (currentIndex >= end) {
-                    break;
+            try (var enumerator = enumerable.enumerator()) {
+                int currentIndex = 0;
+                while (enumerator.moveNext()) {
+                    if (currentIndex >= start && currentIndex < end) {
+                        newData.add(enumerator.current());
+                    }
+                    currentIndex++;
+                    if (currentIndex >= end) {
+                        break;
+                    }
                 }
             }
         }

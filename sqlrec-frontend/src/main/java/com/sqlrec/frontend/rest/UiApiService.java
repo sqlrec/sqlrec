@@ -9,6 +9,7 @@ import com.sqlrec.entity.Service;
 import com.sqlrec.entity.SqlApi;
 import com.sqlrec.entity.SqlFunction;
 import com.sqlrec.runtime.SqlFunctionBindable;
+import org.apache.hadoop.hive.metastore.api.NoSuchObjectException;
 
 import java.util.HashMap;
 import java.util.List;
@@ -57,8 +58,12 @@ final class UiApiService {
     }
 
     Map<String, Object> getTable(String database, String tableName) throws Exception {
-        var table = metadataAccess.getTable(database, tableName);
-        return table == null ? null : UiMetadataFormatter.tableDetails(table);
+        try {
+            var table = metadataAccess.getTable(database, tableName);
+            return table == null ? null : UiMetadataFormatter.tableDetails(table);
+        } catch (NoSuchObjectException e) {
+            return null;
+        }
     }
 
     List<Map<String, Object>> listApis() {
