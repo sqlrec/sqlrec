@@ -22,7 +22,7 @@ public final class BoundFilter {
         this.parameters = Objects.requireNonNull(parameters, "parameters");
     }
 
-    /** Null means unrestricted. Text score calls share this filter's parameters. */
+    /** Apply this predicate for the current row. Null means unrestricted. */
     public RexNode getCondition() {
         return condition;
     }

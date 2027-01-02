@@ -32,7 +32,7 @@ SQLRec 会自动注册内置 UDF。在 Flink SQL 和 Spark SQL 中，部分标�
 | [`http_post`](./scalar-functions.md#http-post) | 内置 | Hive UDF | Hive UDF |
 | [`llm_embed_text`、`llm_complete`、`ark_embed_image`](./scalar-functions.md#远程模型函数) | 内置 | Hive UDF | Hive UDF |
 | `array_contains`、`array_contains_all`、`array_contains_any`、`get` | 内置 | — | — |
-| [`text_match`、`text_match_all`、`text_match_phrase`、`text_score`](./scalar-functions.md#text-search) | 仅限文本检索 | — | — |
+| [`text_match`、`text_match_all`、`text_match_phrase`](./scalar-functions.md#text-search) | 仅限文本检索 | — | — |
 | [通过 `CALL` 调用的表函数](./table-functions.md#函数列表) | 内置 | — | — |
 | [`batch_call_service`](./table-functions.md#batch-call-service) | — | `LATERAL TABLE` | — |
 

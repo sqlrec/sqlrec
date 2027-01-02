@@ -77,22 +77,24 @@ The OpenSearch table extends `SqlRecKvTable` for primary-key access and implemen
 ```java
 public interface TextSearchable extends org.apache.calcite.schema.Table {
     String getTableName();
-    void validateFilter(RexNode condition);
+    void validateTextSearch(RexNode condition, List<RexNode> projects,
+                            List<RelFieldCollation> orderBy);
     List<TextSearchResult> searchByTextImpl(TextSearchRequest request);
 }
 ```
 
-Each `TextSearchRequest` carries the filter, score expressions, sort keys, minimum score, and top K. Filter before selecting the top K documents and return them in the requested order. Each `TextSearchResult` contains a row in table column order and scores in `getScores()` order.
+`TextSearchRequest` provides a bound filter, extra expressions (`getProjects()`), sort keys and top K. For N document columns, index `N + i` in a predicate or sort key refers to expression i. The filter includes score comparisons. Apply the entire filter and ordering before taking top K. Return document columns in `TextSearchResult.row` and one value per expression in `values`, including expressions used only for filtering or sorting.
 
 ### Bind lookup parameters
 
-Both lookup interfaces use `validateFilter(RexNode condition)`. Check every branch during planning and throw `IllegalArgumentException` for unsupported predicates. The default vector implementation rejects filtered lookups.
+Text connectors use `validateTextSearch` to check the filter, expressions and ordering together. Vector connectors use `validateFilter`. Check every branch during planning and throw `IllegalArgumentException` for unsupported predicates. The default vector implementation rejects filtered lookups.
 
-When migrating an existing connector, obtain a `BoundFilter` from `request.getFilter()`. The previous `getLeftRow()` and `getFilterCondition()` methods have been removed. SQLRec evaluates expressions that depend only on the request and simplifies boolean conditions per row.
+When migrating an existing connector, obtain a `BoundFilter` from `request.getFilter()`. The previous `getLeftRow()` and `getFilterCondition()` methods have been removed. SQLRec binds parameters and simplifies boolean conditions for each row.
 
-- A null `filter.getCondition()` means no filtering is required.
-- Each `RexInputRef` directly indexes the right table from zero. Remove any left column offset.
-- Read `RexDynamicParam` values and literals with `filter.value(node)`. Text scores share the same parameters. Arrays remain lists.
+- Apply `filter.getCondition()` for the current row. A null condition means no filtering is required.
+- Each of `text_match`, `text_match_all`, and `text_match_phrase` specifies its own match mode. Return a positive `DOUBLE` for a hit and zero for a miss.
+- Each `RexInputRef` uses a zero-based index into the right table columns followed by the computed columns.
+- Read `RexDynamicParam` values and literals with `filter.value(node)`. Projected expressions share the same parameters. Arrays remain lists.
 
 ## Implementation Steps
 

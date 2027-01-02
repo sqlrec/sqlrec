@@ -1,7 +1,7 @@
 package com.sqlrec.common.schema;
 
 import org.apache.calcite.rel.RelFieldCollation;
-import org.apache.calcite.rex.RexCall;
+import org.apache.calcite.rex.RexNode;
 
 import java.util.List;
 import java.util.Objects;
@@ -9,21 +9,18 @@ import java.util.Objects;
 /** Describes one text lookup for one row from the left input. */
 public final class TextSearchRequest {
     private final BoundFilter filter;
-    private final List<RexCall> scores;
+    private final List<RexNode> projects;
     private final List<RelFieldCollation> orderBy;
-    private final Double minScore;
     private final int topK;
 
     public TextSearchRequest(
             BoundFilter filter,
-            List<RexCall> scores,
+            List<RexNode> projects,
             List<RelFieldCollation> orderBy,
-            Double minScore,
             int topK) {
         this.filter = Objects.requireNonNull(filter, "filter");
-        this.scores = List.copyOf(scores);
+        this.projects = List.copyOf(projects);
         this.orderBy = List.copyOf(orderBy);
-        this.minScore = minScore;
         if (orderBy.isEmpty()) {
             throw new IllegalArgumentException("Text lookup requires ORDER BY");
         }
@@ -37,18 +34,14 @@ public final class TextSearchRequest {
         return filter;
     }
 
-    /** Matching calls in result order. The first score is used for ranking and minScore. */
-    public List<RexCall> getScores() {
-        return scores;
+    /** Extra expressions computed by the connector, in TextSearchResult.values order. */
+    public List<RexNode> getProjects() {
+        return projects;
     }
 
-    /** Indices are relative to the right row, followed by the first score. */
+    /** Both WHERE and ORDER BY index document columns followed by getProjects(). */
     public List<RelFieldCollation> getOrderBy() {
         return orderBy;
-    }
-
-    public Double getMinScore() {
-        return minScore;
     }
 
     public int getTopK() {

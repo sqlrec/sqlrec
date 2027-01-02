@@ -28,11 +28,10 @@ final class SqlRecTextJoinRule extends RelOptRule {
         var extracted = TextJoinPlanExtractor.extract(sort, project, filter, join);
         if (extracted.isEmpty()) return;
         var plan = extracted.get();
-        var filters = plan.filters();
         var lookup = new SqlrecEnumerableTextLookupJoin(
-                convert(plan.lookup().project(filters.filterLeft(join.getLeft())), EnumerableConvention.INSTANCE),
+                convert(plan.left(), EnumerableConvention.INSTANCE),
                 convert(join.getRight(), EnumerableConvention.INSTANCE), plan.lookup(),
-                plan.order(), filters.scoreFilters(), plan.topK());
-        call.transformTo(LookupJoinUtils.project(lookup, project, plan.projects(), sort));
+                plan.order(), plan.topK());
+        call.transformTo(LookupJoinUtils.project(lookup, project, plan.output(), sort));
     }
 }

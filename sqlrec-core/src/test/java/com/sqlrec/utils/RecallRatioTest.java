@@ -64,7 +64,7 @@ class RecallRatioTest {
         when(vector.getTableName()).thenReturn("items");
         assertThrows(IllegalArgumentException.class, () -> TextJoinExecutor.execute(
                 Linq4j.emptyEnumerable(), text, 1, LookupFilterPlan.EMPTY,
-                List.of(new RelFieldCollation(0)), List.of(), 0, context));
+                List.of(new RelFieldCollation(0)), 0, context));
         assertThrows(IllegalArgumentException.class, () -> VectorJoinExecutor.execute(
                 Linq4j.emptyEnumerable(), vector, null, 0, "embedding", -1, context));
     }
@@ -143,7 +143,7 @@ class RecallRatioTest {
 
     private Enumerable<Object[]> textLookup(TextSearchable table) {
         return TextJoinExecutor.execute(Linq4j.asEnumerable(List.of("book", "music")), table, 1,
-                LookupFilterPlan.EMPTY, List.of(new RelFieldCollation(0)), List.of(), 10, context);
+                LookupFilterPlan.EMPTY, List.of(new RelFieldCollation(0)), 10, context);
     }
 
     private Enumerable<Object[]> vectorLookup(VectorSearchable table) {

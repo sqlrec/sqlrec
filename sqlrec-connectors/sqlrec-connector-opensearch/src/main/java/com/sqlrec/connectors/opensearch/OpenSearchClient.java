@@ -72,32 +72,33 @@ final class OpenSearchClient {
         return rows;
     }
 
-    List<TextSearchResult> search(Map<String, Object> body, int scoreCount) {
+    List<TextSearchResult> search(Map<String, Object> body, int scoreCount, int primaryIndex) {
         String path = "_search?allow_partial_search_results=false";
         if (scoreCount > 1) path += "&include_named_queries_score=true";
         JsonNode response = post(path, body);
         JsonNode hits = response.path("hits").path("hits");
-        if (!hits.isArray() || response.path("timed_out").asBoolean()
+        if (!hits.isArray() || response.path("timed_out").asBoolean() || response.path("terminated_early").asBoolean()
                 || response.path("_shards").path("failed").asInt() > 0) {
             throw new IllegalStateException("Incomplete OpenSearch result");
         }
         List<TextSearchResult> result = new ArrayList<>();
         for (JsonNode hit : hits) {
-            double[] scores = new double[scoreCount];
+            Object[] values = new Object[scoreCount];
             if (scoreCount > 0) {
                 if (!hit.path("_score").isNumber()) throw new IllegalStateException("Missing OpenSearch score");
-                scores[0] = hit.get("_score").doubleValue();
+                values[primaryIndex] = hit.get("_score").doubleValue();
             }
             JsonNode named = hit.path("matched_queries");
             if (scoreCount > 1 && !named.isObject()) {
                 throw new UnsupportedOperationException("Multiple scores require include_named_queries_score");
             }
-            for (int i = 1; i < scoreCount; i++) {
+            for (int i = 0; i < scoreCount; i++) {
+                if (i == primaryIndex) continue;
                 JsonNode score = named.get("s" + i);
                 if (score != null && !score.isNumber()) throw new IllegalStateException("Invalid named score");
-                scores[i] = score == null ? 0 : score.doubleValue();
+                values[i] = score == null ? 0d : score.doubleValue();
             }
-            result.add(new TextSearchResult(readRow(hit), scores));
+            result.add(new TextSearchResult(readRow(hit), values));
         }
         return result;
     }

@@ -45,9 +45,9 @@ class OpenSearchQueryBuilderTest {
     }
 
     private JsonNode body(RexNode condition, Object value) {
-        if (condition != null) new OpenSearchQueryBuilder(fields, null).validateFilter(condition);
+        if (condition != null) new OpenSearchQueryBuilder(fields, null).validate(condition, List.of(), List.of());
         var bound = new BoundFilter(condition, new Object[]{value});
-        var request = new TextSearchRequest(bound, List.of(), List.of(new RelFieldCollation(0)), null, 10);
+        var request = new TextSearchRequest(bound, List.of(), List.of(new RelFieldCollation(0)), 10);
         return JSON.valueToTree(new OpenSearchQueryBuilder(fields, bound).build(request));
     }
 
@@ -57,9 +57,15 @@ class OpenSearchQueryBuilderTest {
     }
 
     private RexCall function(String name, RexNode first, RexNode second) {
-        var operator = new SqlFunction(name, SqlKind.OTHER_FUNCTION, ReturnTypes.BOOLEAN,
+        var operator = new SqlFunction(name, SqlKind.OTHER_FUNCTION,
+                name.startsWith("text_match") ? ReturnTypes.DOUBLE : ReturnTypes.BOOLEAN,
                 null, OperandTypes.ANY_ANY, SqlFunctionCategory.USER_DEFINED_FUNCTION);
         return (RexCall) rex.makeCall(operator, first, second);
+    }
+
+    private RexNode positive(int index) {
+        var score = rex.makeInputRef(types.createSqlType(SqlTypeName.DOUBLE), fields.size() + index);
+        return rex.makeCall(GREATER_THAN, score, rex.makeApproxLiteral(BigDecimal.ZERO));
     }
 
     @Test
@@ -102,7 +108,7 @@ class OpenSearchQueryBuilderTest {
         var unsupported = rex.makeCall(CHAR_LENGTH, rex.makeCall(INITCAP, brand));
         var condition = rex.makeCall(OR, rex.makeCall(EQUALS, brand, param),
                 rex.makeCall(IS_NULL, unsupported));
-        assertThrows(IllegalArgumentException.class, () -> new OpenSearchQueryBuilder(fields, null).validateFilter(condition));
+        assertThrows(IllegalArgumentException.class, () -> new OpenSearchQueryBuilder(fields, null).validate(condition, List.of(), List.of()));
     }
 
     @Test
@@ -183,14 +189,16 @@ class OpenSearchQueryBuilderTest {
 
     @Test
     void keepsNestedArithmeticInAFilterAndTextScoresInTheRankingQuery() {
-        var match = function("text_match_phrase", param, brand);
+        var score = function("text_match_phrase", param, brand);
         var net = rex.makeCall(MINUS, price, discount);
         var doubled = rex.makeCall(MULTIPLY, net, rex.makeBigintLiteral(BigDecimal.valueOf(2)));
         var limit = rex.makeDynamicParam(price.getType(), 1);
-        var filter = rex.makeCall(AND, match, rex.makeCall(LESS_THAN, doubled, limit));
-        var bound = new BoundFilter(filter, new Object[]{"red fox", 400L});
+        var filter = rex.makeCall(AND, positive(0), rex.makeCall(LESS_THAN, doubled, limit));
+        var minimum = rex.makeCall(GREATER_THAN_OR_EQUAL, rex.makeInputRef(score.getType(), fields.size()),
+                rex.makeApproxLiteral(BigDecimal.valueOf(1.5)));
+        var bound = new BoundFilter(rex.makeCall(AND, filter, minimum), new Object[]{"red fox", 400L});
         var sort = new RelFieldCollation(fields.size(), RelFieldCollation.Direction.DESCENDING);
-        var request = new TextSearchRequest(bound, List.of(match), List.of(sort), 1.5d, 3);
+        var request = new TextSearchRequest(bound, List.of(score), List.of(sort), 3);
         JsonNode body = JSON.valueToTree(new OpenSearchQueryBuilder(fields, bound).build(request));
         assertEquals(3, body.get("size").asInt());
         assertEquals(1.5d, body.get("min_score").asDouble());
@@ -214,14 +222,18 @@ class OpenSearchQueryBuilderTest {
 
     @Test
     void usesOneQueryForIdenticalMatchAndScoreAndSkipsBlankKeywords() {
-        var match = function("text_match_all", param, brand);
-        var bound = new BoundFilter(match, new Object[]{"red fox"});
-        var request = new TextSearchRequest(bound, List.of(match), List.of(new RelFieldCollation(1)), null, 4);
+        var score = function("text_match_all", param, brand);
+        var order = List.of(new RelFieldCollation(1));
+        var bound = new BoundFilter(positive(0), new Object[]{"red fox"});
+        var request = new TextSearchRequest(bound, List.of(score), order, 4);
         JsonNode body = JSON.valueToTree(new OpenSearchQueryBuilder(fields, bound).build(request));
         assertEquals("and", body.at("/query/match/brand/operator").asText());
         assertTrue(body.get("track_scores").asBoolean());
-        assertTrue(body(match, "  ").isEmpty());
-        assertTrue(body(match, null).isEmpty());
+        for (String term : new String[]{"  ", null}) {
+            var empty = new BoundFilter(positive(0), new Object[]{term});
+            var lookup = new TextSearchRequest(empty, List.of(score), order, 4);
+            assertTrue(new OpenSearchQueryBuilder(fields, empty).build(lookup).isEmpty());
+        }
     }
 
     @Test
@@ -287,12 +299,23 @@ class OpenSearchQueryBuilderTest {
     }
 
     @Test
+    void projectsDifferentModesOnTheSameFieldWithoutAnyMatchFilter() {
+        var bound = new BoundFilter(null, new Object[]{"red fox"});
+        var request = new TextSearchRequest(bound, List.of(function("text_match_phrase", param, brand),
+                function("text_match_all", param, brand)), List.of(new RelFieldCollation(fields.size() + 1)), 2);
+        JsonNode body = JSON.valueToTree(new OpenSearchQueryBuilder(fields, bound).build(request));
+        var query = body.at("/query/bool");
+        assertEquals("and", query.at("/should/0/match/brand/operator").asText());
+        assertTrue(query.at("/filter/bool/filter").has("match_all"));
+        assertEquals("s0", query.at("/filter/bool/should/0/match_phrase/brand/_name").asText());
+    }
+
+    @Test
     void extraNamedScoresDoNotChangeTheRequiredFilterOrPrimaryScore() {
         var primary = function("text_match", param, brand);
         var extra = function("text_match_phrase", rex.makeDynamicParam(brand.getType(), 1), brand);
-        var bound = new BoundFilter(rex.makeCall(OR, primary, extra), new Object[]{"red", "blue"});
-        var request = new TextSearchRequest(bound, List.of(primary, extra),
-                List.of(new RelFieldCollation(1)), null, 2);
+        var bound = new BoundFilter(rex.makeCall(OR, positive(0), positive(1)), new Object[]{"red", "blue"});
+        var request = new TextSearchRequest(bound, List.of(primary, extra), List.of(new RelFieldCollation(1)), 2);
         JsonNode body = JSON.valueToTree(new OpenSearchQueryBuilder(fields, bound).build(request));
         var query = body.at("/query/bool");
         assertEquals("red", query.at("/should/0/match/brand/query").asText());

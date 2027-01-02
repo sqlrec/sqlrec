@@ -17,6 +17,7 @@ import com.sqlrec.udf.config.FunctionConfigs;
 import org.apache.calcite.jdbc.CalciteSchema;
 import org.apache.calcite.jdbc.JavaTypeFactoryImpl;
 import org.apache.calcite.linq4j.Enumerable;
+import org.apache.calcite.plan.RelOptUtil;
 import org.apache.calcite.rel.RelFieldCollation;
 import org.apache.calcite.rel.type.RelDataType;
 import org.apache.calcite.rel.type.RelDataTypeFactory;
@@ -55,50 +56,119 @@ class SqlRecTextJoinRuleTest {
                 new Object[]{3, "Green", null, null}), fields.getFieldList()));
         docs.setTableName("docs");
         db.add("docs", docs);
-        for (String name : List.of("text_match", "text_match_phrase", "text_score", "array_contains")) {
+        for (String name : List.of("text_match", "text_match_all", "text_match_phrase", "array_contains")) {
             UdfManager.addFunction(db, name, FunctionConfigs.DEFAULT_SCALAR_FUNCTION_CONFIGS.get(name));
+        }
+    }
+
+    @Test
+    void keepsModesDistinctAndReusesTheSameScoreWithoutAWhereClause() throws Exception {
+        var rows = query("""
+                SELECT text_match(q.words, d.title), text_match_all(q.words, d.title),
+                       text_match_phrase(q.words, d.title) AS phrase, text_match(q.words, d.title)
+                FROM requests q JOIN docs d ON TRUE
+                ORDER BY phrase DESC LIMIT 1
+                """);
+        assertEquals(3, rows.size());
+        assertArrayEquals(new Object[]{2d, 1d, 0d, 2d}, rows.getFirst());
+        var request = docs.requests.getFirst();
+        assertNull(request.getFilter().getCondition());
+        assertEquals(3, request.getProjects().size());
+        assertEquals(6, request.getOrderBy().getFirst().getFieldIndex());
+        var modes = List.of("text_match", "text_match_all", "text_match_phrase");
+        for (int i = 0; i < modes.size(); i++) {
+            var call = assertInstanceOf(RexCall.class, request.getProjects().get(i));
+            assertTrue(call.getOperator().getName().equalsIgnoreCase(modes.get(i)));
+            assertEquals(SqlTypeName.DOUBLE, call.getType().getSqlTypeName());
+            assertEquals(" Red ", request.getFilter().value(call.getOperands().getFirst()));
         }
     }
 
     @Test
     void sharesComputedWordsAcrossMatchAndScoresAndKeepsOutputOrdinals() throws Exception {
         var rows = query("""
-                SELECT q.rid, d.id, q.words, text_score(LOWER(TRIM(q.words)), d.title) AS title_score,
-                       text_score(LOWER(TRIM(q.words)), d.body) AS body_score
+                SELECT q.rid, d.id, q.words, text_match(LOWER(TRIM(q.words)), d.title) AS title_score,
+                       text_match(LOWER(TRIM(q.words)), d.body) AS body_score
                 FROM requests q JOIN docs d ON TRUE
-                WHERE text_match_phrase(LOWER(TRIM(q.words)), d.title, d.body)
-                  AND text_score(LOWER(TRIM(q.words)), d.title) >= q.min_score
+                WHERE text_match_phrase(LOWER(TRIM(q.words)), d.title, d.body) > 0
+                  AND text_match(LOWER(TRIM(q.words)), d.title) >= q.min_score
                 ORDER BY title_score DESC, d.id LIMIT 5
                 """);
-        // The third request has no score threshold value and must not reach the table.
-        assertEquals(2, docs.requests.size());
-        assertEquals(2, rows.size());
+        // The connector sees the original comparison, including the NULL parameter.
+        assertEquals(3, docs.requests.size());
         assertArrayEquals(new Object[]{1, 42, " Red ", 2d, 1d}, rows.getFirst());
-        assertArrayEquals(new Object[]{2, 42, "BLUE", 2d, 1d}, rows.getLast());
-        for (int i = 0; i < 2; i++) {
+        assertArrayEquals(new Object[]{2, 42, "BLUE", 2d, 1d}, rows.get(1));
+        for (int i = 0; i < 3; i++) {
             var request = docs.requests.get(i);
             assertEquals(5, request.getTopK());
-            assertEquals(i == 0 ? 0.5d : 1.0d, request.getMinScore().doubleValue());
             assertEquals(2, request.getOrderBy().size());
             assertEquals(4, request.getOrderBy().getFirst().getFieldIndex());
             assertEquals(RelFieldCollation.Direction.DESCENDING, request.getOrderBy().getFirst().getDirection());
             assertEquals(0, request.getOrderBy().getLast().getFieldIndex());
             assertEquals(RelFieldCollation.Direction.ASCENDING, request.getOrderBy().getLast().getDirection());
             var filter = request.getFilter();
-            var match = assertInstanceOf(RexCall.class, filter.getCondition());
+            var parts = RelOptUtil.conjunctions(filter.getCondition());
+            var comparison = (RexCall) parts.stream().filter(p -> p.isA(SqlKind.GREATER_THAN_OR_EQUAL))
+                    .findFirst().orElseThrow();
+            assertEquals(4, ((RexInputRef) comparison.getOperands().getFirst()).getIndex());
+            assertEquals(new Double[]{0.5d, 1d, null}[i], filter.value(comparison.getOperands().get(1)));
+            var positive = (RexCall) parts.stream().filter(p -> p.isA(SqlKind.GREATER_THAN)).findFirst().orElseThrow();
+            assertEquals(6, ((RexInputRef) positive.getOperands().getFirst()).getIndex());
+            assertEquals(3, request.getProjects().size());
+            var match = (RexCall) request.getProjects().get(2);
             assertTrue(match.getOperator().getName().equalsIgnoreCase("text_match_phrase"));
             assertEquals(3, match.getOperands().size());
             var term = assertInstanceOf(RexDynamicParam.class, match.getOperands().getFirst());
-            assertEquals(i == 0 ? "red" : "blue", filter.value(term));
-            assertEquals(2, request.getScores().size());
+            assertEquals(List.of("red", "blue", "green").get(i), filter.value(term));
             for (int j = 0; j < 2; j++) {
-                var score = request.getScores().get(j);
+                var score = assertInstanceOf(RexCall.class, request.getProjects().get(j));
                 var field = assertInstanceOf(RexInputRef.class, match.getOperands().get(j + 1));
                 assertEquals(j + 1, field.getIndex());
-                assertEquals(match.getOperator(), score.getOperator());
+                assertTrue(score.getOperator().getName().equalsIgnoreCase("text_match"));
                 assertEquals(List.of(term, field), score.getOperands());
             }
         }
+    }
+
+    @Test
+    void keepsScorePredicatesInWhereAndPreservesMixedSortOrder() throws Exception {
+        var rows = query("""
+                SELECT q.rid, text_match(q.words, d.title) AS ts, text_match(q.words, d.body) AS bs
+                FROM requests q JOIN docs d ON TRUE
+                WHERE text_match(q.words, d.body) >= q.min_score
+                  AND text_match(q.words, d.title) >= 0
+                  AND text_match(q.words, d.body) >= 0.75
+                ORDER BY bs DESC, d.category, ts ASC LIMIT 2
+                """);
+        assertEquals(3, rows.size());
+        var request = docs.requests.getFirst();
+        assertEquals(2, request.getProjects().size());
+        var columns = RelOptUtil.conjunctions(request.getFilter().getCondition()).stream()
+                .filter(p -> p.isA(SqlKind.GREATER_THAN_OR_EQUAL))
+                .map(p -> ((RexInputRef) ((RexCall) p).getOperands().getFirst()).getIndex()).sorted().toList();
+        assertEquals(List.of(4, 5, 5), columns);
+        var order = docs.requests.getFirst().getOrderBy();
+        assertEquals(List.of(5, 3, 4), order.stream().map(RelFieldCollation::getFieldIndex).toList());
+        assertEquals(RelFieldCollation.Direction.DESCENDING, order.getFirst().getDirection());
+        assertEquals(RelFieldCollation.Direction.ASCENDING, order.getLast().getDirection());
+    }
+
+    @Test
+    void keepsHiddenRankingAndFilterScoresSeparate() throws Exception {
+        var rows = query("""
+                SELECT d.id FROM requests q JOIN docs d ON TRUE
+                WHERE q.rid = 1 AND text_match(q.words, d.title) >= 1
+                ORDER BY text_match(q.words, d.body) DESC LIMIT 1
+                """);
+        assertArrayEquals(new Object[]{42}, rows.getFirst());
+        var request = docs.requests.getFirst();
+        int body = request.getOrderBy().getFirst().getFieldIndex() - 4;
+        assertEquals(2, request.getProjects().size());
+        var ranked = (RexCall) request.getProjects().get(body);
+        assertEquals(2, ((RexInputRef) ranked.getOperands().get(1)).getIndex());
+        var comparison = (RexCall) RelOptUtil.conjunctions(request.getFilter().getCondition()).stream()
+                .filter(p -> p.isA(SqlKind.GREATER_THAN_OR_EQUAL)).findFirst().orElseThrow();
+        assertEquals(4 + (1 - body), ((RexInputRef) comparison.getOperands().getFirst()).getIndex());
     }
 
     @Test
@@ -114,7 +184,7 @@ class SqlRecTextJoinRuleTest {
         assertEquals(2, docs.requests.size());
         for (var request : docs.requests) {
             assertEquals(1, request.getTopK());
-            assertTrue(request.getScores().isEmpty());
+            assertTrue(request.getProjects().isEmpty());
             assertEquals(1, request.getOrderBy().size());
             assertEquals(0, request.getOrderBy().getFirst().getFieldIndex());
             assertEquals(RelFieldCollation.Direction.ASCENDING, request.getOrderBy().getFirst().getDirection());
@@ -136,13 +206,13 @@ class SqlRecTextJoinRuleTest {
     }
 
     @Test
-    void rejectsInvalidTextBindingsBeforeLookingUpDocuments() {
-        assertRejected("q.words IS NULL OR text_match(q.words, d.title)", "positive text_match");
-        assertRejected("text_match(q.words, q.words)", "requires a document column");
-        assertRejected("text_match(q.words, d.title) AND text_score(q.words, d.body) >= 1",
-                "No matching WHERE clause");
-        assertRejected("text_match(q.words, d.title) AND text_score(q.words, d.title) >= d.id",
-                "numeric request column");
+    void rejectsRequestOnlyScoresBeforeExecutingTheLeftInput() {
+        assertRejected("text_match(q.words, d.title) > 0 AND text_match(q.words, q.words) > 1",
+                "requires a document column");
+        assertRejected("text_match(q.words, d.title) > 0 AND (q.rid = 1 OR text_match(q.words, q.words) >= 1)",
+                "requires a document column");
+        assertRejected("text_match(q.words, d.title) > 0 AND text_match(q.words, q.words) >= 1",
+                "requires a document column");
     }
 
     private void assertRejected(String predicate, String message) {
@@ -188,14 +258,16 @@ class SqlRecTextJoinRuleTest {
             throw new AssertionError("Text lookup must not scan the document table");
         }
 
-        @Override public void validateFilter(RexNode condition) {
+        @Override public void validateTextSearch(RexNode condition, List<RexNode> projects,
+                                                 List<RelFieldCollation> orderBy) {
             if (rejectOr && condition.isA(SqlKind.OR)) throw new IllegalArgumentException("unsupported document branch");
         }
 
         @Override public List<TextSearchResult> searchByTextImpl(TextSearchRequest request) {
             requests.add(request);
-            double[] scores = request.getScores().isEmpty() ? new double[0] : new double[]{2d, 1d};
-            return List.of(new TextSearchResult(new Object[]{42, "title", "body", 7}, scores));
+            Object[] values = new Object[request.getProjects().size()];
+            for (int i = 0; i < values.length; i++) values[i] = 2d - i;
+            return List.of(new TextSearchResult(new Object[]{42, "title", "body", 7}, values));
         }
     }
 }

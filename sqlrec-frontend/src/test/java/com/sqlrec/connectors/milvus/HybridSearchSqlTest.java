@@ -35,7 +35,7 @@ class HybridSearchSqlTest {
             var schema = ConnectorSqlMatrix.schema(new MilvusCalciteTable(config));
             var db = schema.getSubSchema(Consts.DEFAULT_SCHEMA_NAME, false);
             db.add("docs", index.create());
-            for (String name : List.of("cosine", "text_score", "text_match")) {
+            for (String name : List.of("cosine", "text_match")) {
                 UdfManager.addFunction(db, name, FunctionConfigs.DEFAULT_SCALAR_FUNCTION_CONFIGS.get(name));
             }
             var fields = List.of(new FieldSchema("rid", "INT"), new FieldSchema("words", "STRING"),
@@ -60,9 +60,9 @@ class HybridSearchSqlTest {
             assertArrayEquals(new Object[]{"vector_recall", 4L}, vectors.getFirst());
             var documents = execute(schema, """
                     CACHE TABLE text_recall AS
-                    SELECT q.rid, d.id, text_score(q.words,d.title) AS relevance
+                    SELECT q.rid, d.id, text_match(q.words,d.title) AS relevance
                     FROM requests q JOIN docs d ON TRUE
-                    WHERE text_match(q.words,d.title)
+                    WHERE text_match(q.words,d.title) > 0
                     ORDER BY d.id LIMIT 2
                     """, "SqlrecEnumerableTextLookupJoin");
             assertArrayEquals(new Object[]{"text_recall", 3L}, documents.getFirst());

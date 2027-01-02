@@ -46,6 +46,29 @@ class LookupFilterPlanTest {
     }
 
     @Test
+    void simplifiesGuardsWithProjectsAndKeepsTheirParameters() {
+        var threshold = builder.makeInputRef(id.getType(), 1);
+        var document = builder.makeInputRef(id.getType(), 2);
+        var comparison = builder.makeCall(GREATER_THAN, document, threshold);
+        var project = builder.makeCall(PLUS, document, threshold);
+        var or = new LookupFilterPlan(builder.makeCall(OR, flag, comparison), 2, List.of(project));
+        var and = new LookupFilterPlan(builder.makeCall(AND, flag, comparison), 2, List.of(project));
+        var parameter = ((RexCall) or.projects().getFirst()).getOperands().get(1);
+        var remaining = builder.makeCall(GREATER_THAN, builder.makeInputRef(id.getType(), 0), parameter);
+
+        var skipped = or.bind(new Object[]{true, 10});
+        assertNull(skipped.getCondition());
+        assertEquals(10, skipped.value(parameter));
+        assertEquals(remaining, and.bind(new Object[]{true, 10}).getCondition());
+        for (Boolean value : new Boolean[]{false, null}) {
+            var active = or.bind(new Object[]{value, 20});
+            assertEquals(remaining, active.getCondition());
+            assertEquals(20, active.value(parameter));
+            assertTrue(and.bind(new Object[]{value, 20}).matchesNothing());
+        }
+    }
+
+    @Test
     void preservesUnknownUnderNotAndNestedConnectives() {
         var other = builder.makeCall(LESS_THAN, id, builder.makeExactLiteral(BigDecimal.valueOf(20)));
         var and = plan(builder.makeCall(AND, builder.makeCall(OR, flag, remote), other));
@@ -90,7 +113,7 @@ class LookupFilterPlanTest {
         var param = builder.makeDynamicParam(plus.getType(), 0);
         var equality = builder.makeCall(EQUALS, field, param);
         assertEquals(builder.makeCall(OR, equality, builder.makeCall(LESS_THAN, field, param)), plan.condition());
-        assertEquals(List.of(equality), plan.scores());
+        assertEquals(List.of(equality), plan.projects());
         var firstRow = plan.bind(new Object[]{1, 2});
         var secondRow = plan.bind(new Object[]{3, 4});
         assertEquals(2, firstRow.value(param));

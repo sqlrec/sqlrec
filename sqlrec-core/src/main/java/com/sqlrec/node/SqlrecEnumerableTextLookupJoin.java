@@ -20,8 +20,6 @@ import org.apache.calcite.rel.RelNode;
 import org.apache.calcite.rel.RelWriter;
 import org.apache.calcite.rel.metadata.RelMetadataQuery;
 import org.apache.calcite.rel.type.RelDataType;
-import org.apache.calcite.rex.RexCall;
-import org.apache.calcite.sql.type.SqlTypeName;
 
 import java.util.List;
 
@@ -29,30 +27,28 @@ import java.util.List;
 public final class SqlrecEnumerableTextLookupJoin extends BiRel implements EnumerableRel {
     private final LookupFilterPlan filterPlan;
     private final List<RelFieldCollation> orderBy;
-    private final List<RexCall> scoreFilters;
     private final int topK;
 
     public SqlrecEnumerableTextLookupJoin(
             RelNode left, RelNode right, LookupFilterPlan filterPlan,
-            List<RelFieldCollation> orderBy, List<RexCall> scoreFilters, int topK) {
+            List<RelFieldCollation> orderBy, int topK) {
         this(left.getTraitSet().replace(EnumerableConvention.INSTANCE).replace(RelCollations.EMPTY),
-                left, right, filterPlan, orderBy, scoreFilters, topK);
+                left, right, filterPlan, orderBy, topK);
     }
 
     private SqlrecEnumerableTextLookupJoin(
             RelTraitSet traits, RelNode left, RelNode right, LookupFilterPlan filterPlan,
-            List<RelFieldCollation> orderBy, List<RexCall> scoreFilters, int topK) {
+            List<RelFieldCollation> orderBy, int topK) {
         super(left.getCluster(), traits, left, right);
         this.filterPlan = filterPlan;
         this.orderBy = List.copyOf(orderBy);
-        this.scoreFilters = List.copyOf(scoreFilters);
         this.topK = topK;
     }
 
     @Override
     public RelNode copy(RelTraitSet traits, List<RelNode> inputs) {
         return new SqlrecEnumerableTextLookupJoin(traits, inputs.get(0), inputs.get(1),
-                filterPlan, orderBy, scoreFilters, topK);
+                filterPlan, orderBy, topK);
     }
 
     @Override
@@ -61,15 +57,16 @@ public final class SqlrecEnumerableTextLookupJoin extends BiRel implements Enume
         var fields = getCluster().getTypeFactory().builder()
                 .addAll(input.subList(0, input.size() - filterPlan.extraCount()))
                 .addAll(right.getRowType().getFieldList());
-        for (int i = 0; i < filterPlan.scores().size(); i++) fields.add("$text_score" + i, SqlTypeName.DOUBLE);
+        for (int i = 0; i < filterPlan.projects().size(); i++) {
+            fields.add("$project" + i, filterPlan.projects().get(i).getType());
+        }
         return fields.build();
     }
 
     @Override
     public RelWriter explainTerms(RelWriter writer) {
         return super.explainTerms(writer).item("filter", filterPlan.original())
-                .item("scores", filterPlan.scores()).item("orderBy", orderBy)
-                .itemIf("scoreFilters", scoreFilters, !scoreFilters.isEmpty())
+                .item("projects", filterPlan.projects()).item("orderBy", orderBy)
                 .item("topKPerLeftRow", topK);
     }
 
@@ -88,7 +85,6 @@ public final class SqlrecEnumerableTextLookupJoin extends BiRel implements Enume
                 Expressions.constant(left.getRowType().getFieldCount()),
                 implementor.stash(filterPlan, LookupFilterPlan.class),
                 implementor.stash(orderBy, List.class),
-                implementor.stash(scoreFilters, List.class),
                 Expressions.constant(topK),
                 implementor.getRootExpression());
         block.add(Expressions.return_(null, lookup));

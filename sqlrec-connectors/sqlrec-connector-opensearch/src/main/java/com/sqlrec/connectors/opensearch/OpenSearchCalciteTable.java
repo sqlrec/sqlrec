@@ -8,6 +8,7 @@ import com.sqlrec.common.schema.TextSearchResult;
 import com.sqlrec.common.schema.TextSearchable;
 import com.sqlrec.common.utils.DataTypeUtils;
 import org.apache.calcite.linq4j.Enumerable;
+import org.apache.calcite.rel.RelFieldCollation;
 import org.apache.calcite.rel.type.RelDataType;
 import org.apache.calcite.rel.type.RelDataTypeFactory;
 import org.apache.calcite.rex.RexNode;
@@ -48,15 +49,15 @@ public final class OpenSearchCalciteTable extends SqlRecKvTable implements TextS
     }
 
     @Override
-    public void validateFilter(RexNode condition) {
-        // Run the same translator with unbound parameters, without contacting the index.
-        new OpenSearchQueryBuilder(fields, null).validateFilter(condition);
+    public void validateTextSearch(RexNode condition, List<RexNode> projects, List<RelFieldCollation> orderBy) {
+        new OpenSearchQueryBuilder(fields, null).validate(condition, projects, orderBy);
     }
 
     @Override
     public List<TextSearchResult> searchByTextImpl(TextSearchRequest request) {
-        var body = new OpenSearchQueryBuilder(fields, request.getFilter()).build(request);
-        return body.isEmpty() ? List.of() : client.search(body, request.getScores().size());
+        var builder = new OpenSearchQueryBuilder(fields, request.getFilter());
+        var body = builder.build(request);
+        return body.isEmpty() ? List.of() : client.search(body, request.getProjects().size(), builder.primaryIndex());
     }
 
     @Override

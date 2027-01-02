@@ -61,7 +61,7 @@ Calcite 官方参考页可能对应比 SQLRec 依赖更新的版本，并且包�
 | 内积 | [`ip`](#ip)、[`inner_product`](#vector-search) | `IpFunction` |
 | 余弦相似度 | [`cosine`](#vector-search) | `CosineFunction` |
 | 平方 L2 距离 | [`l2`](#vector-search) | `L2Function` |
-| 文本检索 | [`text_match`](#text-search)、[`text_match_all`](#text-search)、[`text_match_phrase`](#text-search)、[`text_score`](#text-search) | — |
+| 文本检索 | [`text_match`](#text-search)、[`text_match_all`](#text-search)、[`text_match_phrase`](#text-search) | — |
 | 请求标识 | [`uuid`](#uuid) | `UuidFunction` |
 | 执行变量 | [`get`](#get) | — |
 | HTTP 请求 | [`http_post`](#http-post) | `HttpPostFunction` |
@@ -309,14 +309,13 @@ AND (q.ids IS NULL OR CARDINALITY(q.ids) = 0 OR array_contains(q.ids, d.id))
 
 ### 文本检索函数 {#text-search}
 
-这四个函数用于 [OpenSearch 表](../connectors/builtin-connectors.md#opensearch)的文本检索 Join。第一个参数可以是字符串常量、左表字符串列或请求侧字符串表达式，如 `LOWER(TRIM(q.words))`。后面至少指定一个右表字符串列。
+这三个函数用于 [OpenSearch 表](../connectors/builtin-connectors.md#opensearch)的文本检索 Join。第一个参数可以是字符串常量、左表字符串列或请求侧字符串表达式，如 `LOWER(TRIM(q.words))`。后面至少指定一个右表字符串列。
 
 | 调用 | 返回类型 | 含义 |
 | --- | --- | --- |
-| `text_match(query, field, ...)` | BOOLEAN | 任一字段命中任一词 |
-| `text_match_all(query, field, ...)` | BOOLEAN | 至少一个字段命中全部词 |
-| `text_match_phrase(query, field, ...)` | BOOLEAN | 至少一个字段按顺序命中连续短语 |
-| `text_score(query, field, ...)` | DOUBLE | 指定字段的匹配分数，多字段取最高分 |
+| `text_match(query, field, ...)` | DOUBLE | 任一字段命中任一词 |
+| `text_match_all(query, field, ...)` | DOUBLE | 至少一个字段命中全部词 |
+| `text_match_phrase(query, field, ...)` | DOUBLE | 至少一个字段按顺序命中连续短语 |
 
 下面使用连接器示例中的 `articles` 表，按标题和正文的最佳匹配分数排序。同分时优先返回最新文章。
 
@@ -325,11 +324,11 @@ CACHE TABLE requests AS
 SELECT 1 AS rid, 'red fox' AS words, 'en' AS lang;
 
 SELECT q.rid, d.id, d.title,
-       text_score(q.words, d.title) AS title_score,
-       text_score(q.words, d.body) AS body_score,
-       text_score(q.words, d.title, d.body) AS relevance
+       text_match(q.words, d.title) AS title_score,
+       text_match(q.words, d.body) AS body_score,
+       text_match(q.words, d.title, d.body) AS relevance
 FROM requests q JOIN articles d ON TRUE
-WHERE text_match(q.words, d.title, d.body)
+WHERE text_match(q.words, d.title, d.body) > 0
   AND d.lang = q.lang
 ORDER BY relevance DESC, d.published DESC, d.id ASC
 LIMIT 3;
@@ -337,12 +336,12 @@ LIMIT 3;
 
 只命中正文时，`title_score` 为 0，`relevance` 等于 `body_score`。一次返回多个不同分数需要 OpenSearch 支持 `include_named_queries_score=true`。
 
-- 使用文本匹配时，在 `WHERE` 中匹配，每条 `OR` 路径至少包含一个正向匹配条件。空白或 `NULL` 搜索词不会命中。可叠加范围、`IN`、`LIKE` 和数组包含等过滤条件。
-- `text_score` 沿用相同搜索词和字段对应的匹配模式。字段未参与正向匹配或匹配模式有歧义时，规划会报错。
-- 最低分可写成顶层条件 `AND text_score(q.words, d.title, d.body) >= 1.5`。阈值也可以用请求表数值列，如 `q.min_score`。阈值须非负，NULL 会跳过该请求。若同时按分数排序，两处必须使用同一个评分表达式。
-- `ORDER BY` 可以按文档字段、一个 `text_score` 表达式或两者组合排序。每条请求独立取 Top K，用正整数常量指定 `LIMIT K` 或 `FETCH FIRST K ROWS ONLY`，并省略 `OFFSET` 或使用 `OFFSET 0`。
+- 每个函数命中时返回正分，未命中、搜索词为空白或 `NULL` 时返回 0。指定多个字段时取各字段的最高分。
+- 用 `WHERE text_match(...) > 0` 筛选命中文档，用 `= 0` 筛选未命中文档。可以用 `AND`、`OR` 和 `NOT` 组合这些条件。仅在 `SELECT` 或 `ORDER BY` 中使用匹配函数时，分数为 0 的文档也参与排序。
+- 最低分可写成顶层条件 `AND text_match(q.words, d.title, d.body) >= 1.5`。阈值也可以用请求表数值列，如 `q.min_score`。阈值须非负，NULL 会跳过该请求。同一评分的多个下限取最大值。
+- OpenSearch 支持同时过滤多个评分，也可以按另一个评分排序。`ORDER BY` 可组合文档字段和最多一个不同的文本匹配表达式。每条请求独立取 Top K，用正整数常量指定 `LIMIT K` 或 `FETCH FIRST K ROWS ONLY`，并省略 `OFFSET` 或使用 `OFFSET 0`。
 
-也可以保留 `JOIN ... ON TRUE`、文档字段排序和条数限制，省略文本匹配与评分函数。见[按发布时间取最新文章](../../guides/recommendation-flow.md#retrieval)。
+也可以保留 `JOIN ... ON TRUE`、文档字段排序和条数限制，省略文本匹配函数。见[按发布时间取最新文章](../../guides/recommendation-flow.md#retrieval)。
 
 ---
 

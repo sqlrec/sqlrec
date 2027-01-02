@@ -32,7 +32,7 @@ SQLRec registers its built-in UDFs automatically. In Flink SQL and Spark SQL, re
 | [`http_post`](./scalar-functions.md#http-post) | Built in | Hive UDF | Hive UDF |
 | [`llm_embed_text`, `llm_complete`, `ark_embed_image`](./scalar-functions.md#remote-model-functions) | Built in | Hive UDF | Hive UDF |
 | `array_contains`, `array_contains_all`, `array_contains_any`, `get` | Built in | — | — |
-| [`text_match`, `text_match_all`, `text_match_phrase`, `text_score`](./scalar-functions.md#text-search) | Text search only | — | — |
+| [`text_match`, `text_match_all`, `text_match_phrase`](./scalar-functions.md#text-search) | Text search only | — | — |
 | [Table functions called with `CALL`](./table-functions.md#function-list) | Built in | — | — |
 | [`batch_call_service`](./table-functions.md#batch-call-service) | — | `LATERAL TABLE` | — |
 

@@ -61,7 +61,7 @@ For Flink SQL and Spark SQL, prefix the class name with `com.sqlrec.udf.scalar.`
 | Inner product | [`ip`](#ip), [`inner_product`](#vector-search) | `IpFunction` |
 | Cosine similarity | [`cosine`](#vector-search) | `CosineFunction` |
 | Squared L2 distance | [`l2`](#vector-search) | `L2Function` |
-| Text search | [`text_match`](#text-search), [`text_match_all`](#text-search), [`text_match_phrase`](#text-search), [`text_score`](#text-search) | — |
+| Text search | [`text_match`](#text-search), [`text_match_all`](#text-search), [`text_match_phrase`](#text-search) | — |
 | Request identifiers | [`uuid`](#uuid) | `UuidFunction` |
 | Execution variables | [`get`](#get) | — |
 | HTTP requests | [`http_post`](#http-post) | `HttpPostFunction` |
@@ -313,10 +313,9 @@ Use these functions in a text search join with an [OpenSearch table](../connecto
 
 | Call | Returns | Meaning |
 | --- | --- | --- |
-| `text_match(query, field, ...)` | BOOLEAN | Any term in any field |
-| `text_match_all(query, field, ...)` | BOOLEAN | All terms in at least one field |
-| `text_match_phrase(query, field, ...)` | BOOLEAN | A contiguous, ordered phrase in at least one field |
-| `text_score(query, field, ...)` | DOUBLE | Score for the named field or the highest score across the named fields |
+| `text_match(query, field, ...)` | DOUBLE | Any term in any field |
+| `text_match_all(query, field, ...)` | DOUBLE | All terms in at least one field |
+| `text_match_phrase(query, field, ...)` | DOUBLE | A contiguous, ordered phrase in at least one field |
 
 This example uses the `articles` table from the connector reference. It ranks articles by the better of the title and body scores, breaking ties by publication time.
 
@@ -325,11 +324,11 @@ CACHE TABLE requests AS
 SELECT 1 AS rid, 'red fox' AS words, 'en' AS lang;
 
 SELECT q.rid, d.id, d.title,
-       text_score(q.words, d.title) AS title_score,
-       text_score(q.words, d.body) AS body_score,
-       text_score(q.words, d.title, d.body) AS relevance
+       text_match(q.words, d.title) AS title_score,
+       text_match(q.words, d.body) AS body_score,
+       text_match(q.words, d.title, d.body) AS relevance
 FROM requests q JOIN articles d ON TRUE
-WHERE text_match(q.words, d.title, d.body)
+WHERE text_match(q.words, d.title, d.body) > 0
   AND d.lang = q.lang
 ORDER BY relevance DESC, d.published DESC, d.id ASC
 LIMIT 3;
@@ -337,12 +336,12 @@ LIMIT 3;
 
 If only the body matches, `title_score` is zero and `relevance` equals `body_score`. Returning multiple distinct scores requires OpenSearch support for `include_named_queries_score=true`.
 
-- When using text search, put matches in `WHERE`. Each path through an `OR` needs a positive match. Blank or `NULL` search terms match nothing. You can add ranges, `IN`, `LIKE`, and array membership filters.
-- `text_score` uses the match mode for the same search terms and fields. Planning fails if a field has no positive match or the mode is ambiguous.
-- Add a minimum score as a top-level condition such as `AND text_score(q.words, d.title, d.body) >= 1.5`. A non-negative numeric request column such as `q.min_score` also works. A NULL threshold skips the request. If you also sort by score, use the same scoring expression in both places.
-- Use `ORDER BY` with document fields, one `text_score` expression, or both. Each request gets its own top K results. Specify `LIMIT K` or `FETCH FIRST K ROWS ONLY` with a positive integer literal. Omit `OFFSET` or use `OFFSET 0`.
+- Each function returns a positive score for a hit and zero for a miss, a blank query, or a `NULL` query. With multiple fields it returns the highest field score.
+- Use `WHERE text_match(...) > 0` to keep hits or `= 0` to keep misses. Combine these tests with `AND`, `OR`, and `NOT`. You can also use a function in `SELECT` or `ORDER BY` alone. This keeps zero-score documents eligible.
+- Add a minimum score as a top-level condition such as `AND text_match(q.words, d.title, d.body) >= 1.5`. A non-negative numeric request column such as `q.min_score` also works. A NULL threshold skips the request. Multiple lower bounds on the same score use the largest value.
+- OpenSearch can filter on several scores and sort by a different score. Combine document fields with at most one distinct text match expression in `ORDER BY`. Each request gets its own top K results. Specify `LIMIT K` or `FETCH FIRST K ROWS ONLY` with a positive integer literal. Omit `OFFSET` or use `OFFSET 0`.
 
-For a field-only lookup, keep `JOIN ... ON TRUE`, document-field sorting, and the limit. Omit the match and score functions. See how to [retrieve the latest articles by publication time](../../guides/recommendation-flow.md#retrieval).
+For a field-only lookup, keep `JOIN ... ON TRUE`, document-field sorting, and the limit. Omit the text match functions. See how to [retrieve the latest articles by publication time](../../guides/recommendation-flow.md#retrieval).
 
 ---
 

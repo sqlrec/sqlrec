@@ -14,7 +14,6 @@ import com.sqlrec.udf.scalar.LlmCompleteFunction;
 import com.sqlrec.udf.scalar.LlmEmbedTextFunction;
 import com.sqlrec.udf.scalar.RandomVecFunction;
 import com.sqlrec.udf.scalar.TextMatchFunction;
-import com.sqlrec.udf.scalar.TextScoreFunction;
 import com.sqlrec.udf.scalar.UuidFunction;
 import com.sqlrec.udf.table.*;
 
@@ -40,7 +39,6 @@ public final class FunctionConfigs {
         configs.put("text_match", TextMatchFunction.class.getName());
         configs.put("text_match_all", TextMatchFunction.class.getName());
         configs.put("text_match_phrase", TextMatchFunction.class.getName());
-        configs.put("text_score", TextScoreFunction.class.getName());
         configs.put("l2_norm", L2NormFunction.class.getName());
         configs.put("random_vec", RandomVecFunction.class.getName());
         configs.put("uuid", UuidFunction.class.getName());

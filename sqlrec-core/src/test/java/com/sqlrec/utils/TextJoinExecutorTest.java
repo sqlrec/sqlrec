@@ -1,5 +1,6 @@
 package com.sqlrec.utils;
 
+import com.sqlrec.common.schema.BoundFilter;
 import com.sqlrec.common.schema.TextSearchRequest;
 import com.sqlrec.common.schema.TextSearchResult;
 import com.sqlrec.common.schema.TextSearchable;
@@ -7,7 +8,6 @@ import org.apache.calcite.jdbc.JavaTypeFactoryImpl;
 import org.apache.calcite.linq4j.Linq4j;
 import org.apache.calcite.rel.RelFieldCollation;
 import org.apache.calcite.rex.RexBuilder;
-import org.apache.calcite.rex.RexCall;
 import org.apache.calcite.sql.type.SqlTypeName;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
@@ -35,17 +35,16 @@ class TextJoinExecutorTest {
         assertEquals(2, plan.extraCount());
         var input = Linq4j.asEnumerable(List.of(new Object[]{null, false, null},
                 new Object[]{"BOOK", true, "book"}));
-        when(table.searchByText(any())).thenReturn(List.of(new TextSearchResult(new Object[]{"hit"}, new double[0])));
+        when(table.searchByText(any())).thenReturn(List.of(new TextSearchResult(new Object[]{"hit"}, new Object[0])));
 
-        var row = TextJoinExecutor.execute(input, table, 3, plan, order, List.of(), 5, null).single();
+        var row = TextJoinExecutor.execute(input, table, 3, plan, order, 5, null).single();
         assertArrayEquals(new Object[]{"BOOK", "hit"}, row);
         var captured = ArgumentCaptor.forClass(TextSearchRequest.class);
         verify(table).searchByText(captured.capture());
         var request = captured.getValue();
         assertEquals(5, request.getTopK());
         assertEquals(order, request.getOrderBy());
-        assertTrue(request.getScores().isEmpty());
-        assertNull(request.getMinScore());
+        assertTrue(request.getProjects().isEmpty());
         var filter = request.getFilter();
         var parameter = rex.makeDynamicParam(normalized.getType(), 1);
         assertEquals(rex.makeCall(EQUALS, rex.makeInputRef(title.getType(), 0), parameter), filter.getCondition());
@@ -53,15 +52,24 @@ class TextJoinExecutorTest {
     }
 
     @Test
-    void rejectsInvalidMinimumScoresBeforeCallingTheConnector() {
-        var type = types.createSqlType(SqlTypeName.DOUBLE);
-        var threshold = (RexCall) rex.makeCall(GREATER_THAN_OR_EQUAL,
-                rex.makeInputRef(type, 1), rex.makeInputRef(type, 0));
-        for (double minimum : new double[]{-1d, Double.NaN, Double.POSITIVE_INFINITY}) {
-            var input = Linq4j.asEnumerable(List.of(minimum));
-            assertThrows(IllegalArgumentException.class, () -> TextJoinExecutor.execute(
-                    input, table, 1, LookupFilterPlan.EMPTY, order, List.of(threshold), 5, null).toList());
-        }
-        verify(table, never()).searchByText(any());
+    void appendsProjectedValuesInOrderWithoutAssumingDouble() {
+        var field = rex.makeInputRef(types.createSqlType(SqlTypeName.VARCHAR), 1);
+        var plan = new LookupFilterPlan(null, 1, List.of(rex.makeCall(LOWER, field), rex.makeCall(IS_NULL, field)));
+        var hit = new TextSearchResult(new Object[]{"Book"}, new Object[]{"book", false});
+        when(table.searchByText(any())).thenReturn(List.of(hit));
+        var row = TextJoinExecutor.execute(Linq4j.asEnumerable(List.of(1)), table, 1, plan, order, 1, null).single();
+        assertArrayEquals(new Object[]{1, "Book", "book", false}, row);
+    }
+
+    @Test
+    void rejectsMismatchedProjectAndResultCounts() {
+        var field = rex.makeInputRef(types.createSqlType(SqlTypeName.VARCHAR), 0);
+        var request = new TextSearchRequest(BoundFilter.ALL, List.of(rex.makeCall(LOWER, field)), order, 1);
+        when(table.getTableName()).thenReturn("docs");
+        when(table.getRowType(any())).thenReturn(types.builder().add("title", SqlTypeName.VARCHAR).build());
+        when(table.searchByTextImpl(request)).thenReturn(List.of(new TextSearchResult(new Object[]{"book"}, new Object[0])));
+        when(table.searchByText(request)).thenCallRealMethod();
+        var error = assertThrows(IllegalArgumentException.class, () -> table.searchByText(request));
+        assertTrue(error.getMessage().contains("Unexpected number of projected values"));
     }
 }

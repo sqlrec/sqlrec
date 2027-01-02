@@ -43,7 +43,7 @@ import static org.junit.jupiter.api.Assertions.*;
 @Timeout(60)
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
 class OpenSearchSqlTest {
-    private static final String MATCH = "text_match(q.words, d.title, d.body)";
+    private static final String MATCH = "text_match(q.words, d.title, d.body) > 0";
     private static final String FROM = " FROM requests q JOIN docs d ON TRUE WHERE ";
     private static final ObjectMapper JSON = new ObjectMapper();
     private final OpenSearchTestIndex index = new OpenSearchTestIndex();
@@ -55,7 +55,7 @@ class OpenSearchSqlTest {
         var db = root.add(Consts.DEFAULT_SCHEMA_NAME, new AbstractSchema());
         table = index.create();
         db.add("docs", table);
-        for (String name : List.of("text_match", "text_match_all", "text_match_phrase", "text_score",
+        for (String name : List.of("text_match", "text_match_all", "text_match_phrase",
                 "array_contains", "array_contains_any", "array_contains_all")) {
             UdfManager.addFunction(db, name, FunctionConfigs.DEFAULT_SCALAR_FUNCTION_CONFIGS.get(name));
         }
@@ -127,15 +127,15 @@ class OpenSearchSqlTest {
 
     @Test
     void matchesTermsAllWordsAndPhrasesWithinEachField() throws Exception {
-        assertIds("text_match(q.words, d.title)", 101, 103, 104, 105, 106, 107);
-        assertIds("text_match_all(q.words, d.title)", 101, 103, 104);
-        assertIds("text_match_phrase(q.words, d.title)", 101);
+        assertIds("text_match(q.words, d.title) > 0", 101, 103, 104, 105, 106, 107);
+        assertIds("text_match_all(q.words, d.title) > 0", 101, 103, 104);
+        assertIds("text_match_phrase(q.words, d.title) > 0", 101);
         assertIds(MATCH, 101, 102, 103, 104, 105, 106, 107);
         // 105 has one word in each field. Neither field contains both.
-        assertIds("text_match_all(q.words, d.title, d.body)", 101, 102, 103, 104);
-        assertIds("text_match_phrase(q.words, d.title, d.body)", 101, 102, 103);
-        assertIds("text_match_phrase('无线耳机', d.title)", 109);
-        assertIds("text_match('missing', d.title)");
+        assertIds("text_match_all(q.words, d.title, d.body) > 0", 101, 102, 103, 104);
+        assertIds("text_match_phrase(q.words, d.title, d.body) > 0", 101, 102, 103);
+        assertIds("text_match_phrase('无线耳机', d.title) > 0", 109);
+        assertIds("text_match('missing', d.title) > 0");
     }
 
     @Test
@@ -159,9 +159,12 @@ class OpenSearchSqlTest {
     @ParameterizedTest
     @CsvSource({"text_match, or", "text_match_all, and"})
     void returnsIndividualAndBestFieldScoresInProjectionOrder(String function, String operator) throws Exception {
-        var rows = query("SELECT d.id, text_score(q.words,d.body), text_score(q.words,d.title), "
-                + "text_score(q.words,d.title,d.body) AS total_score" + FROM + function + "(q.words,d.title,d.body)"
-                + " ORDER BY total_score DESC, d.id LIMIT 10");
+        var rows = query("""
+                SELECT d.id, %1$s(q.words,d.body), %1$s(q.words,d.title), %1$s(q.words,d.title,d.body) AS total_score
+                FROM requests q JOIN docs d ON TRUE
+                WHERE %1$s(q.words,d.title,d.body) > 0
+                ORDER BY total_score DESC, d.id LIMIT 10
+                """.formatted(function));
         var terms = Map.of("query", "red fox", "operator", operator);
         var titles = nativeScores(Map.of("match", Map.of("title", terms)));
         var bodies = nativeScores(Map.of("match", Map.of("body", terms)));
@@ -276,8 +279,8 @@ class OpenSearchSqlTest {
     @Test
     void computedFiltersPreserveTextScoreAndApplyBeforeTopK() throws Exception {
         var expected = nativeScores(Map.of("match", Map.of("title", "red fox")));
-        var hits = query("SELECT d.id, text_score(q.words,d.title)" + FROM
-                + "text_match(q.words,d.title) AND LOWER(d.lang) = q.lang AND d.price + 1 > 200 "
+        var hits = query("SELECT d.id, text_match(q.words,d.title)" + FROM
+                + "text_match(q.words,d.title) > 0 AND LOWER(d.lang) = q.lang AND d.price + 1 > 200 "
                 + "ORDER BY d.id DESC LIMIT 2");
         assertEquals(List.of(107L, 104L), hits.stream().map(row -> row[0]).toList());
         for (var hit : hits) assertEquals(expected.get(hit[0]), (Double) hit[1], 1e-6);
@@ -324,23 +327,23 @@ class OpenSearchSqlTest {
     void searchesLiteralAndSingleRowInputs() throws Exception {
         assertRows("""
                 SELECT d.id, d.title FROM (SELECT '无线耳机' AS words) q JOIN docs d ON TRUE
-                WHERE text_match_phrase(q.words,d.title,d.body)
+                WHERE text_match_phrase(q.words,d.title,d.body) > 0
                 ORDER BY d.published DESC NULLS LAST, d.id LIMIT 5
                 """, new Object[]{109L, "无线耳机"});
         assertRows("""
                 SELECT d.id FROM (SELECT 1 AS rid) q JOIN docs d ON TRUE
-                WHERE text_match('red fox',d.title) AND d.id = 101
-                ORDER BY text_score('red fox',d.title) DESC LIMIT 1
+                WHERE text_match('red fox',d.title) > 0 AND d.id = 101
+                ORDER BY text_match('red fox',d.title) DESC LIMIT 1
                 """, new Object[]{101L});
     }
 
     @Test
     void filtersOnRequestScoreBeforeTakingLatestHits() throws Exception {
         String sql = """
-                SELECT q.rid, d.id, text_score(q.words,d.title) AS relevance
+                SELECT q.rid, d.id, text_match(q.words,d.title) AS relevance
                 FROM thresholds q JOIN docs d ON TRUE
-                WHERE text_match(q.words,d.title,d.body)
-                  AND text_score(q.words,d.title) >= q.min_score
+                WHERE text_match(q.words,d.title,d.body) > 0
+                  AND text_match(q.words,d.title) >= q.min_score
                 ORDER BY d.published DESC NULLS LAST, d.id LIMIT 3
                 """;
         var red = nativeScores(Map.of("match", Map.of("title", "red fox")));
@@ -355,7 +358,7 @@ class OpenSearchSqlTest {
             var scores = (Integer) hit[0] == 5 ? blue : red;
             assertEquals(scores.getOrDefault((Long) hit[1], 0d), (Double) hit[2], 1e-6);
         }
-        var stricter = query(sql.replace("ORDER BY", "AND text_score(q.words,d.title) >= 0.001 ORDER BY"));
+        var stricter = query(sql.replace("ORDER BY", "AND text_match(q.words,d.title) >= 0.001 ORDER BY"));
         assertEquals(List.of(107L, 105L, 104L, 107L, 105L, 104L, 102L),
                 stricter.stream().map(r -> r[1]).toList());
     }
@@ -365,21 +368,21 @@ class OpenSearchSqlTest {
         var scores = nativeScores(Map.of("match", Map.of("title", "red fox")));
         var expected = scores.keySet().stream().filter(id -> scores.get(id) >= 1d).sorted().toList();
         var hits = query("SELECT d.id" + FROM + MATCH
-                + " AND text_score(q.words,d.title) >= q.rid ORDER BY d.id LIMIT 10");
+                + " AND text_match(q.words,d.title) >= q.rid ORDER BY d.id LIMIT 10");
         assertEquals(expected, hits.stream().map(hit -> hit[0]).toList());
     }
 
     @Test
     void combinesMetadataExclusionsAndMultipleScoresBeforeRanking() throws Exception {
         var hits = query("""
-                SELECT q.rid, d.id, text_score(q.words,d.title) AS title_score,
-                       text_score(q.words,d.body) AS body_score,
-                       text_score(q.words,d.title,d.body) AS relevance
+                SELECT q.rid, d.id, text_match(q.words,d.title) AS title_score,
+                       text_match(q.words,d.body) AS body_score,
+                       text_match(q.words,d.title,d.body) AS relevance
                 FROM requests q JOIN docs d ON TRUE
-                WHERE text_match(q.words,d.title,d.body) AND d.active AND d.lang = q.lang
+                WHERE text_match(q.words,d.title,d.body) > 0 AND d.active AND d.lang = q.lang
                   AND d.category IN (7,9) AND d.published >= q.since_ms
                   AND NOT array_contains(q.seen,d.id)
-                  AND text_score(q.words,d.title,d.body) >= 0.001
+                  AND text_match(q.words,d.title,d.body) >= 0.001
                 ORDER BY relevance DESC, d.published DESC NULLS LAST, d.id ASC LIMIT 10
                 """);
         assertEquals(1, hits.size());
@@ -393,25 +396,67 @@ class OpenSearchSqlTest {
     }
 
     @Test
+    void filtersTwoScoresAndRanksByTheSecondBeforeApplyingLimit() throws Exception {
+        var titles = nativeScores(Map.of("match", Map.of("title", "red fox")));
+        var bodies = nativeScores(Map.of("match", Map.of("body", "red fox")));
+        var expected = titles.keySet().stream().filter(bodies::containsKey)
+                .sorted(Comparator.<Long>comparingDouble(bodies::get).reversed()
+                        .thenComparingLong(Long::longValue))
+                .toList();
+        assertEquals(2, expected.size());
+        var sql = """
+                SELECT d.id, text_match(q.words,d.title) AS title_score, text_match(q.words,d.body) AS body_score
+                FROM requests q JOIN docs d ON TRUE
+                WHERE text_match(q.words,d.title,d.body) > 0
+                  AND text_match(q.words,d.title) >= 0.001
+                  AND text_match(q.words,d.body) >= 0.001
+                ORDER BY body_score DESC, d.id
+                """;
+        var rows = query(sql + " LIMIT 2");
+        assertEquals(expected, rows.stream().map(row -> (Long) row[0]).toList());
+        for (var row : rows) {
+            assertEquals(titles.get(row[0]), (Double) row[1], 1e-6);
+            assertEquals(bodies.get(row[0]), (Double) row[2], 1e-6);
+        }
+        assertEquals(expected.getFirst(), query(sql + " LIMIT 1").getFirst()[0]);
+    }
+
+    @Test
+    void ranksByAnUnprojectedScoreWhileFilteringAnother() throws Exception {
+        var titles = nativeScores(Map.of("match", Map.of("title", "red fox")));
+        var bodies = nativeScores(Map.of("match", Map.of("body", "red fox")));
+        var expected = titles.keySet().stream()
+                .sorted(Comparator.<Long>comparingDouble(id -> bodies.getOrDefault(id, 0d)).reversed()
+                        .thenComparingLong(Long::longValue))
+                .limit(3).toList();
+        var rows = query("""
+                SELECT d.id FROM requests q JOIN docs d ON TRUE
+                WHERE text_match(q.words,d.title,d.body) > 0 AND text_match(q.words,d.title) >= 0.001
+                ORDER BY text_match(q.words,d.body) DESC, d.id LIMIT 3
+                """);
+        assertEquals(expected, rows.stream().map(row -> (Long) row[0]).toList());
+    }
+
+    @Test
     void breaksPublicationTiesByRelevanceThenId() throws Exception {
         // 105 and 102 share timestamp 500. Only 105 matches the title.
         assertRows("SELECT d.id" + FROM + MATCH
-                        + " ORDER BY d.published DESC NULLS LAST, text_score(q.words,d.title) DESC, d.id LIMIT 3",
+                        + " ORDER BY d.published DESC NULLS LAST, text_match(q.words,d.title) DESC, d.id LIMIT 3",
                 new Object[]{107L}, new Object[]{105L}, new Object[]{102L});
     }
 
     @Test
     void combinesFullTextPredicatesAndKeepsOrBranchesGrouped() throws Exception {
-        assertIds("text_match('red',d.title) AND text_match('fox',d.body)", 103, 105);
-        assertIds("(text_match('red',d.title) AND d.category = 7) OR "
-                + "(text_match('blue',d.body) AND d.category = 9)", 101, 103, 104, 105);
-        assertIds("text_match('fox',d.title) AND NOT text_match('red',d.body)", 101, 104, 106);
+        assertIds("text_match('red',d.title) > 0 AND text_match('fox',d.body) > 0", 103, 105);
+        assertIds("(text_match('red',d.title) > 0 AND d.category = 7) OR "
+                + "(text_match('blue',d.body) > 0 AND d.category = 9)", 101, 103, 104, 105);
+        assertIds("text_match('fox',d.title) > 0 AND NOT (text_match('red',d.body) > 0)", 101, 104, 106);
         // Calcite can fold NOT IN with NULL to an empty result before lookup.
         var empty = compile("SELECT d.id" + FROM + MATCH + " AND d.lang NOT IN ('fr', NULL) ORDER BY d.id LIMIT 20");
         assertTrue(execute(empty).isEmpty());
         assertIds(MATCH + " AND d.id = 108");
         assertRows("SELECT q.rid,d.id FROM batch q JOIN docs d ON TRUE WHERE q.rid IN (3, 4)"
-                        + " AND (" + MATCH + " OR text_match('whale',d.title)) ORDER BY d.id LIMIT 1",
+                        + " AND (" + MATCH + " OR text_match('whale',d.title) > 0) ORDER BY d.id LIMIT 1",
                 new Object[]{3, 102L}, new Object[]{4, 102L});
     }
 
@@ -424,7 +469,7 @@ class OpenSearchSqlTest {
         // Requests 4 (NULL) and 5 ([999]) have no hits. Request 6 repeats category 7.
         assertRows("""
                 SELECT q.rid, d.id FROM product_requests q JOIN docs d ON TRUE
-                WHERE q.rid <= 6 AND text_match('red fox', d.title, d.body) AND (%s)
+                WHERE q.rid <= 6 AND text_match('red fox', d.title, d.body) > 0 AND (%s)
                 ORDER BY d.published DESC NULLS LAST, d.id LIMIT 2
                 """.formatted(predicate),
                 new Object[]{1L, 105L}, new Object[]{1L, 103L},
@@ -436,9 +481,9 @@ class OpenSearchSqlTest {
     @Test
     void sharesComputedKeywordsBetweenMatchingAndScoring() throws Exception {
         var hits = query("""
-                SELECT q.rid, d.id, text_score(LOWER(TRIM(q.words)), d.title, d.body) AS relevance
+                SELECT q.rid, d.id, text_match(LOWER(TRIM(q.words)), d.title, d.body) AS relevance
                 FROM search_inputs q JOIN docs d ON TRUE
-                WHERE text_match(LOWER(TRIM(q.words)), d.title, d.body)
+                WHERE text_match(LOWER(TRIM(q.words)), d.title, d.body) > 0
                   AND (q.category_id = 0 OR d.category = CAST(q.category_id AS INT))
                   AND (q.min_price <= 0 OR d.price >= (q.min_price + 10) * 2)
                   AND d.published >= q.now_ms - q.days * 86400000
@@ -474,7 +519,7 @@ class OpenSearchSqlTest {
         // Request 9 excludes 106 by price and 107 by active status.
         assertRows("""
                 SELECT q.rid, d.id FROM product_requests q JOIN docs d ON TRUE
-                WHERE q.rid IN (3,7,8,9,10,11,12) AND text_match('red fox', d.title, d.body) AND d.active
+                WHERE q.rid IN (3,7,8,9,10,11,12) AND text_match('red fox', d.title, d.body) > 0 AND d.active
                   AND (CARDINALITY(q.category_ids) = 0 OR array_contains(q.category_ids, d.category))
                   AND (q.min_price IS NULL OR d.price >= q.min_price)
                   AND (q.max_price IS NULL OR d.price <= q.max_price)
@@ -516,7 +561,7 @@ class OpenSearchSqlTest {
     void resolvesOptionalFiltersPerRequestBeforeTopK() throws Exception {
         String sql = """
                 SELECT q.rid, d.id FROM batch q JOIN docs d ON TRUE
-                WHERE text_match(q.words, d.title, d.body)
+                WHERE text_match(q.words, d.title, d.body) > 0
                   AND (CARDINALITY(q.seen) = 0 OR array_contains(q.seen, d.id))
                   AND (q.lang IS NULL OR d.lang = q.lang)
                 ORDER BY d.published DESC NULLS LAST, d.id LIMIT 2
@@ -567,7 +612,7 @@ class OpenSearchSqlTest {
 
     @Test
     void sortsByTimeWhileReturningScoresAndApplyingMinimumBeforeLimit() throws Exception {
-        String sql = "SELECT d.id, text_score(q.words,d.title) AS relevance" + FROM + MATCH;
+        String sql = "SELECT d.id, text_match(q.words,d.title) AS relevance" + FROM + MATCH;
         String order = " ORDER BY d.published DESC NULLS LAST, d.id LIMIT 3";
         var titles = nativeScores(Map.of("match", Map.of("title", "red fox")));
         var rows = query(sql + order);
@@ -576,32 +621,95 @@ class OpenSearchSqlTest {
             assertEquals(titles.getOrDefault(row[0], 0d), (Double) row[1], 1e-6);
         }
         // 102 matches only the body. A positive title threshold removes it before LIMIT.
-        var filtered = query(sql + " AND text_score(q.words,d.title) >= 0.001" + order);
+        var filtered = query(sql + " AND text_match(q.words,d.title) >= 0.001" + order);
         assertEquals(List.of(107L, 105L, 104L), filtered.stream().map(row -> row[0]).toList());
-        assertRows(sql + " AND text_score(q.words,d.title) >= 999" + order);
-        assertRows(sql + " AND text_score(q.words,d.title) >= 999 AND text_score(q.words,d.title) >= 0" + order);
+        assertRows(sql + " AND text_match(q.words,d.title) >= 999" + order);
+        assertRows(sql + " AND text_match(q.words,d.title) >= 999 AND text_match(q.words,d.title) >= 0" + order);
     }
 
     @Test
-    void bindsScoreToPhraseAndAllTermsAndSupportsHiddenRanking() throws Exception {
+    void scoresPhraseAndAllTermsAndSupportsHiddenRanking() throws Exception {
         var phrase = nativeScores(Map.of("match_phrase", Map.of("body", "red fox")));
         var all = nativeScores(Map.of("match", Map.of("title", Map.of("query", "red fox", "operator", "and"))));
-        var rows = query("SELECT d.id, text_score(q.words,d.body), text_score(q.words,d.title)" + FROM
-                + "text_match_phrase(q.words,d.body) OR text_match_all(q.words,d.title) ORDER BY d.id LIMIT 10");
+        var rows = query("SELECT d.id, text_match_phrase(q.words,d.body), text_match_all(q.words,d.title)" + FROM
+                + "text_match_phrase(q.words,d.body) > 0 OR text_match_all(q.words,d.title) > 0 ORDER BY d.id LIMIT 10");
         assertEquals(List.of(101L, 102L, 103L, 104L), rows.stream().map(row -> row[0]).toList());
         for (Object[] row : rows) {
             assertEquals(phrase.getOrDefault(row[0], 0d), (Double) row[1], 1e-6);
             assertEquals(all.getOrDefault(row[0], 0d), (Double) row[2], 1e-6);
         }
-        assertRows("SELECT d.id" + FROM + MATCH + " ORDER BY text_score(q.words,d.title) ASC, d.id LIMIT 1",
+        assertRows("SELECT d.id" + FROM + MATCH + " ORDER BY text_match(q.words,d.title) ASC, d.id LIMIT 1",
                 new Object[]{102L});
+    }
+
+    @Test
+    void scoresMultipleModesOnTheSameFieldWithoutFilteringOutMisses() throws Exception {
+        var rows = query("""
+                SELECT d.id, text_match(q.words,d.title), text_match_all(q.words,d.title),
+                       text_match_phrase(q.words,d.title)
+                FROM requests q JOIN docs d ON TRUE
+                ORDER BY d.id LIMIT 5
+                """);
+        var any = nativeScores(Map.of("match", Map.of("title", "red fox")));
+        var all = nativeScores(Map.of("match", Map.of("title", Map.of("query", "red fox", "operator", "and"))));
+        var phrase = nativeScores(Map.of("match_phrase", Map.of("title", "red fox")));
+        assertEquals(List.of(101L, 102L, 103L, 104L, 105L), rows.stream().map(row -> row[0]).toList());
+        for (var row : rows) {
+            assertEquals(any.getOrDefault(row[0], 0d), (Double) row[1], 1e-6);
+            assertEquals(all.getOrDefault(row[0], 0d), (Double) row[2], 1e-6);
+            assertEquals(phrase.getOrDefault(row[0], 0d), (Double) row[3], 1e-6);
+        }
+    }
+
+    @Test
+    void ranksWithoutAMatchPredicateAndReturnsZeroForEmptyTerms() throws Exception {
+        assertRows("SELECT d.id" + FROM + "d.active ORDER BY text_match_phrase(q.words,d.title) DESC, d.id LIMIT 2",
+                new Object[]{101L}, new Object[]{102L});
+        assertRows("""
+                SELECT q.rid, d.id, text_match(q.words, d.title)
+                FROM batch q JOIN docs d ON TRUE
+                WHERE q.rid IN (3, 4) AND d.id = 101
+                ORDER BY d.id LIMIT 1
+                """, new Object[]{3, 101L, 0d}, new Object[]{4, 101L, 0d});
+        assertIds("text_match_phrase(q.words, d.title) > 0 OR d.id = 108", 101, 108);
+        assertIds("text_match(q.words, d.title) = 0", 102, 108, 109);
+    }
+
+    @Test
+    void shortCircuitsOptionalArrayFiltersPerRowWhenProjectingScores() throws Exception {
+        // Only 104 has the river tag. Request 6 must skip the array containing its NULL language.
+        var rows = query("""
+                SELECT q.rid, d.id, text_match(q.words, d.title) AS ts
+                FROM batch q JOIN docs d ON TRUE
+                WHERE q.rid IN (1, 6) AND text_match(q.words, d.title) > 0
+                  AND (q.lang IS NULL OR array_contains_any(d.tags, ARRAY[q.lang, 'river']))
+                ORDER BY d.id LIMIT 2
+                """);
+        assertEquals(List.of(List.of(1, 104L), List.of(6, 101L), List.of(6, 103L)),
+                rows.stream().map(row -> List.of(row[0], row[1])).toList());
+        for (var row : rows) assertTrue((Double) row[2] > 0);
+    }
+
+    @Test
+    void projectsScoresIndependentlyOfSkippedBranches() throws Exception {
+        var titles = nativeScores(Map.of("match", Map.of("title", "red fox")));
+        var rows = query("""
+                SELECT d.id, text_match(q.words, d.title) AS ts
+                FROM requests q JOIN docs d ON TRUE
+                WHERE (q.rid = 2 AND text_match(q.words, d.title) > 0)
+                   OR text_match_phrase(q.words, d.body) > 0
+                ORDER BY d.id LIMIT 10
+                """);
+        assertEquals(List.of(102L, 103L), rows.stream().map(row -> row[0]).toList());
+        assertEquals(0d, (Double) rows.get(0)[1], 1e-6);
+        assertEquals(titles.get(103L), (Double) rows.get(1)[1], 1e-6);
     }
 
     @Test
     void ranksBySingleFieldAndReusesScoreInExpressions() throws Exception {
         var expected = nativeScores(Map.of("match", Map.of("title", "red fox")));
-        var rows = query("SELECT d.id, text_score(q.words,d.title) AS s, text_score(q.words,d.title) * 2"
-                + FROM + "text_match(q.words,d.title) ORDER BY s DESC, d.id LIMIT 3");
+        var rows = query("SELECT d.id, text_match(q.words,d.title) AS s, text_match(q.words,d.title) * 2"
+                + FROM + "text_match(q.words,d.title) > 0 ORDER BY s DESC, d.id LIMIT 3");
         var top = expected.keySet().stream().sorted(Comparator.<Long>comparingDouble(expected::get)
                 .reversed().thenComparingLong(Long::longValue)).limit(3).toList();
         assertEquals(top, rows.stream().map(row -> row[0]).toList());
@@ -613,27 +721,20 @@ class OpenSearchSqlTest {
 
     @ParameterizedTest(name = "{0}")
     @CsvSource(delimiter = '|', textBlock = """
-            d.active ORDER BY text_score(q.words,d.title) DESC LIMIT 2 | No matching WHERE
             d.active ORDER BY q.rid LIMIT 2 | Order text results by
             d.active ORDER BY d.id LIMIT 2 OFFSET 1 | only supports OFFSET 0
-            NOT text_match(q.words,d.title) ORDER BY d.id LIMIT 2 | positive text_match
-            text_match(q.words,d.title,d.body) ORDER BY text_score(q.words,d.title) DESC, text_score(q.words,d.body) DESC LIMIT 2 | single text_score
-            text_match(q.words,d.title) ORDER BY text_score(q.words,d.title) * 2 DESC LIMIT 2 | Order text results by
-            text_match(q.words,d.title) AND text_score(q.words,d.title) > 0.2 ORDER BY d.id LIMIT 2 | Unsupported OpenSearch
-            text_match(q.words,d.title) AND text_score(q.words,d.title) <= 1 ORDER BY d.id LIMIT 2 | non-negative constant
-            text_match(q.words,d.title) AND text_score(q.words,d.title) >= d.category ORDER BY d.id LIMIT 2 | numeric request
-            text_match(q.words,d.title) OR d.active ORDER BY d.id LIMIT 2 | positive text_match
-            q.words IS NULL OR text_match(q.words,d.title) ORDER BY d.id LIMIT 2 | positive text_match
+            text_match(q.words,d.title,d.body) > 0 ORDER BY text_match(q.words,d.title) DESC, text_match(q.words,d.body) DESC LIMIT 2 | only one text match score
+            text_match(q.words,d.title) > 0 ORDER BY text_match(q.words,d.title) * 2 DESC LIMIT 2 | Order text results by
+            text_match(q.words,d.title) > 0.2 ORDER BY d.id LIMIT 2 | top-level AND condition
+            text_match(q.words,d.title) <= 1 ORDER BY d.id LIMIT 2 | top-level AND condition
+            text_match(q.words,d.title) >= d.category ORDER BY d.id LIMIT 2 | numeric request
+            (d.active OR text_match(q.words,d.title) >= 1) ORDER BY d.id LIMIT 2 | top-level AND condition
             q.lang IS NULL OR SUBSTRING(d.lang FROM 1 FOR 1) = 'f' ORDER BY d.id LIMIT 2 | Unsupported OpenSearch
-            text_match(q.words,d.title) ORDER BY q.rid LIMIT 2 | Order text results by
-            text_match(q.words,d.title) ORDER BY d.id LIMIT 2 OFFSET 1 | only supports OFFSET 0
-            text_match(q.words,d.title) LIMIT 2 | requires ORDER BY
-            text_match(q.words,d.title) ORDER BY text_score(q.words,d.body) LIMIT 2 | No matching WHERE
-            text_match(q.words,d.title) ORDER BY text_score('other',d.title) LIMIT 2 | No matching WHERE
-            text_match(q.words,d.title) AND text_match_phrase(q.words,d.title) ORDER BY text_score(q.words,d.title) LIMIT 2 | Ambiguous text match
-            text_match(q.words,d.title,d.body) AND text_score(q.words,d.title) >= 1 ORDER BY text_score(q.words,d.body) LIMIT 2 | single text_score
-            text_match(q.words,d.title) AND text_score(q.words,d.title) >= -1 ORDER BY d.id LIMIT 2 | non-negative constant
-            text_match(q.words,d.title) AND CHAR_LENGTH(SUBSTRING(d.title FROM 2)) > 1 ORDER BY d.id LIMIT 2 | Unsupported OpenSearch
+            text_match(q.words,d.title) > 0 ORDER BY q.rid LIMIT 2 | Order text results by
+            text_match(q.words,d.title) > 0 ORDER BY d.id LIMIT 2 OFFSET 1 | only supports OFFSET 0
+            text_match(q.words,d.title) > 0 LIMIT 2 | requires ORDER BY
+            text_match(q.words,d.title) >= -1 ORDER BY d.id LIMIT 2 | finite non-negative
+            text_match(q.words,d.title) > 0 AND CHAR_LENGTH(SUBSTRING(d.title FROM 2)) > 1 ORDER BY d.id LIMIT 2 | Unsupported OpenSearch
             """)
     void rejectsUnsupportedQueriesDuringPlanning(String clause, String message) {
         var error = assertThrows(RuntimeException.class, () -> compile("SELECT d.id" + FROM + clause));
@@ -647,8 +748,8 @@ class OpenSearchSqlTest {
     void distinguishesDifferentQueriesOnTheSameField() throws Exception {
         var red = nativeScores(Map.of("match", Map.of("title", "red")));
         var blue = nativeScores(Map.of("match", Map.of("title", "blue")));
-        var rows = query("SELECT d.id, text_score('red',d.title), text_score('blue',d.title)" + FROM
-                + "text_match('red',d.title) OR text_match('blue',d.title) ORDER BY d.id LIMIT 10");
+        var rows = query("SELECT d.id, text_match('red',d.title), text_match('blue',d.title)" + FROM
+                + "text_match('red',d.title) > 0 OR text_match('blue',d.title) > 0 ORDER BY d.id LIMIT 10");
         assertEquals(List.of(101L, 102L, 103L, 104L, 105L, 107L), rows.stream().map(row -> row[0]).toList());
         for (Object[] row : rows) {
             assertEquals(red.getOrDefault(row[0], 0d), (Double) row[1], 1e-6);
@@ -662,8 +763,8 @@ class OpenSearchSqlTest {
         var multi = Map.of("query", "red fox", "fields", List.of("title", "body"),
                 mode.equals("phrase") ? "type" : "operator", mode);
         var scores = nativeScores(Map.of("multi_match", multi));
-        var rows = query("SELECT d.id, text_score(q.words,d.title,d.body)" + FROM
-                + function + "(q.words,d.title,d.body) ORDER BY d.id LIMIT 10");
+        String score = function + "(q.words,d.title,d.body)";
+        var rows = query("SELECT d.id, " + score + FROM + score + " > 0 ORDER BY d.id LIMIT 10");
         assertEquals(scores.keySet().stream().sorted().toList(), rows.stream().map(row -> row[0]).toList());
         for (Object[] row : rows) {
             assertEquals(scores.get(row[0]), (Double) row[1], 1e-6);
@@ -673,8 +774,8 @@ class OpenSearchSqlTest {
     @Test
     void breaksEqualScoresByPublicationTime() throws Exception {
         // Both titles contain the same two terms in opposite order.
-        assertRows("SELECT d.id" + FROM + "text_match_all(q.words,d.title) AND d.lang = q.lang"
-                        + " ORDER BY text_score(q.words,d.title) DESC, d.published DESC LIMIT 2",
+        assertRows("SELECT d.id" + FROM + "text_match_all(q.words,d.title) > 0 AND d.lang = q.lang"
+                        + " ORDER BY text_match_all(q.words,d.title) DESC, d.published DESC LIMIT 2",
                 new Object[]{104L}, new Object[]{101L});
     }
 
@@ -690,7 +791,7 @@ class OpenSearchSqlTest {
 
     @Test
     void rejectsSingleTableScansWithoutAKey() throws Exception {
-        for (String predicate : List.of("text_match('red fox',d.title)", "d.category = 7")) {
+        for (String predicate : List.of("text_match('red fox',d.title) > 0", "d.category = 7")) {
             new SqlTestCase("SELECT d.id FROM docs d WHERE " + predicate + " ORDER BY d.id LIMIT 2")
                     .setExpectedRootCause(new UnsupportedOperationException("OpenSearch requires")).test(root);
         }
@@ -711,9 +812,9 @@ class OpenSearchSqlTest {
     @Test
     void requiresAQueryAndAtLeastOneStringField() {
         String order = " ORDER BY d.id LIMIT 1";
-        assertThrows(CalciteContextException.class, () -> compile("SELECT d.id" + FROM + "text_match(q.words)" + order));
-        assertThrows(CalciteContextException.class, () -> compile("SELECT text_score(q.words)" + FROM + MATCH + order));
+        assertThrows(CalciteContextException.class, () -> compile("SELECT d.id" + FROM + "text_match(q.words) > 0" + order));
+        assertThrows(CalciteContextException.class, () -> compile("SELECT text_match(q.words)" + FROM + MATCH + order));
         assertThrows(CalciteContextException.class, () -> compile("SELECT d.id" + FROM
-                + "text_match(q.words,d.title,d.category)" + order));
+                + "text_match(q.words,d.title,d.category) > 0" + order));
     }
 }

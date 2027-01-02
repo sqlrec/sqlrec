@@ -192,7 +192,7 @@ LIMIT 2;
 CACHE TABLE text_recall AS
 SELECT q.rid, d.id, d.title, d.published
 FROM text_requests q JOIN articles d ON TRUE
-WHERE text_match(q.words, d.title, d.body)
+WHERE text_match(q.words, d.title, d.body) > 0
   AND (q.lang IS NULL OR d.lang = q.lang)
 ORDER BY d.published DESC NULLS LAST, d.id ASC
 LIMIT 2;

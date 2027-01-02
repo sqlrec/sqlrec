@@ -27,14 +27,14 @@ public final class LookupFilterPlan {
 
     private final RexNode original;
     private final RexNode condition;
-    private final List<RexCall> scores;
+    private final List<RexNode> projects;
     private final List<RexNode> computed;
     private final int[] slots;
     private final boolean hasGuards;
 
-    public LookupFilterPlan(RexNode original, int leftSize, List<RexCall> scores) {
+    public LookupFilterPlan(RexNode original, int leftSize, List<? extends RexNode> projects) {
         this.original = original;
-        // Share slots across WHERE and scoring. Never retain unrelated request data in a BoundFilter.
+        // Share slots across WHERE and projected expressions. Never retain unrelated request data in a BoundFilter.
         Map<RexNode, Integer> parameters = new LinkedHashMap<>();
         var rewrite = new RexShuttle() {
             boolean guards;
@@ -74,12 +74,7 @@ public final class LookupFilterPlan {
         };
         condition = original == null ? null : original.accept(rewrite);
         hasGuards = rewrite.guards;
-        this.scores = scores.stream().map(score -> {
-            if (!(score.accept(rewrite) instanceof RexCall match)) {
-                throw new IllegalArgumentException("Text scoring requires a document column");
-            }
-            return match;
-        }).toList();
+        this.projects = projects.stream().map(expr -> expr.accept(rewrite)).toList();
         List<RexNode> extra = new ArrayList<>();
         slots = new int[parameters.size()];
         parameters.forEach((node, slot) -> {
@@ -103,7 +98,7 @@ public final class LookupFilterPlan {
 
     public RexNode original() { return original; }
     public RexNode condition() { return condition; }
-    public List<RexCall> scores() { return scores; }
+    public List<RexNode> projects() { return projects; }
     public int extraCount() { return computed.size(); }
 
     public RelNode project(RelNode left) {
@@ -119,12 +114,13 @@ public final class LookupFilterPlan {
     }
 
     public BoundFilter bind(Object[] row) {
-        if (condition == null && scores.isEmpty()) return BoundFilter.ALL;
+        if (condition == null && projects.isEmpty()) return BoundFilter.ALL;
         Object[] values = new Object[slots.length];
         for (int i = 0; i < slots.length; i++) values[i] = row[slots[i]];
         RexNode bound = hasGuards ? simplify(condition, values, false) : condition;
         if (bound instanceof RexLiteral && bound.isAlwaysTrue()) {
-            return scores.isEmpty() ? BoundFilter.ALL : new BoundFilter(null, values);
+            if (projects.isEmpty()) return BoundFilter.ALL;
+            bound = null;
         }
         return new BoundFilter(bound, values);
     }
