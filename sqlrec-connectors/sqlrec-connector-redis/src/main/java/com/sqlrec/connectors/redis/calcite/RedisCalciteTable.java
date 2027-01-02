@@ -36,7 +36,8 @@ public class RedisCalciteTable extends SqlRecKvTable {
             Map<String, List<Object[]>> scanData = redisHandler.scan(keySetStr).get();
             Map<Object, List<Object[]>> ret = new HashMap<>();
             for (Object key : keySet) {
-                ret.put(key, scanData.getOrDefault(key.toString(), new ArrayList<>()));
+                List<Object[]> rows = scanData.get(key.toString());
+                ret.put(key, rows != null ? rows : new ArrayList<>());
             }
             return ret;
         } catch (Exception e) {

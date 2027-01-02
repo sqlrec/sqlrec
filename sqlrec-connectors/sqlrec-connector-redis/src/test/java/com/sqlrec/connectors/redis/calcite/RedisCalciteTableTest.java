@@ -10,6 +10,7 @@ import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.CompletableFuture;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertSame;
@@ -19,6 +20,26 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.*;
 
 class RedisCalciteTableTest {
+
+    @Test
+    void batchLookupPreservesOriginalKeysAndGivesEachMissItsOwnList() {
+        try (var handlers = mockConstruction(RedisHandler.class)) {
+            var config = new RedisConfig();
+            config.maxCacheSize = 0;
+            config.cacheTtl = 0;
+            var table = new RedisCalciteTable(config);
+            var handler = handlers.constructed().get(0);
+            List<Object[]> rows = Collections.singletonList(new Object[]{1, "value"});
+            when(handler.scan(Set.of("1", "2", "3")))
+                    .thenReturn(CompletableFuture.completedFuture(Map.of("1", rows)));
+
+            var result = table.getByPrimaryKeyImpl(Set.of(1, 2, 3));
+            assertSame(rows, result.get(1));
+            assertTrue(result.get(2).isEmpty());
+            result.get(2).add(new Object[]{2, "local"});
+            assertTrue(result.get(3).isEmpty());
+        }
+    }
 
     @Test
     void listUpdateUsesRowReplacement() {

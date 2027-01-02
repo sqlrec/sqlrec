@@ -96,11 +96,11 @@ If you already have PostgreSQL, Hive Metastore, and HDFS, skip the full deployme
 - Make sure PostgreSQL is ready. The deployment machine uses `psql` and SQLRec uses JDBC. Point both at the same database.
 - Set two environment variables in your deployment system or terminal. Use `META_DB_PASSWORD` for the existing PostgreSQL user's password and `AUTH_PASSWORD` for the SQLRec login password. Restrict access to deployment logs because command tracing may record credentials.
 
-This example targets Linux AMD64 nodes. Adjust the versions, paths, addresses, and ports for your environment.
+Use the [latest SQLRec release](https://github.com/sqlrec/sqlrec/releases/latest). Replace `X.Y.Z` below with the release tag without its leading `v`. This example targets Linux AMD64 nodes. Adjust the paths, addresses, and ports for your environment.
 
 ```bash
 export NAMESPACE=sqlrec-prod SQLREC_SERVICE_ACCOUNT=sqlrec-prod
-export SQLREC_VERSION=0.2.1 DEPLOY_TIMEOUT=3600
+export SQLREC_VERSION=X.Y.Z DEPLOY_TIMEOUT=3600
 export SQLREC_THRIFT_PORT=30000 SQLREC_REST_PORT=30001 SQLREC_DEBUG_PORT=30002
 export AUTH_ENABLED=true AUTH_USERNAME=sqlrec
 

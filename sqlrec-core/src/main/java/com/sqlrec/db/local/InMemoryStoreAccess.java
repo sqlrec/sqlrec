@@ -9,8 +9,6 @@ import com.sqlrec.sql.parser.SqlCreateModel;
 import com.sqlrec.sql.parser.SqlCreateSqlFunction;
 import com.sqlrec.sql.parser.SqlUnparseUtils;
 import org.apache.calcite.sql.SqlNode;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
 
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -19,11 +17,10 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.Predicate;
 import java.util.stream.Collectors;
 
 public class InMemoryStoreAccess implements StoreAccess {
-    private static final Logger log = LoggerFactory.getLogger(InMemoryStoreAccess.class);
-
     private final Map<String, SqlFunction> sqlFunctionMap = new ConcurrentHashMap<>();
     private final Map<String, SqlApi> sqlApiMap = new ConcurrentHashMap<>();
     private final Map<String, Model> modelMap = new ConcurrentHashMap<>();
@@ -168,27 +165,34 @@ public class InMemoryStoreAccess implements StoreAccess {
         modelMap.remove(name);
     }
 
+    private static Predicate<Checkpoint> checkpointsForModel(String modelName) {
+        return cp -> modelName != null && modelName.equals(cp.getModelName());
+    }
+
     @Override
     public List<Checkpoint> getCheckpointListByModelName(String modelName) {
         return checkpointMap.values().stream()
-                .filter(cp -> cp.getModelName() != null && cp.getModelName().equals(modelName))
+                .filter(checkpointsForModel(modelName))
                 .collect(Collectors.toList());
     }
 
     @Override
     public int getCheckpointCountByModelName(String modelName) {
         return (int) checkpointMap.values().stream()
-                .filter(cp -> cp.getModelName().equals(modelName))
+                .filter(checkpointsForModel(modelName))
                 .count();
     }
 
     @Override
     public List<Checkpoint> getCheckpointListByModelNamePaged(String modelName, int page, int pageSize) {
+        int validPage = Math.max(page, 1);
+        int validPageSize = Math.max(pageSize, 1);
+        long offset = (validPage - 1L) * validPageSize;
         return checkpointMap.values().stream()
-                .filter(cp -> cp.getModelName().equals(modelName))
+                .filter(checkpointsForModel(modelName))
                 .sorted(Comparator.comparingLong(Checkpoint::getCreatedAt).reversed())
-                .skip((long) (page - 1) * pageSize)
-                .limit(pageSize)
+                .skip(offset)
+                .limit(validPageSize)
                 .collect(Collectors.toList());
     }
 
@@ -233,7 +237,7 @@ public class InMemoryStoreAccess implements StoreAccess {
 
     @Override
     public void deleteCheckpointByModelName(String modelName) {
-        checkpointMap.entrySet().removeIf(entry -> entry.getValue().getModelName().equals(modelName));
+        checkpointMap.values().removeIf(checkpointsForModel(modelName));
     }
 
     @Override

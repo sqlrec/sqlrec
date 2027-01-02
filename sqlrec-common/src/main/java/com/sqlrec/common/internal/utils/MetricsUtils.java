@@ -316,8 +316,9 @@ public final class MetricsUtils {
     private static List<String> parseList(String configured) {
         Set<String> values = new LinkedHashSet<>();
         for (String value : configured.split(",")) {
-            if (!value.trim().isEmpty()) {
-                values.add(value.trim());
+            String trimmed = value.trim();
+            if (!trimmed.isEmpty()) {
+                values.add(trimmed);
             }
         }
         return new ArrayList<>(values);

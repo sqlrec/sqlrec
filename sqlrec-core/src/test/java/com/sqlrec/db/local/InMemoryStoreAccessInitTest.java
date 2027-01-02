@@ -1,5 +1,6 @@
 package com.sqlrec.db.local;
 
+import com.sqlrec.entity.Checkpoint;
 import com.sqlrec.entity.Model;
 import com.sqlrec.entity.SqlApi;
 import com.sqlrec.entity.SqlFunction;
@@ -8,6 +9,7 @@ import org.apache.calcite.sql.SqlNode;
 import org.junit.jupiter.api.Test;
 
 import java.util.Collections;
+import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
@@ -18,6 +20,46 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
  * file-based metadata mode), so mixed-case DDL still produces lower-case keys.
  */
 class InMemoryStoreAccessInitTest {
+
+    @Test
+    void checkpointPagesUseTheSameBoundsAsDatabaseStorage() {
+        var access = new InMemoryStoreAccess(List.of(), List.of(), List.of());
+        var older = checkpoint("rank", "v1", 10);
+        var newer = checkpoint("rank", "v2", 20);
+        access.insertCheckpoint(older);
+        access.insertCheckpoint(newer);
+
+        assertEquals(List.of(newer), access.getCheckpointListByModelNamePaged("rank", 0, 0));
+        assertEquals(List.of(newer, older), access.getCheckpointListByModelNamePaged("rank", -1, 10));
+        assertEquals(List.of(older), access.getCheckpointListByModelNamePaged("rank", 2, 1));
+        assertEquals(List.of(), access.getCheckpointListByModelNamePaged("rank", 30_000_001, 100));
+    }
+
+    @Test
+    void checkpointOperationsIgnoreMissingAndUnrelatedModelNames() {
+        var access = new InMemoryStoreAccess(List.of(), List.of(), List.of());
+        var rank = checkpoint("rank", "v1", 10);
+        var orphan = checkpoint(null, "v2", 20);
+        access.insertCheckpoint(rank);
+        access.insertCheckpoint(orphan);
+        access.insertCheckpoint(checkpoint("other", "v1", 30));
+
+        assertEquals(List.of(rank), access.getCheckpointListByModelName("rank"));
+        assertEquals(1, access.getCheckpointCountByModelName("rank"));
+        assertEquals(List.of(rank), access.getCheckpointListByModelNamePaged("rank", 1, 10));
+        access.deleteCheckpointByModelName("rank");
+        assertEquals(0, access.getCheckpointCountByModelName("rank"));
+        assertEquals(1, access.getCheckpointCountByModelName("other"));
+        assertEquals(orphan, access.getCheckpoint(null, "v2"));
+    }
+
+    private static Checkpoint checkpoint(String model, String name, long createdAt) {
+        var checkpoint = new Checkpoint();
+        checkpoint.setModelName(model);
+        checkpoint.setCheckpointName(name);
+        checkpoint.setCreatedAt(createdAt);
+        return checkpoint;
+    }
 
     @Test
     void loadedFunctionsAndApisSupportInternalCrudAndRejectDuplicateInserts() throws Exception {

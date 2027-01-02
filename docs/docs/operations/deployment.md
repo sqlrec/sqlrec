@@ -96,11 +96,11 @@ SQLRec Pod 就绪且 `SHOW TABLES` 成功返回，即可[连接服务](../guides
 - 确认数据库已就绪。部署机使用 `psql`，SQLRec 使用 JDBC，两者应连接同一个数据库。
 - 通过部署系统注入数据库密码 `META_DB_PASSWORD` 和服务登录密码 `AUTH_PASSWORD`。部署脚本的命令跟踪可能记录凭据，请限制日志访问。
 
-以下示例使用 Linux AMD64 节点。按实际环境修改版本、路径、地址和端口。
+请使用 [SQLRec 最新发布版](https://github.com/sqlrec/sqlrec/releases/latest)。将下面的 `X.Y.Z` 替换为发布标签去掉开头 `v` 后的版本号。示例使用 Linux AMD64 节点，请按实际环境调整路径、地址和端口。
 
 ```bash
 export NAMESPACE=sqlrec-prod SQLREC_SERVICE_ACCOUNT=sqlrec-prod
-export SQLREC_VERSION=0.2.1 DEPLOY_TIMEOUT=3600
+export SQLREC_VERSION=X.Y.Z DEPLOY_TIMEOUT=3600
 export SQLREC_THRIFT_PORT=30000 SQLREC_REST_PORT=30001 SQLREC_DEBUG_PORT=30002
 export AUTH_ENABLED=true AUTH_USERNAME=sqlrec
 
