@@ -16,7 +16,6 @@ import org.apache.calcite.prepare.Prepare;
 import org.apache.calcite.rel.RelNode;
 import org.apache.calcite.rel.core.TableModify;
 import org.apache.calcite.rel.logical.LogicalTableModify;
-import org.apache.calcite.rel.type.RelDataType;
 import org.apache.calcite.rel.type.RelDataTypeField;
 import org.apache.calcite.rel.type.RelDataTypeSystem;
 import org.apache.calcite.rex.RexNode;
@@ -40,6 +39,7 @@ public abstract class SqlRecKvTable extends SqlRecTable implements ModifiableTab
     private static final Logger log = LoggerFactory.getLogger(SqlRecKvTable.class);
 
     private transient KvTableCache cache;
+    private transient volatile List<RelDataTypeField> runtimeFields;
 
     @Override
     public void setTableName(String name) {
@@ -88,7 +88,7 @@ public abstract class SqlRecKvTable extends SqlRecTable implements ModifiableTab
                 result = scanImpl(candidateFilters);
                 if (result != null) {
                     List<Object[]> rows = result.toList();
-                    RowTransformUtils.convertRowTypes(rows, getRowType(new SqlTypeFactoryImpl(RelDataTypeSystem.DEFAULT)).getFieldList());
+                    RowTransformUtils.convertRowTypes(rows, runtimeFields());
                     result = Linq4j.asEnumerable(rows);
                 }
             }
@@ -131,9 +131,18 @@ public abstract class SqlRecKvTable extends SqlRecTable implements ModifiableTab
 
     public abstract int getPrimaryKeyIndex();
 
+    // Only runtime conversions use the default factory. Planning still uses the caller's factory.
+    private List<RelDataTypeField> runtimeFields() {
+        List<RelDataTypeField> fields = runtimeFields;
+        if (fields == null) {
+            fields = getRowType(new SqlTypeFactoryImpl(RelDataTypeSystem.DEFAULT)).getFieldList();
+            runtimeFields = fields;
+        }
+        return fields;
+    }
+
     public SqlTypeName getPrimaryKeyType() {
-        RelDataType rowType = getRowType(new SqlTypeFactoryImpl(RelDataTypeSystem.DEFAULT));
-        return rowType.getFieldList().get(getPrimaryKeyIndex()).getType().getSqlTypeName();
+        return runtimeFields().get(getPrimaryKeyIndex()).getType().getSqlTypeName();
     }
 
     public abstract Map<Object, List<Object[]>> getByPrimaryKeyImpl(Set<Object> keySet);
@@ -180,7 +189,7 @@ public abstract class SqlRecKvTable extends SqlRecTable implements ModifiableTab
     private Map<Object, List<Object[]>> loadRowsByPrimaryKey(Set<Object> keys, SqlTypeName primaryKeyType) {
         Map<Object, List<Object[]>> result = RowTransformUtils.convertMapKeys(
                 MetricsUtils.measurePrimaryKeyLoad(getTableName(), () -> getByPrimaryKeyImpl(keys)), primaryKeyType);
-        List<RelDataTypeField> fields = getRowType(new SqlTypeFactoryImpl(RelDataTypeSystem.DEFAULT)).getFieldList();
+        List<RelDataTypeField> fields = runtimeFields();
         for (List<Object[]> rows : result.values()) {
             RowTransformUtils.convertRowTypes(rows, fields);
         }

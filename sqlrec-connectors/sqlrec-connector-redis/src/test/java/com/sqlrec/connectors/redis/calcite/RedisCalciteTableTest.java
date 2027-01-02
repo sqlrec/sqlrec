@@ -22,6 +22,29 @@ import static org.mockito.Mockito.*;
 class RedisCalciteTableTest {
 
     @Test
+    void interruptedLookupRestoresInterruptFlagAndPreservesCause() throws Exception {
+        try (var handlers = mockConstruction(RedisHandler.class)) {
+            var config = new RedisConfig();
+            config.maxCacheSize = 0;
+            config.cacheTtl = 0;
+            var table = new RedisCalciteTable(config);
+            var interrupted = new InterruptedException("lookup cancelled");
+            @SuppressWarnings("unchecked")
+            CompletableFuture<Map<String, List<Object[]>>> response = mock(CompletableFuture.class);
+            when(response.get()).thenThrow(interrupted);
+            when(handlers.constructed().get(0).scan(Set.of("1"))).thenReturn(response);
+
+            try {
+                var failure = assertThrows(RuntimeException.class, () -> table.getByPrimaryKeyImpl(Set.of(1)));
+                assertSame(interrupted, failure.getCause());
+                assertTrue(Thread.currentThread().isInterrupted());
+            } finally {
+                Thread.interrupted();
+            }
+        }
+    }
+
+    @Test
     void batchLookupPreservesOriginalKeysAndGivesEachMissItsOwnList() {
         try (var handlers = mockConstruction(RedisHandler.class)) {
             var config = new RedisConfig();

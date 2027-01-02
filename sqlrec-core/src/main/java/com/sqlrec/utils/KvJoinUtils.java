@@ -59,14 +59,14 @@ public class KvJoinUtils {
             throw new IllegalArgumentException("KV join requires one equality key from each input");
         }
         int leftJoinKeyColIndex = joinKeyColIndex.getKey();
-        int rightJoinKeyColIndex = joinKeyColIndex.getValue();
         RelDataType rightRowType = rightTable.getRowType(new JavaTypeFactoryImpl());
+        RelDataTypeField joinKeyField = rightRowType.getFieldList().get(joinKeyColIndex.getValue());
         int rightSize = rightRowType.getFieldCount();
 
         Set<Object> joinKeys = collectJoinKeys(leftValues, leftJoinKeyColIndex);
 
         Map<Object, List<Object[]>> rightValuesMap = loadRightRows(
-                rightTable, rightJoinKeyColIndex, joinKeys, dataContext);
+                rightTable, joinKeyField, joinKeys, dataContext);
 
         Map<String, List<Object[]>> stringKeyMap = indexByStringKey(rightValuesMap);
         List<List<Object[]>> rowList = joinRows(
@@ -90,11 +90,11 @@ public class KvJoinUtils {
     }
 
     private static Map<Object, List<Object[]>> loadRightRows(
-            SqlRecKvTable table, int joinKeyIndex, Set<Object> keys, DataContext context) {
-        if (joinKeyIndex != table.getPrimaryKeyIndex()) {
-            return scanRightTableByJoinKey(table, joinKeyIndex, keys, context);
-        }
+            SqlRecKvTable table, RelDataTypeField joinKeyField, Set<Object> keys, DataContext context) {
         if (keys.isEmpty()) return Collections.emptyMap();
+        if (joinKeyField.getIndex() != table.getPrimaryKeyIndex()) {
+            return scanRightTableByJoinKey(table, joinKeyField, keys, context);
+        }
         try {
             return table.getByPrimaryKey(keys);
         } catch (RuntimeException failure) {
@@ -145,22 +145,16 @@ public class KvJoinUtils {
 
     private static Map<Object, List<Object[]>> scanRightTableByJoinKey(
             SqlRecKvTable rightTable,
-            int rightJoinKeyColIndex,
+            RelDataTypeField joinKeyField,
             Set<Object> joinKeys,
             DataContext dataContext
     ) {
-        if (joinKeys.isEmpty()) {
-            return Collections.emptyMap();
-        }
-
-        RelDataType rightRowType = rightTable.getRowType(new JavaTypeFactoryImpl());
-        RelDataTypeField joinKeyField = rightRowType.getFieldList().get(rightJoinKeyColIndex);
         RexBuilder rexBuilder = new RexBuilder(new JavaTypeFactoryImpl());
+        RexNode inputRef = rexBuilder.makeInputRef(joinKeyField.getType(), joinKeyField.getIndex());
 
         Map<Object, List<Object[]>> rightValuesMap = new HashMap<>();
         for (Object key : joinKeys) {
             try {
-                RexNode inputRef = rexBuilder.makeInputRef(joinKeyField.getType(), rightJoinKeyColIndex);
                 RexNode literal = rexBuilder.makeLiteral(key, joinKeyField.getType());
                 RexNode filter = rexBuilder.makeCall(SqlStdOperatorTable.EQUALS, inputRef, literal);
 

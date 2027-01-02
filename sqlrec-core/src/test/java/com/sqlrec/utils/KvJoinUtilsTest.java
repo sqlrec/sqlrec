@@ -14,6 +14,7 @@ import org.apache.calcite.rel.core.JoinRelType;
 import org.apache.calcite.rel.type.RelDataType;
 import org.apache.calcite.rel.type.RelDataTypeFactory;
 import org.apache.calcite.rex.RexBuilder;
+import org.apache.calcite.rex.RexCall;
 import org.apache.calcite.rex.RexInputRef;
 import org.apache.calcite.rex.RexNode;
 import org.apache.calcite.sql.fun.SqlStdOperatorTable;
@@ -22,6 +23,7 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
@@ -81,6 +83,33 @@ public class KvJoinUtilsTest {
         assertEquals("first", first[1]);
         verify(rightTable).getByPrimaryKey(Set.of(1, 2, 9));
         verify(rightTable, never()).scan(any(), any());
+    }
+
+    @Test
+    void nonPrimaryKeyJoinReusesTheFieldReferenceButBuildsEachKeyLiteral() {
+        SqlRecKvTable table = mock(SqlRecKvTable.class);
+        when(table.getRowType(any())).thenReturn(rightRowType);
+        when(table.getPrimaryKeyIndex()).thenReturn(0);
+        List<RexCall> filters = new ArrayList<>();
+        when(table.scan(any(), any())).thenAnswer(call -> {
+            List<RexNode> predicates = call.getArgument(1);
+            filters.add((RexCall) predicates.get(0));
+            return Linq4j.emptyEnumerable();
+        });
+        RelDataType nameType = rightRowType.getFieldList().get(1).getType();
+        RexNode condition = rexBuilder.makeCall(SqlStdOperatorTable.EQUALS,
+                rexBuilder.makeInputRef(nameType, 0), rexBuilder.makeInputRef(nameType, 2));
+
+        KvJoinUtils.kvJoin(Linq4j.asEnumerable(List.of("Alice", "Bob", "Alice")),
+                table, condition, 1, JoinRelType.INNER);
+
+        verify(table).getRowType(any());
+        assertEquals(2, filters.size());
+        var first = filters.get(0).getOperands();
+        var second = filters.get(1).getOperands();
+        assertEquals(1, ((RexInputRef) first.get(0)).getIndex());
+        assertSame(first.get(0), second.get(0));
+        assertNotEquals(first.get(1), second.get(1));
     }
 
     @Test

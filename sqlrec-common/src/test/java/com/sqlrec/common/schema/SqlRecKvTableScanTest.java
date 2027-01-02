@@ -87,6 +87,26 @@ class SqlRecKvTableScanTest {
     }
 
     @Test
+    void runtimeFieldsAreReusedAcrossScansAndCacheOperationsPerTable() {
+        CandidateTable table = new CandidateTable(true);
+        table.initCache(100, 60);
+        assertEquals(0, table.rowTypeBuilds);
+
+        table.scan(null, createAndFilters()).toList();
+        assertEquals(1, table.getByPrimaryKey(Set.of("1")).get(1).get(0)[0]);
+        assertEquals(1, table.lookupCount);
+        table.invalidateCache(new Object[]{1L, "Alice"});
+        assertTrue(table.getCachedByPrimaryKey(Set.of(1)).isEmpty());
+        table.scan(null, Collections.emptyList()).toList();
+        assertTrue(table.scanImplCalled);
+        assertEquals(1, table.rowTypeBuilds);
+
+        CandidateTable other = new CandidateTable(true);
+        assertEquals(SqlTypeName.INTEGER, other.getPrimaryKeyType());
+        assertEquals(1, other.rowTypeBuilds);
+    }
+
+    @Test
     void cachedLookupNormalizesKeysAndNeverQueriesBackend() {
         CandidateTable table = new CandidateTable(true);
         table.initCache(100, 60);
@@ -167,6 +187,7 @@ class SqlRecKvTableScanTest {
         private List<RexNode> receivedFilters;
         private Set<Object> requestedKeys = Collections.emptySet();
         private int lookupCount;
+        private int rowTypeBuilds;
 
         private CandidateTable(boolean primaryKeyOnly) {
             this.primaryKeyOnly = primaryKeyOnly;
@@ -207,6 +228,7 @@ class SqlRecKvTableScanTest {
 
         @Override
         public RelDataType getRowType(RelDataTypeFactory typeFactory) {
+            rowTypeBuilds++;
             return typeFactory.builder()
                     .add("id", SqlTypeName.INTEGER)
                     .add("name", SqlTypeName.VARCHAR)

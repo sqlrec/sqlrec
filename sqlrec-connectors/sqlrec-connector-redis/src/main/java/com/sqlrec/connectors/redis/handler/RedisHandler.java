@@ -334,6 +334,9 @@ public class RedisHandler {
     private <T> T await(Future<T> future) throws Exception {
         try {
             return future.get(TIMEOUT_SECONDS, TimeUnit.SECONDS);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw e;
         } catch (Exception e) {
             maybeInvalidateOnFailure(e);
             throw e;

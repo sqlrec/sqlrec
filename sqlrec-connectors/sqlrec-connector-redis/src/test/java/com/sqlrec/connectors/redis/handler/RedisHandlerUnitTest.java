@@ -562,6 +562,22 @@ class RedisHandlerUnitTest {
     }
 
     @Test
+    void interruptedDeleteRestoresInterruptFlagAndPreservesCause() throws Exception {
+        var interrupted = new InterruptedException("delete cancelled");
+        when(mockRedisClient.del(any())).thenReturn(mockDelFuture);
+        when(mockDelFuture.get(anyLong(), any(TimeUnit.class))).thenThrow(interrupted);
+
+        try {
+            var failure = assertThrows(RuntimeException.class, () -> handler.delete(new Object[]{"key", "val"}));
+            assertSame(interrupted, failure.getCause());
+            assertTrue(Thread.currentThread().isInterrupted());
+        } finally {
+            Thread.interrupted();
+        }
+        verify(mockRedisClient, never()).invalidate();
+    }
+
+    @Test
     void testDeleteThrowsWrappedException() throws Exception {
         when(mockRedisClient.del(any())).thenReturn(mockDelFuture);
         when(mockDelFuture.get(anyLong(), any(TimeUnit.class)))

@@ -40,6 +40,9 @@ public class RedisCalciteTable extends SqlRecKvTable {
                 ret.put(key, rows != null ? rows : new ArrayList<>());
             }
             return ret;
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new RuntimeException(e);
         } catch (Exception e) {
             throw new RuntimeException(e);
         }
