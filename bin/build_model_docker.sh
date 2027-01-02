@@ -158,6 +158,7 @@ prepare_gbdt_context() {
 prepare_transformers_context() {
   local context="$1"
   mkdir -p "$context/sqlrec-model/src/main/python"
+  cp "$repo_root/.dockerignore" "$context/"
   cp -R "$repo_root/sqlrec-model/src/main/python/huggingface" \
     "$context/sqlrec-model/src/main/python/"
 }

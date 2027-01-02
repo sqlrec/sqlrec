@@ -62,6 +62,8 @@ WITH ('inference_batch_size' = '32');
 | 对成对文本分类 | 在模型中声明第二个输入列，用 `text_pair_column` 指定列名 |
 | 控制生成长度 | `max_new_tokens` 默认 `128` |
 
+Linux AMD64 和 ARM64 共用 `sqlrec/transformers:${SQLREC_VERSION}`。默认 `device=auto`，Pod 内有可用的 CUDA 设备时使用 GPU，否则使用 CPU。GPU 节点需要[兼容 CUDA 13.0 的 NVIDIA 驱动](https://docs.nvidia.com/deploy/cuda-compatibility/latest/minor-version-compatibility.html)。
+
 ## OpenAI 兼容接口
 
 文本向量和文本生成服务默认支持以下接口。用 `GET /v1/models` 查询模型别名，默认与 SQL 模型名相同，可通过 `served_model_name` 修改。

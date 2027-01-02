@@ -465,8 +465,6 @@ jobs:
             fi
           done <<< "$IMAGE_TAGS"
 
-  # The amd64 variant includes CUDA, while arm64 uses the PyTorch CPU wheel.
-  # Buildx publishes both variants as one multi-architecture image manifest.
   docker-transformers:
     if: ${{ inputs.build_target == 'models' || inputs.build_target == 'transformers' || inputs.build_target == 'all' }}
     runs-on: ubuntu-24.04

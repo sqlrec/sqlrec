@@ -62,6 +62,8 @@ Set inference options in `CREATE SERVICE ... WITH`. If the model and service bot
 | Classify text pairs | Declare a second input column in the model and specify its name in `text_pair_column` |
 | Limit generated text length | `max_new_tokens` defaults to `128` |
 
+Linux AMD64 and ARM64 nodes use the same `sqlrec/transformers:${SQLREC_VERSION}` tag. The default `device=auto` uses a GPU when CUDA is available in the pod and falls back to CPU otherwise. GPU nodes need an [NVIDIA driver compatible with CUDA 13.0](https://docs.nvidia.com/deploy/cuda-compatibility/latest/minor-version-compatibility.html).
+
 ## OpenAI-Compatible Endpoints
 
 Text embedding and text generation services expose the following endpoints by default. Use `GET /v1/models` to look up the model alias. It defaults to the SQL model name. Set `served_model_name` to change it.

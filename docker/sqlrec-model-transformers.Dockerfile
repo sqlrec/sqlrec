@@ -1,36 +1,28 @@
 # syntax=docker/dockerfile:1
 
-ARG TARGETARCH
+FROM python:3.11-slim-bookworm
 
-# The official PyTorch CUDA image is amd64-only. Keep CUDA support on amd64,
-# while using the official aarch64 PyTorch CPU wheel for the arm64 variant.
-# Buildx selects the matching stage and publishes both variants under one tag.
-FROM --platform=linux/amd64 pytorch/pytorch:2.5.1-cuda12.4-cudnn9-runtime AS transformers-amd64
-
-FROM --platform=linux/arm64 python:3.11-slim-bookworm AS transformers-arm64
-
-RUN --mount=type=cache,id=sqlrec-pip,target=/root/.cache/pip,sharing=locked \
-    pip install --timeout 120 --retries 5 "torch==2.5.1"
-
-FROM transformers-${TARGETARCH} AS runtime
-
-ENV DEBIAN_FRONTEND=noninteractive
 ENV PYTHONPATH=/app
 ENV PYTHONDONTWRITEBYTECODE=1
 
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends ca-certificates libgomp1 libnuma1 \
+    && rm -rf /var/lib/apt/lists/*
+
+# Resolve Torch and Accelerate together so pip installs only one CUDA build.
 RUN --mount=type=cache,id=sqlrec-pip,target=/root/.cache/pip,sharing=locked \
-    apt-get update \
-    && apt-get install -y --no-install-recommends ca-certificates \
-    && rm -rf /var/lib/apt/lists/* \
-    && pip install --timeout 120 --retries 5 \
-        "transformers>=4.50,<5" \
+    pip install --no-compile --timeout 120 --retries 5 \
+        --extra-index-url https://download.pytorch.org/whl/cu130 \
+        "torch==2.12.1+cu130" \
+        "torchvision==0.27.1+cu130" \
+        "transformers==4.57.6" \
+        "accelerate==1.16.0" \
         huggingface-hub \
-        accelerate \
         safetensors \
         sentencepiece \
         protobuf \
         fastapi \
-        "uvicorn[standard]" \
+        uvicorn \
         pillow \
         httpx
 
